@@ -8,9 +8,10 @@ from uuid import UUID, uuid4
 
 import httpx
 from openai import APITimeoutError, OpenAI
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from app.core.logging import get_logger
+from app.schemas.mood_preparation import MoodOpening, MoodPreparationFailure
 from app.schemas.session_insights import SessionInsightsResult
 from app.services.session_insights import (
     InsightsNotConfiguredError,
@@ -111,6 +112,96 @@ class AmbiguousRoleAttributionError(TranscriptionError):
 class TranscriptionClient(Protocol):
     audio: Any
     responses: Any
+
+
+class MoodPreparationProviderError(Exception):
+    """A safe boundary for check-in provider failures."""
+
+    def __init__(self, message: str, *, reason: MoodPreparationFailure = "provider_error"):
+        super().__init__(message)
+        self.reason = reason
+
+
+class OpenAIMoodPreparationGenerator:
+    def __init__(
+        self, api_key: str | None, model: str, client: TranscriptionClient | None = None
+    ) -> None:
+        self.api_key = api_key
+        self.model = model
+        self.client = client
+
+    def generate(
+        self, recording_id: UUID, prompt: str, input_data: dict[str, object]
+    ) -> MoodOpening:
+        started = monotonic()
+        request_id = str(uuid4())
+        logger.info(
+            "Preparing a mood check-in. | event=mood_preparation_provider_started "
+            "recording_id=%s client_request_id=%s",
+            recording_id,
+            request_id,
+        )
+        try:
+            if self.client is None:
+                if not self.api_key:
+                    raise MoodPreparationProviderError(
+                        "Mood preparation is not configured", reason="not_configured"
+                    )
+                self.client = OpenAI(api_key=self.api_key, timeout=25.0, max_retries=0)
+            response = self.client.responses.parse(
+                model=self.model,
+                reasoning={"effort": "none"},
+                input=[
+                    {"role": "system", "content": prompt},
+                    {"role": "user", "content": json.dumps(input_data, ensure_ascii=False)},
+                ],
+                text_format=MoodOpening,
+                store=False,
+                timeout=25.0,
+                max_output_tokens=2200,
+                extra_headers={"X-Client-Request-Id": request_id},
+            )
+            result = getattr(response, "output_parsed", None)
+            if not isinstance(result, MoodOpening):
+                raise MoodPreparationProviderError(
+                    "Mood preparation returned no opening", reason="invalid_response"
+                )
+        except Exception as error:
+            reason: MoodPreparationFailure = "provider_error"
+            if isinstance(error, MoodPreparationProviderError):
+                reason = error.reason
+            elif isinstance(error, (APITimeoutError, httpx.TimeoutException, TimeoutError)):
+                reason = "timeout"
+            elif isinstance(error, ValidationError) or type(error).__name__ in {
+                "LengthFinishReasonError",
+                "ContentFilterFinishReasonError",
+            }:
+                reason = "invalid_response"
+            logger.warning(
+                "Mood preparation provider unavailable. | "
+                "event=mood_preparation_provider_failed recording_id=%s "
+                "client_request_id=%s status_code=%s request_id=%s duration_ms=%s reason=%s "
+                "provider_error_type=%s",
+                recording_id,
+                request_id,
+                getattr(error, "status_code", None),
+                getattr(error, "request_id", None),
+                round((monotonic() - started) * 1000),
+                reason,
+                type(error).__name__,
+            )
+            raise MoodPreparationProviderError(
+                "Mood preparation is unavailable", reason=reason
+            ) from error
+        logger.info(
+            "Received a mood opening for validation. | "
+            "event=mood_preparation_provider_completed recording_id=%s "
+            "request_id=%s duration_ms=%s",
+            recording_id,
+            getattr(response, "_request_id", None),
+            round((monotonic() - started) * 1000),
+        )
+        return result
 
 
 @dataclass(frozen=True)

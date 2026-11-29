@@ -140,6 +140,7 @@ class CompletedSessionInsights:
     request_fingerprint: str
     generated_at: datetime
     result: SessionInsightsResult
+    session_date: date | None = None
 
     def response(self) -> SessionInsightsResponse:
         return SessionInsightsResponse(
@@ -149,6 +150,7 @@ class CompletedSessionInsights:
             prompt_version=self.prompt_version,
             model=self.model,
             generated_at=self.generated_at,
+            session_date=self.session_date,
             result=_to_draft_result(self.result),
         )
 
@@ -330,6 +332,7 @@ class SessionInsightsService:
             )
 
         completed = CompletedSessionInsights(
+            session_date=session_date,
             recording_id=recording_id,
             draft_id=self._draft_id(request_fingerprint, result),
             source_version=source_version,
@@ -813,6 +816,7 @@ class SessionInsightsService:
             if response.draft_id != self._draft_id(request_fingerprint, result):
                 raise ValueError("Insights draft ID does not match its contents")
             return CompletedSessionInsights(
+                session_date=response.session_date,
                 recording_id=response.recording_id,
                 draft_id=response.draft_id,
                 source_version=response.source_version,

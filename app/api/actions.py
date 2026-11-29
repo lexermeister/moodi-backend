@@ -23,6 +23,7 @@ from app.schemas.actions import (
     PracticeAction,
     SaveMoodEntryDraftRequest,
 )
+from app.schemas.mood_preparation import OpenDailyMoodRequest, PrepareMoodRequest
 from app.services.actions import (
     ActionConflictError,
     ActionNotFoundError,
@@ -50,6 +51,8 @@ _ACTION_OPERATIONS = {
     "mood_entry_delete_failed": "delete the mood entry",
     "mood_entries_list_failed": "list mood entries",
     "mood_entries_export_failed": "export mood entries",
+    "mood_daily_open_failed": "open the daily check-in",
+    "mood_preparation_failed": "prepare the check-in",
 }
 
 
@@ -270,6 +273,36 @@ def delete_mood_action(action_id: UUID, request: Request) -> Response:
         entry_count,
     )
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/actions/{action_id}/entries/today", response_model=MoodEntry)
+def open_daily_mood(action_id: UUID, payload: OpenDailyMoodRequest, request: Request) -> MoodEntry:
+    try:
+        return get_action_service(request).open_daily(action_id, payload.time_zone)
+    except (
+        ActionNotFoundError,
+        ActionConflictError,
+        ActionValidationError,
+        ActionStorageError,
+    ) as error:
+        _raise_action_error(error, event="mood_daily_open_failed")
+
+
+@router.post("/actions/{action_id}/entries/{entry_id}/prepare", response_model=MoodEntry)
+def prepare_mood_entry(
+    action_id: UUID, entry_id: UUID, request: Request, payload: PrepareMoodRequest | None = None
+) -> MoodEntry:
+    try:
+        return request.app.state.mood_preparation_service.prepare(
+            action_id, entry_id, retry=payload.retry if payload is not None else False
+        )
+    except (
+        ActionNotFoundError,
+        ActionConflictError,
+        ActionValidationError,
+        ActionStorageError,
+    ) as error:
+        _raise_action_error(error, event="mood_preparation_failed")
 
 
 @router.put("/actions/{action_id}/entries/{entry_id}/draft", response_model=MoodEntry)

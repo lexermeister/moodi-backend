@@ -72,3 +72,94 @@ provided by this filesystem backend.
 
 Legacy scheduling and scale fields remain supported for current clients. The new
 mobile entry wizard is a subsequent stage.
+
+## Saved contextual AI openings
+
+Record Mood keeps its existing entry, answer revisions, and draft/confirmation APIs.
+The daily mobile flow first calls `POST /actions/{action_id}/entries/today` with
+`{"time_zone": "Europe/Belgrade"}`. The action's configured timezone takes precedence;
+the supplied IANA timezone is the fallback for unscheduled and legacy actions.
+The backend atomically selects an existing entry for that relevant date, preferring
+confirmed entries, or saves a new empty draft. It does not create drafts while listing
+Today. Concurrent opens in this single-process backend resolve to the same entry.
+Tomorrow resolves to a separate entry; older drafts remain explicitly resumable in history.
+Legacy duplicates are preserved. Editing an entry's date moves it out of the original
+day's lookup, and deleting it makes that day's slot available again.
+
+The wizard calls `POST /actions/{action_id}/entries/{entry_id}/prepare` independently
+of answer saving. The response is the entry with an optional `ai_preparation` field:
+`pending`, `ready`, or `unavailable`, a generation ID, model, prompt version,
+timestamps, a saved introduction, at most one optional reflection prompt, and the
+IDs/versions/dates of cited sources. The entry also preserves `check_in_time_zone`.
+Older entries default both fields to null.
+
+Prompt v2 prepares the introduction and a `questions` list together in one request.
+Each question has a `target`, `text`, and its own `source_ids`. Targets include exactly
+the enabled mood/energy/sleep-quality/motivation measurements plus the existing
+feelings, conditional intensity, context, thoughts, and actions-taken steps. The
+backend rejects missing, duplicate, disabled, or additional targets, unknown evidence,
+and invalid date references in every question. Questions keep the agreed rating
+meaning and direction; sleep quality is not replaced with sleep duration or energy.
+The mobile wizard uses the saved text at each step and above each additional rating.
+Mood, energy, sleep quality, and motivation use scales without numeric text inputs.
+
+Context includes the current reviewed action, the latest valid reviewed session,
+and up to 20 recent confirmed mood/activity/practice records since that session.
+Without a reviewed session, recent activity is limited to 14 days. Removed review
+items are excluded and edited displayed text retains its client-edited provenance.
+Session dates are now persisted on insight artifacts when supplied; older sessions
+without dates use transcript completion time for ordering without claiming it is
+the actual session date. Draft answers are marked unfinished, and recent saved
+openings are supplied only to avoid repetition. No full transcript is sent.
+
+An actual structured OpenAI request uses `OPENAI_API_KEY` and the configurable
+`OPENAI_MOOD_PREPARATION_MODEL`. Output is checked for valid references and date
+tokens before atomic persistence. Schema/reference checks cannot prove the truth
+of every generated claim. The versioned prompt forbids invented feelings, causal
+claims, pressure, and treating drafts or partial/skipped activities as completion.
+Automated provider tests use a mocked client.
+
+Ready content is saved before being returned, restored on reopen/restart, and never
+regenerated because answers, source reviews, or activity change. AI metadata writes
+do not advance answer revisions or overwrite newer answers. Concurrent preparation
+requests attach to the existing pending generation; a 90-second lease allows
+abandoned work to recover, with stale results prevented from replacing the winner.
+This guarantees one committed opening, not exactly one billable provider invocation
+across every crash. Missing configuration, refusals, and provider failures persist as unavailable without
+automatic provider retries. Invalid generated content gets one correction attempt
+before persisting as unavailable. The user can explicitly
+choose “Continue without AI” to use a simple check-in after a failure.
+
+Failed preparations also expose a safe `failure_reason`: `not_configured`, `timeout`,
+`provider_error`, `invalid_response`, or `context_error`. Provider messages and check-in
+content are never returned as errors or written to logs. Stable log fields identify
+the failed stage and validation category. Older failed entries may have no reason.
+The failure screen offers “Try again”, which sends `{"retry": true}` to the same
+prepare endpoint. Only a failed preparation is restarted; a ready opening remains
+immutable, concurrent retries share pending work, and answers/revisions are preserved.
+Reopening alone does not repeatedly issue provider requests.
+
+An unfinished v1 check-in can receive its missing question set once when opened by
+the updated app. This additive extension preserves its introduction, optional
+reflection prompt, original generation timestamp, source references, answer values,
+and answer revision. Abandoned extensions retain the old opening during recovery.
+If extension fails, the old opening remains available with generic follow-up
+questions; reopening does not repeatedly retry the extension. Confirmed historical
+entries are not extended automatically.
+
+The mobile UI shows a thought cloud saying “I’m getting your check-in ready.” and a
+close control while preparation is pending. Scales, questions, date editing, and navigation are revealed together
+once the saved opening is ready, or after the user explicitly chooses the fallback
+following a failure. Prepared entries show their saved form immediately on reopen.
+The optional prompt supports the existing optional context field. Saved date tokens
+such as `{{date:2026-11-27}}` render as today, yesterday, or a calendar date at viewing
+time without another LLM request. Action deletion and demo reset remove preparations
+with their entries. Scheduling and push delivery remain separate future work.
+
+Calendar words today/yesterday/tomorrow are normalized to exact date tokens anchored to the
+generation's current local date, including sentence capitalization (`{{Date:YYYY-MM-DD}}`).
+Remaining validation failures receive one bounded correction request with a safe reason code.
+Each provider attempt retains its 25-second timeout; the mobile request allows 60 seconds for
+the two-attempt validation path. Provider failures are not automatically retried.
+`last_failure_reason`, `last_validation_reason`, and cumulative `provider_attempts` retain safe
+diagnostics after recovery; generated text and provider errors are never logged.

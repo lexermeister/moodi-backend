@@ -20,12 +20,14 @@ from app.core.config import Settings, get_settings
 from app.core.logging import configure_logging, get_logger
 from app.services.actions import ActionService
 from app.services.activity_attempts import ActivityAttemptService
+from app.services.mood_preparation import MoodPreparationService
 from app.services.practice_attempts import PracticeAttemptService
 from app.services.recording_storage import RecordingStorage
 from app.services.session_insights import SessionInsightsService
 from app.services.session_insights_review import SessionInsightsReviewService
 from app.services.transcript_store import TranscriptStore
 from app.services.transcription import (
+    OpenAIMoodPreparationGenerator,
     OpenAISessionInsightsGenerator,
     TranscriptionClient,
     TranscriptionService,
@@ -85,6 +87,17 @@ def create_app(
         )
         application.state.practice_attempt_service = PracticeAttemptService(
             application_settings.recordings_path, action_service
+        )
+        application.state.mood_preparation_service = MoodPreparationService(
+            action_service,
+            application.state.session_insights_review_service,
+            application.state.activity_attempt_service,
+            application.state.practice_attempt_service,
+            OpenAIMoodPreparationGenerator(
+                application_settings.openai_api_key,
+                application_settings.openai_mood_preparation_model,
+                transcription_client,
+            ),
         )
         logger.info(
             "Moodi backend started and is ready to accept requests. | event=application_started "

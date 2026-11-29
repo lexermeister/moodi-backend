@@ -7,7 +7,7 @@ from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from threading import RLock
-from uuid import NAMESPACE_URL, UUID, uuid5
+from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 from zoneinfo import ZoneInfo
 
 from app.schemas.actions import (
@@ -29,6 +29,7 @@ from app.schemas.actions import (
     RecordMoodActionSettings,
     SaveMoodEntryDraftRequest,
 )
+from app.schemas.mood_preparation import MoodPreparation
 from app.schemas.session_insights import (
     EnjoyableActivityCandidate,
     PracticeCandidate,
@@ -633,6 +634,124 @@ class ActionService:
         with self._mutation_lock:
             return self._save_draft(action_id, entry_id, request)
 
+    def open_daily(self, action_id: UUID, time_zone: str) -> MoodEntry:
+        """Reserve the existing entry before preparation or answers, in one process."""
+        with self._mutation_lock:
+            action = self.load_action(action_id)
+            if not isinstance(action, MoodAction):
+                raise ActionValidationError(
+                    "This Action does not accept mood entries", reason="wrong_action_type"
+                )
+            if action.state != "active":
+                raise ActionConflictError("This Action is not active")
+            zone_name = action.settings.preferred_time_zone or time_zone
+            now = datetime.now(UTC).astimezone(ZoneInfo(zone_name))
+            today = now.date()
+            matches = [
+                entry
+                for entry in self.list_entries(action_id)
+                if entry.values.relevant_date == today
+            ]
+            if matches:
+                entry = max(
+                    matches,
+                    key=lambda item: (item.status == "confirmed", item.updated_at, str(item.id)),
+                )
+                if entry.check_in_time_zone is None:
+                    entry = entry.model_copy(update={"check_in_time_zone": zone_name})
+                    self._save_entry(entry)
+                return entry
+            values = MoodEntryValues(
+                relevant_date=today,
+                day_key=today,
+                entry_time=now,
+                timezone_offset_minutes=int(now.utcoffset().total_seconds() // 60),
+            )
+            entry = self._save_draft(action_id, uuid4(), SaveMoodEntryDraftRequest(values=values))
+            entry = entry.model_copy(update={"check_in_time_zone": zone_name})
+            self._save_entry(entry)
+            return entry
+
+    def load_entry(self, action_id: UUID, entry_id: UUID) -> MoodEntry:
+        self.load_action(action_id)
+        entry = self._load_entry_if_present(action_id, entry_id)
+        if entry is None:
+            raise ActionNotFoundError("Mood entry was not found")
+        return entry
+
+    def claim_preparation(
+        self, action_id: UUID, entry_id: UUID, model: str, *, retry: bool = False
+    ) -> tuple[MoodEntry, bool]:
+        with self._mutation_lock:
+            entry = self.load_entry(action_id, entry_id)
+            preparation = entry.ai_preparation
+            now = datetime.now(UTC)
+            extend_questions = (
+                preparation is not None
+                and preparation.status == "ready"
+                and preparation.prompt_version == "v1"
+                and entry.status == "draft"
+            )
+            if preparation is not None:
+                retry_failure = retry and preparation.status == "unavailable"
+                if preparation.status != "pending" and not extend_questions and not retry_failure:
+                    return entry, False
+                if preparation.status == "pending" and now - preparation.started_at < timedelta(
+                    seconds=90
+                ):
+                    return entry, False
+            if entry.status == "confirmed":
+                return entry, False
+            action = self.load_action(action_id)
+            if action.state != "active":
+                raise ActionConflictError("This Action is not active")
+            preparation = MoodPreparation(
+                status="pending",
+                generation_id=uuid4(),
+                started_at=now,
+                model=model,
+                opening=preparation.opening if preparation is not None else None,
+                sources=preparation.sources if preparation is not None else [],
+                generated_at=preparation.generated_at if preparation is not None else None,
+                last_failure_reason=(preparation.failure_reason or preparation.last_failure_reason)
+                if preparation is not None
+                else None,
+                last_validation_reason=preparation.last_validation_reason
+                if preparation is not None
+                else None,
+                provider_attempts=preparation.provider_attempts if preparation is not None else 0,
+            )
+            entry = entry.model_copy(update={"ai_preparation": preparation})
+            self._save_entry(entry)
+            return entry, True
+
+    def finish_preparation(
+        self, action_id: UUID, entry_id: UUID, preparation: MoodPreparation
+    ) -> MoodEntry:
+        with self._mutation_lock:
+            entry = self.load_entry(action_id, entry_id)
+            action = self.load_action(action_id)
+            current = entry.ai_preparation
+            if (
+                current is None
+                or current.status != "pending"
+                or current.generation_id != preparation.generation_id
+            ):
+                return entry
+            if action.state != "active":
+                preparation = preparation.model_copy(
+                    update={
+                        "status": "ready" if current.opening is not None else "unavailable",
+                        "opening": current.opening,
+                        "sources": current.sources,
+                        "generated_at": current.generated_at,
+                    }
+                )
+            # Metadata never advances the answer revision or replaces newer answers.
+            entry = entry.model_copy(update={"ai_preparation": preparation})
+            self._save_entry(entry)
+            return entry
+
     def _save_draft(
         self,
         action_id: UUID,
@@ -924,6 +1043,8 @@ class ActionService:
             revision=1 if existing is None else existing.revision + 1,
             revision_history=history,
             idempotency_key=idempotency_key,
+            ai_preparation=existing.ai_preparation if existing is not None else None,
+            check_in_time_zone=existing.check_in_time_zone if existing is not None else None,
             created_at=now if existing is None else existing.created_at,
             updated_at=now,
             confirmed_at=(

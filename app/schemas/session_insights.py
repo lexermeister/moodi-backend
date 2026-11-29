@@ -233,4 +233,5 @@ class SessionInsightsResponse(StrictModel):
     prompt_version: str
     model: str
     generated_at: datetime
+    session_date: date | None = None
     result: SessionInsightsDraftResult

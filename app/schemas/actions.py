@@ -5,6 +5,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import Field, model_validator
 
+from app.schemas.mood_preparation import MoodPreparation
 from app.schemas.session_insights import (
     ActivityMention,
     MoodMeasurement,
@@ -308,6 +309,8 @@ class MoodEntry(StrictModel):
     created_at: datetime
     updated_at: datetime
     confirmed_at: datetime | None
+    ai_preparation: MoodPreparation | None = None
+    check_in_time_zone: str | None = None
 
 
 class MoodActionListResponse(StrictModel):
