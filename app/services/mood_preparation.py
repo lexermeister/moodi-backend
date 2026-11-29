@@ -8,9 +8,12 @@ from zoneinfo import ZoneInfo
 from app.core.logging import get_logger
 from app.schemas.actions import MoodAction, MoodEntry
 from app.schemas.mood_preparation import (
+    GeneratedMoodReflection,
     MoodContextReference,
     MoodOpening,
     MoodPreparationFailure,
+    MoodReflectionAnswer,
+    MoodReflectionReply,
     MoodValidationReason,
 )
 from app.services.actions import ActionService
@@ -37,9 +40,10 @@ class MoodPreparationService:
         self.activities = activities
         self.practices = practices
         self.generator = generator
-        self.prompt = (
-            Path(__file__).resolve().parents[1] / "prompts" / "mood_preparation_v2.txt"
-        ).read_text(encoding="utf-8")
+        prompts = Path(__file__).resolve().parents[1] / "prompts"
+        self.prompt = (prompts / "mood_preparation_v2.txt").read_text(encoding="utf-8")
+        self.adaptive_prompt = (prompts / "mood_preparation_v3.txt").read_text(encoding="utf-8")
+        self.reflection_prompt = (prompts / "mood_reflection_v1.txt").read_text(encoding="utf-8")
 
     def prepare(self, action_id: UUID, entry_id: UUID, *, retry: bool = False) -> MoodEntry:
         entry, claimed = self.actions.claim_preparation(
@@ -59,7 +63,8 @@ class MoodPreparationService:
                 preparation = preparation.model_copy(
                     update={"provider_attempts": preparation.provider_attempts + 1}
                 )
-                opening = self.generator.generate(action.recording_id, self.prompt, context)
+                prompt = self.adaptive_prompt if entry.adaptive else self.prompt
+                opening = self.generator.generate(action.recording_id, prompt, context)
                 stage = "validation"
                 try:
                     opening = self.normalize_dates(opening, context["current_local_date"])
@@ -140,6 +145,135 @@ class MoodPreparationService:
             )
         return self.actions.finish_preparation(action_id, entry_id, preparation)
 
+    def reflect(
+        self, action_id: UUID, entry_id: UUID, expected_revision: int, *, retry: bool
+    ) -> MoodEntry:
+        entry, claimed = self.actions.claim_reflection(
+            action_id, entry_id, self.generator.model, expected_revision, retry=retry
+        )
+        if not claimed:
+            return entry
+        reflection = entry.ai_reflection
+        assert reflection is not None
+        action = self.actions.load_action(action_id)
+        assert isinstance(action, MoodAction)
+        try:
+            context, references = self.context(action, entry)
+            for key in ("question_targets", "unfinished_answers", "recent_openings"):
+                context.pop(key)
+            current = MoodContextReference(
+                id=f"entry:{entry.id}",
+                kind="mood_entry",
+                version=str(entry.revision),
+                date=entry.values.relevant_date,
+            )
+            answers = entry.values.reflection_answers
+            context = {
+                "current_entry": {
+                    **current.model_dump(mode="json"),
+                    "data": entry.values.reflection_input(),
+                },
+                "remaining_questions": 2 - len(answers),
+                **context,
+            }
+            references.append(current)
+            for attempt in range(2):
+                try:
+                    generated = self.generator.generate_reflection(
+                        action.recording_id, self.reflection_prompt, context
+                    )
+                    reply = self.validate_reflection(
+                        generated,
+                        references,
+                        current.id,
+                        answers,
+                        context["current_local_date"],
+                        context["allowed_dates"],
+                    )
+                except (MoodPreparationProviderError, ValueError) as error:
+                    invalid = not isinstance(error, MoodPreparationProviderError) or (
+                        error.reason == "invalid_response"
+                    )
+                    if attempt or not invalid:
+                        raise
+                    logger.info(
+                        "Retrying an invalid reflection. | event=mood_reflection_validation_retry "
+                        "recording_id=%s",
+                        action.recording_id,
+                    )
+                    context = {**context, "format_retry": True}
+                else:
+                    break
+            reflection = reflection.model_copy(
+                update={
+                    "status": "ready",
+                    "reply": reply,
+                    "sources": [
+                        reference for reference in references if reference.id in reply.source_ids
+                    ],
+                }
+            )
+        except Exception as error:
+            logger.warning(
+                "Mood reflection unavailable. | event=mood_reflection_unavailable "
+                "recording_id=%s error_type=%s",
+                action.recording_id,
+                type(error).__name__,
+            )
+            reflection = reflection.model_copy(update={"status": "unavailable"})
+        return self.actions.finish_reflection(action_id, entry_id, reflection)
+
+    @classmethod
+    def validate_reflection(
+        cls,
+        reply: GeneratedMoodReflection,
+        references: list[MoodContextReference],
+        current_id: str,
+        answers: list[MoodReflectionAnswer],
+        current_local_date: str,
+        allowed_dates: list[str],
+    ) -> MoodReflectionReply:
+        ids = set(reply.source_ids)
+        if len(ids) != len(reply.source_ids) or not ids <= {ref.id for ref in references}:
+            raise ValueError("Unknown or duplicate reflection evidence")
+        if not answers and reply.kind != "question":
+            raise ValueError("The first reflection must ask about the mood rating")
+        if reply.kind == "finish":
+            if reply.text is not None or ids:
+                raise ValueError("Finish cannot contain generated prose")
+            return MoodReflectionReply(kind="finish", text=None, source_ids=[])
+        if not reply.text or not reply.text.strip():
+            raise ValueError("Reflection text is empty")
+        if re.search(r"\b\d{1,2}\s*(?:/\s*|out\s+of\s+)10\b", reply.text, re.I):
+            raise ValueError("Reflection must leave out numeric ratings")
+        if reply.kind == "question":
+            if (
+                len(answers) >= 2
+                or current_id not in ids
+                or reply.text.count("?") != 1
+                or not reply.text.strip().endswith("?")
+            ):
+                raise ValueError("Expected one optional reflection question")
+            if not answers and not re.search(r"\bmood\b", reply.text, re.I):
+                raise ValueError("The first question must ask about mood")
+            if answers:
+                excerpt = " ".join((reply.answer_excerpt or "").casefold().split())
+                latest_answer = " ".join(answers[-1].answer.casefold().split())
+                if not excerpt or excerpt not in latest_answer:
+                    raise ValueError("The follow-up must cite a detail from the latest answer")
+        elif not answers or ids != {current_id}:
+            raise ValueError("A proposed note must reflect a current answer only")
+        text = (
+            cls.normalize_date_text(reply.text.strip(), current_local_date)
+            if reply.kind == "question"
+            else reply.text.strip()
+        )
+        if reply.kind == "question":
+            cls.validate_dates(text, allowed_dates)
+        elif "{{" in text or "}}" in text:
+            raise ValueError("A session note must use plain text")
+        return MoodReflectionReply(kind=reply.kind, text=text, source_ids=reply.source_ids)
+
     @staticmethod
     def validation_reason(error: Exception) -> MoodValidationReason:
         return {
@@ -152,21 +286,25 @@ class MoodPreparationService:
         }.get(str(error), "unknown")
 
     @staticmethod
-    def normalize_dates(opening: MoodOpening, current_local_date: str) -> MoodOpening:
+    def normalize_date_text(text: str, current_local_date: str) -> str:
         # These calendar words have an exact anchor in the generation context. Save that
         # date so reopening tomorrow cannot change what the original question referred to.
         anchor = date.fromisoformat(current_local_date)
 
-        def normalize(text: str) -> str:
-            def replace(match: re.Match[str]) -> str:
-                word = match.group()
-                day = anchor + timedelta(
-                    days={"today": 0, "yesterday": -1, "tomorrow": 1}[word.lower()]
-                )
-                token = "Date" if word[0].isupper() else "date"
-                return "{{" + token + ":" + day.isoformat() + "}}"
+        def replace(match: re.Match[str]) -> str:
+            word = match.group()
+            day = anchor + timedelta(
+                days={"today": 0, "yesterday": -1, "tomorrow": 1}[word.lower()]
+            )
+            token = "Date" if word[0].isupper() else "date"
+            return "{{" + token + ":" + day.isoformat() + "}}"
 
-            return re.sub(r"\b(today|yesterday|tomorrow)\b", replace, text, flags=re.I)
+        return re.sub(r"\b(today|yesterday|tomorrow)\b", replace, text, flags=re.I)
+
+    @classmethod
+    def normalize_dates(cls, opening: MoodOpening, current_local_date: str) -> MoodOpening:
+        def normalize(text: str) -> str:
+            return cls.normalize_date_text(text, current_local_date)
 
         normalized = opening.model_copy(
             update={
@@ -183,8 +321,9 @@ class MoodPreparationService:
         # Date tokens can be longer than the calendar words they replace.
         return MoodOpening.model_validate(normalized.model_dump())
 
-    @staticmethod
+    @classmethod
     def validate(
+        cls,
         opening: MoodOpening,
         references: list[MoodContextReference],
         allowed_dates: list[str],
@@ -216,6 +355,10 @@ class MoodPreparationService:
             opening.reflection_prompt is not None and not opening.reflection_prompt.strip()
         ):
             raise ValueError("Empty opening")
+        cls.validate_dates(text, allowed_dates)
+
+    @staticmethod
+    def validate_dates(text: str, allowed_dates: list[str]) -> None:
         if any(value not in allowed_dates for value in DATE_TOKEN.findall(text)):
             raise ValueError("Invalid opening dates")
         plain = DATE_TOKEN.sub("", text)
@@ -311,7 +454,19 @@ class MoodPreparationService:
                                 f"entry:{saved.id}",
                                 "mood_entry",
                                 str(saved.revision),
-                                saved.values.model_dump(mode="json"),
+                                {
+                                    **saved.values.model_dump(
+                                        mode="json",
+                                        exclude={
+                                            "reflection_answers",
+                                            "reflection_draft",
+                                            "session_note_draft",
+                                        },
+                                    ),
+                                    "reflection_answers": [
+                                        answer.answer for answer in saved.values.reflection_answers
+                                    ],
+                                },
                             )
                         )
             elif other.type == "do_enjoyable_or_meaningful_activity":
@@ -363,7 +518,9 @@ class MoodPreparationService:
             "current_local_date": local_today.isoformat(),
             "time_zone": str(zone),
             "measurements": action.settings.what_to_record,
-            "question_targets": [
+            "question_targets": []
+            if entry.adaptive
+            else [
                 *action.settings.what_to_record,
                 "feelings",
                 "intensity",

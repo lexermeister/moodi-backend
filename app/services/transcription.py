@@ -11,7 +11,11 @@ from openai import APITimeoutError, OpenAI
 from pydantic import BaseModel, ValidationError
 
 from app.core.logging import get_logger
-from app.schemas.mood_preparation import MoodOpening, MoodPreparationFailure
+from app.schemas.mood_preparation import (
+    GeneratedMoodReflection,
+    MoodOpening,
+    MoodPreparationFailure,
+)
 from app.schemas.session_insights import SessionInsightsResult
 from app.services.session_insights import (
     InsightsNotConfiguredError,
@@ -133,6 +137,25 @@ class OpenAIMoodPreparationGenerator:
     def generate(
         self, recording_id: UUID, prompt: str, input_data: dict[str, object]
     ) -> MoodOpening:
+        return self._generate(recording_id, prompt, input_data, MoodOpening, max_tokens=2200)
+
+    def generate_reflection(
+        self, recording_id: UUID, prompt: str, input_data: dict[str, object]
+    ) -> GeneratedMoodReflection:
+        return self._generate(
+            recording_id, prompt, input_data, GeneratedMoodReflection, max_tokens=400, timeout=15.0
+        )
+
+    def _generate[Reply: BaseModel](
+        self,
+        recording_id: UUID,
+        prompt: str,
+        input_data: dict[str, object],
+        response_type: type[Reply],
+        *,
+        max_tokens: int,
+        timeout: float = 25.0,
+    ) -> Reply:
         started = monotonic()
         request_id = str(uuid4())
         logger.info(
@@ -155,14 +178,14 @@ class OpenAIMoodPreparationGenerator:
                     {"role": "system", "content": prompt},
                     {"role": "user", "content": json.dumps(input_data, ensure_ascii=False)},
                 ],
-                text_format=MoodOpening,
+                text_format=response_type,
                 store=False,
-                timeout=25.0,
-                max_output_tokens=2200,
+                timeout=timeout,
+                max_output_tokens=max_tokens,
                 extra_headers={"X-Client-Request-Id": request_id},
             )
             result = getattr(response, "output_parsed", None)
-            if not isinstance(result, MoodOpening):
+            if not isinstance(result, response_type):
                 raise MoodPreparationProviderError(
                     "Mood preparation returned no opening", reason="invalid_response"
                 )

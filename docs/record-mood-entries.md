@@ -163,3 +163,27 @@ Each provider attempt retains its 25-second timeout; the mobile request allows 6
 the two-attempt validation path. Provider failures are not automatically retried.
 `last_failure_reason`, `last_validation_reason`, and cumulative `provider_attempts` retain safe
 diagnostics after recovery; generated text and provider errors are never logged.
+
+## Adaptive reflection
+
+Mobile sends `adaptive: true` when opening today's entry. New numeric check-ins use
+prompt v3 for a brief opening. Existing entries keep the flow they started with.
+
+After saving ratings or a reflection reply, call
+`POST /actions/{action_id}/entries/{entry_id}/reflect` with the saved
+`expected_revision`. The endpoint reuses an existing ready or pending reply and
+accepts `retry: true` for an unavailable reply. The server discards a pending
+result if the ratings, relevant date, or submitted answers change, or if the
+entry is confirmed. The opening and reflection use the configured Moodi model,
+which defaults to GPT-6 Luna.
+
+An entry can be confirmed with ratings alone. Submitted reflection answers keep
+the question each answer addressed. The first question explores what shaped the
+person's mood, using very low or high ratings to decide where to focus without
+repeating the number. At most one follow-up stays on that topic. The app shows
+a closing when reflection ends and a review of the entered ratings and answers
+before confirmation. Luna reads the full reply with the question it answers before
+deciding whether to follow up. If a reply cannot be generated, the app offers retry
+or review. Users can move to review at any point after the ratings.
+A session note is carried into Journey when the user marks it and confirms the
+entry. AI proposals and in-progress edits are distinct from the marked note.

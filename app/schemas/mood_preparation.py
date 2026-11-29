@@ -3,13 +3,14 @@ from typing import Literal
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 
 from app.schemas.session_insights import StrictModel
 
 
 class OpenDailyMoodRequest(StrictModel):
     time_zone: str = Field(min_length=1, max_length=120)
+    adaptive: bool = False
 
     @field_validator("time_zone")
     @classmethod
@@ -90,3 +91,46 @@ class MoodPreparation(StrictModel):
     last_failure_reason: MoodPreparationFailure | None = None
     last_validation_reason: MoodValidationReason | None = None
     provider_attempts: int = Field(default=0, ge=0)
+
+
+class PrepareMoodReflectionRequest(StrictModel):
+    expected_revision: int = Field(ge=1)
+    retry: bool = False
+
+
+class MoodReflectionAnswer(StrictModel):
+    question_id: UUID | None = None
+    question: str | None = Field(default=None, min_length=1, max_length=240)
+    answer: str = Field(min_length=1, max_length=750)
+
+    @field_validator("answer")
+    @classmethod
+    def nonblank_answer(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Write something before submitting a reflection answer")
+        return value.strip()
+
+    @model_validator(mode="after")
+    def validate_question_pair(self) -> "MoodReflectionAnswer":
+        if (self.question is None) != (self.question_id is None):
+            raise ValueError("A reflection question needs its saved identifier")
+        return self
+
+
+class MoodReflectionReply(StrictModel):
+    kind: Literal["question", "note", "finish"]
+    text: str | None = Field(max_length=240)
+    source_ids: list[str] = Field(max_length=4)
+
+
+class GeneratedMoodReflection(MoodReflectionReply):
+    answer_excerpt: str | None = Field(max_length=160)
+
+
+class MoodReflection(StrictModel):
+    status: Literal["pending", "ready", "unavailable"]
+    generation_id: UUID
+    started_at: datetime
+    model: str
+    reply: MoodReflectionReply | None = None
+    sources: list[MoodContextReference] = Field(default_factory=list)

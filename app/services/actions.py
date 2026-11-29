@@ -29,7 +29,7 @@ from app.schemas.actions import (
     RecordMoodActionSettings,
     SaveMoodEntryDraftRequest,
 )
-from app.schemas.mood_preparation import MoodPreparation
+from app.schemas.mood_preparation import MoodPreparation, MoodReflection
 from app.schemas.session_insights import (
     EnjoyableActivityCandidate,
     PracticeCandidate,
@@ -634,7 +634,7 @@ class ActionService:
         with self._mutation_lock:
             return self._save_draft(action_id, entry_id, request)
 
-    def open_daily(self, action_id: UUID, time_zone: str) -> MoodEntry:
+    def open_daily(self, action_id: UUID, time_zone: str, *, adaptive: bool = False) -> MoodEntry:
         """Reserve the existing entry before preparation or answers, in one process."""
         with self._mutation_lock:
             action = self.load_action(action_id)
@@ -667,8 +667,23 @@ class ActionService:
                 entry_time=now,
                 timezone_offset_minutes=int(now.utcoffset().total_seconds() // 60),
             )
-            entry = self._save_draft(action_id, uuid4(), SaveMoodEntryDraftRequest(values=values))
-            entry = entry.model_copy(update={"check_in_time_zone": zone_name})
+            self._validate_values(action, values, confirmed=False)
+            entry = self._next_entry(
+                existing=None,
+                entry_id=uuid4(),
+                action_id=action_id,
+                values=values,
+                status="draft",
+                now=now.astimezone(UTC),
+                idempotency_key=None,
+            )
+            entry = entry.model_copy(
+                update={
+                    "check_in_time_zone": zone_name,
+                    "adaptive": adaptive
+                    and action.settings.configuration.input_kind == "numeric_0_10",
+                }
+            )
             self._save_entry(entry)
             return entry
 
@@ -710,6 +725,7 @@ class ActionService:
                 generation_id=uuid4(),
                 started_at=now,
                 model=model,
+                prompt_version="v3" if entry.adaptive else "v2",
                 opening=preparation.opening if preparation is not None else None,
                 sources=preparation.sources if preparation is not None else [],
                 generated_at=preparation.generated_at if preparation is not None else None,
@@ -752,6 +768,59 @@ class ActionService:
             self._save_entry(entry)
             return entry
 
+    def claim_reflection(
+        self, action_id: UUID, entry_id: UUID, model: str, expected_revision: int, *, retry: bool
+    ) -> tuple[MoodEntry, bool]:
+        with self._mutation_lock:
+            entry = self.load_entry(action_id, entry_id)
+            if entry.status == "confirmed":
+                return entry, False
+            self._ensure_revision(entry, expected_revision)
+            if (
+                not entry.adaptive
+                or entry.values.current_step != "reflection"
+                or entry.values.mood_value is None
+            ):
+                raise ActionConflictError("Save your ratings before starting a reflection")
+            if self.load_action(action_id).state != "active":
+                raise ActionConflictError("This Action is not active")
+            now = datetime.now(UTC)
+            current = entry.ai_reflection
+            if current is not None:
+                if current.status == "ready" or (current.status == "unavailable" and not retry):
+                    return entry, False
+                if current.status == "pending" and now - current.started_at < timedelta(seconds=40):
+                    return entry, False
+            entry = entry.model_copy(
+                update={
+                    "ai_reflection": MoodReflection(
+                        status="pending",
+                        generation_id=uuid4(),
+                        started_at=now,
+                        model=model,
+                    )
+                }
+            )
+            self._save_entry(entry)
+            return entry, True
+
+    def finish_reflection(
+        self, action_id: UUID, entry_id: UUID, reflection: MoodReflection
+    ) -> MoodEntry:
+        with self._mutation_lock:
+            entry = self.load_entry(action_id, entry_id)
+            current = entry.ai_reflection
+            if (
+                entry.status == "confirmed"
+                or current is None
+                or current.status != "pending"
+                or current.generation_id != reflection.generation_id
+            ):
+                return entry
+            entry = entry.model_copy(update={"ai_reflection": reflection})
+            self._save_entry(entry)
+            return entry
+
     def _save_draft(
         self,
         action_id: UUID,
@@ -764,6 +833,7 @@ class ActionService:
         if existing is not None and existing.status == "confirmed":
             raise ActionConflictError("Confirmed entries must be amended")
         self._ensure_revision(existing, request.expected_revision)
+        self._validate_reflection_values(existing, request.values)
         if existing is not None and existing.values == request.values:
             return existing
 
@@ -803,6 +873,7 @@ class ActionService:
                 return existing
             raise ActionConflictError("Mood entry is already confirmed")
         self._ensure_revision(existing, request.expected_revision)
+        self._validate_reflection_values(existing, request.values)
 
         now = datetime.now(UTC)
         entry = self._next_entry(
@@ -837,6 +908,7 @@ class ActionService:
         if existing.status != "confirmed":
             raise ActionConflictError("Draft entries must be saved or confirmed")
         self._ensure_revision(existing, request.expected_revision)
+        self._validate_reflection_values(existing, request.values)
         if existing.values == request.values:
             return existing
 
@@ -1015,6 +1087,37 @@ class ActionService:
             raise ActionConflictError("Mood entry changed; review the latest version")
 
     @staticmethod
+    def _validate_reflection_values(existing: MoodEntry | None, values: MoodEntryValues) -> None:
+        if existing is None or not existing.adaptive:
+            if (
+                values.reflection_answers
+                or values.reflection_draft
+                or values.session_note
+                or values.session_note_draft
+                or values.current_step == "reflection"
+            ):
+                raise ActionConflictError("This entry does not use adaptive reflection")
+            return
+        previous = existing.values.reflection_answers
+        if (
+            values.reflection_answers[: len(previous)] != previous
+            or len(values.reflection_answers) > len(previous) + 1
+        ):
+            raise ActionConflictError("Reflection answers changed; reopen your check-in")
+        if len(values.reflection_answers) == len(previous):
+            return
+        answer = values.reflection_answers[-1]
+        reflection = existing.ai_reflection
+        if answer.question_id is not None and (
+            reflection is None
+            or reflection.generation_id != answer.question_id
+            or reflection.reply is None
+            or reflection.reply.kind != "question"
+            or reflection.reply.text != answer.question
+        ):
+            raise ActionConflictError("This reflection question changed; reopen your check-in")
+
+    @staticmethod
     def _next_entry(
         *,
         existing: MoodEntry | None,
@@ -1026,6 +1129,11 @@ class ActionService:
         idempotency_key: str | None,
     ) -> MoodEntry:
         history = list(existing.revision_history) if existing is not None else []
+        reflection = existing.ai_reflection if existing is not None else None
+        if existing is not None and existing.values.reflection_input() != values.reflection_input():
+            reflection = None
+        if reflection is not None and status == "confirmed" and reflection.status != "ready":
+            reflection = None
         if existing is not None:
             history.append(
                 MoodEntryRevision(
@@ -1045,6 +1153,8 @@ class ActionService:
             idempotency_key=idempotency_key,
             ai_preparation=existing.ai_preparation if existing is not None else None,
             check_in_time_zone=existing.check_in_time_zone if existing is not None else None,
+            adaptive=existing.adaptive if existing is not None else False,
+            ai_reflection=reflection,
             created_at=now if existing is None else existing.created_at,
             updated_at=now,
             confirmed_at=(

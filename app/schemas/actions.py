@@ -5,7 +5,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import Field, model_validator
 
-from app.schemas.mood_preparation import MoodPreparation
+from app.schemas.mood_preparation import MoodPreparation, MoodReflection, MoodReflectionAnswer
 from app.schemas.session_insights import (
     ActivityMention,
     MoodMeasurement,
@@ -241,6 +241,7 @@ class MoodEntryValues(StrictModel):
         "thoughts",
         "actions_taken",
         "review",
+        "reflection",
     ] = "mood"
     relevant_date: date
     entry_time: datetime
@@ -252,6 +253,23 @@ class MoodEntryValues(StrictModel):
     thoughts: str | None = Field(default=None, min_length=1, max_length=2000)
     actions_taken: str | None = Field(default=None, min_length=1, max_length=2000)
     scale_id: str | None = Field(default=None, min_length=1, max_length=120)
+    reflection_answers: list[MoodReflectionAnswer] = Field(default_factory=list, max_length=2)
+    reflection_draft: str | None = Field(default=None, max_length=750)
+    session_note: str | None = Field(default=None, max_length=1600)
+    session_note_draft: str | None = Field(default=None, max_length=750)
+
+    def reflection_input(self) -> dict[str, object]:
+        return self.model_dump(
+            mode="json",
+            include={
+                "relevant_date",
+                "mood_value",
+                "energy_value",
+                "sleep_quality_value",
+                "motivation_value",
+                "reflection_answers",
+            },
+        )
 
     @model_validator(mode="after")
     def validate_captured_date(self) -> "MoodEntryValues":
@@ -311,6 +329,8 @@ class MoodEntry(StrictModel):
     confirmed_at: datetime | None
     ai_preparation: MoodPreparation | None = None
     check_in_time_zone: str | None = None
+    adaptive: bool = False
+    ai_reflection: MoodReflection | None = None
 
 
 class MoodActionListResponse(StrictModel):

@@ -23,7 +23,11 @@ from app.schemas.actions import (
     PracticeAction,
     SaveMoodEntryDraftRequest,
 )
-from app.schemas.mood_preparation import OpenDailyMoodRequest, PrepareMoodRequest
+from app.schemas.mood_preparation import (
+    OpenDailyMoodRequest,
+    PrepareMoodReflectionRequest,
+    PrepareMoodRequest,
+)
 from app.services.actions import (
     ActionConflictError,
     ActionNotFoundError,
@@ -53,6 +57,7 @@ _ACTION_OPERATIONS = {
     "mood_entries_export_failed": "export mood entries",
     "mood_daily_open_failed": "open the daily check-in",
     "mood_preparation_failed": "prepare the check-in",
+    "mood_reflection_failed": "prepare the reflection",
 }
 
 
@@ -278,7 +283,9 @@ def delete_mood_action(action_id: UUID, request: Request) -> Response:
 @router.post("/actions/{action_id}/entries/today", response_model=MoodEntry)
 def open_daily_mood(action_id: UUID, payload: OpenDailyMoodRequest, request: Request) -> MoodEntry:
     try:
-        return get_action_service(request).open_daily(action_id, payload.time_zone)
+        return get_action_service(request).open_daily(
+            action_id, payload.time_zone, adaptive=payload.adaptive
+        )
     except (
         ActionNotFoundError,
         ActionConflictError,
@@ -303,6 +310,23 @@ def prepare_mood_entry(
         ActionStorageError,
     ) as error:
         _raise_action_error(error, event="mood_preparation_failed")
+
+
+@router.post("/actions/{action_id}/entries/{entry_id}/reflect", response_model=MoodEntry)
+def prepare_mood_reflection(
+    action_id: UUID, entry_id: UUID, payload: PrepareMoodReflectionRequest, request: Request
+) -> MoodEntry:
+    try:
+        return request.app.state.mood_preparation_service.reflect(
+            action_id, entry_id, payload.expected_revision, retry=payload.retry
+        )
+    except (
+        ActionNotFoundError,
+        ActionConflictError,
+        ActionValidationError,
+        ActionStorageError,
+    ) as error:
+        _raise_action_error(error, event="mood_reflection_failed")
 
 
 @router.put("/actions/{action_id}/entries/{entry_id}/draft", response_model=MoodEntry)
