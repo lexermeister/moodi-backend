@@ -16,6 +16,7 @@ from app.schemas.mood_preparation import (
     MoodOpening,
     MoodPreparationFailure,
 )
+from app.schemas.mood_reminders import MoodReminderDecision
 from app.schemas.session_insights import SessionInsightsResult
 from app.services.session_insights import (
     InsightsNotConfiguredError,
@@ -144,6 +145,13 @@ class OpenAIMoodPreparationGenerator:
     ) -> GeneratedMoodReflection:
         return self._generate(
             recording_id, prompt, input_data, GeneratedMoodReflection, max_tokens=400, timeout=15.0
+        )
+
+    def generate_reminder(
+        self, recording_id: UUID, prompt: str, input_data: dict[str, object]
+    ) -> MoodReminderDecision:
+        return self._generate(
+            recording_id, prompt, input_data, MoodReminderDecision, max_tokens=650, timeout=15.0
         )
 
     def _generate[Reply: BaseModel](

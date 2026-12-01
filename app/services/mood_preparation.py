@@ -372,7 +372,7 @@ class MoodPreparationService:
             raise ValueError("Opening contains unstable date references")
 
     def context(
-        self, action: MoodAction, entry: MoodEntry
+        self, action: MoodAction, entry: MoodEntry, *, at: datetime | None = None
     ) -> tuple[dict[str, object], list[MoodContextReference]]:
         zone = ZoneInfo(entry.check_in_time_zone or action.settings.preferred_time_zone or "UTC")
         sources: list[dict[str, object]] = []
@@ -512,7 +512,7 @@ class MoodPreparationService:
             eligible, key=lambda item: item[:3], reverse=True
         )[:20]:
             add(source_id, kind, version, source_day, data)
-        local_today = datetime.now(UTC).astimezone(zone).date()
+        local_today = (at or datetime.now(UTC)).astimezone(zone).date()
         return {
             "check_in_date": entry.values.relevant_date.isoformat(),
             "current_local_date": local_today.isoformat(),

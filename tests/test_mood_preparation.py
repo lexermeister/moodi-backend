@@ -4,6 +4,7 @@ from datetime import UTC, datetime, timedelta
 from threading import Event
 from types import SimpleNamespace
 from uuid import UUID, uuid4
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -361,7 +362,8 @@ def test_context_uses_confirmed_outcomes_and_excludes_drafts_and_older_entries(r
         current = actions.load_entry(UUID(action["id"]), UUID(entry["id"]))
         service = client.app.state.mood_preparation_service
         # Same-day boundaries are tested separately; this makes the test independent of host date.
-        attempt_date = datetime.now(UTC).date()
+        zone = ZoneInfo(current.check_in_time_zone or "UTC")
+        attempt_date = datetime.now(zone).date()
         current = current.model_copy(
             update={
                 "values": current.values.model_copy(

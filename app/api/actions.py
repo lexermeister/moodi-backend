@@ -411,7 +411,7 @@ def list_mood_entries(
         entries = get_action_service(request).list_entries(action_id, date_from, date_to)
     except (ActionNotFoundError, ActionStorageError) as error:
         _raise_action_error(error, event="mood_entries_list_failed")
-    return MoodEntryListResponse(entries=entries)
+    return MoodEntryListResponse(entries=[entry for entry in entries if not entry.prepared_only])
 
 
 @router.post("/actions/{action_id}/entries/export", response_model=MoodEntryExportResponse)

@@ -8,8 +8,8 @@ session insights from the saved transcript.
 Upload, transcription, and insight requests are synchronous: their responses are returned only
 after the requested artifact has been saved locally.
 
-This milestone intentionally has no authentication, database, Supabase integration, queue,
-worker, reminders, or clinical-record integration.
+This service currently supports one private installation with local filesystem storage. User
+authentication, a shared database, and clinical-record integration are still deferred.
 
 ## What is implemented
 
@@ -35,6 +35,7 @@ worker, reminders, or clinical-record integration.
 - `GET` and `PUT /recordings/{recording_id}/insights/review` for a separate client-reviewed layer.
 - Reviewable Record mood Actions with dated drafts, confirmed entries, history, export, and
   permanent cascade deletion.
+- Opt-in Record mood reminders with a Luna-authored Today card and a saved check-in opening.
 - Reviewable relaxation/breathing practice Actions with daily/no-time defaults, optional
   duration and tension ratings, resumable drafts, confirmed outcomes, and amendment history.
 - Idempotent transcript and insight generation backed by versioned local artifacts.
@@ -102,6 +103,8 @@ cp .env.example .env
 | `OPENAI_ROLE_ATTRIBUTION_MODEL` | `gpt-4o-mini` | Model that maps diarized speakers to client and therapist roles. |
 | `OPENAI_INSIGHTS_MODEL` | `gpt-6-luna` | Model that produces structured session insights. |
 | `OPENAI_MOOD_PREPARATION_MODEL` | `gpt-6-luna` | Model that prepares saved contextual Record Mood openings. |
+| `MOOD_REMINDERS_ENABLED` | `false` | Runs the Record mood scheduler and enables the Today reminder feed. |
+| `MOOD_REMINDER_TEST_TOKEN` | none | Server-only bearer token for the optional private Run reminder now endpoint. |
 | `OPENAI_INSIGHTS_REASONING_EFFORT` | `none` | Reasoning effort for session insights; `none` favors low latency. |
 | `PORT` | `8000` in Docker | HTTP port used by the container. Hosting platforms can override it. |
 
@@ -423,6 +426,33 @@ Record mood entries support draft, confirmation, correction history, deletion, a
 export under `/actions/{action_id}/entries`. Entries before the Action start date, or after a fixed
 Action's end date, are rejected.
 
+### Try Record mood reminders
+
+For the live single-user flow, set `MOOD_REMINDERS_ENABLED=true` in the private backend.
+Use one backend process with persistent storage. In Moodi, agree to a numeric Record mood action
+with a schedule, then select **Remind me at …** on Today. Time is interpreted in the action’s
+selected timezone. The scheduler checks every 15 seconds and accepts a scheduled time up to
+15 minutes late.
+
+At the selected time, Luna uses the latest reviewed session and confirmed actions and entries
+since that session to decide whether to show a card. Moodi saves the opening on the daily entry
+before publishing the card. Tapping the card opens that exact entry. Manual opens reuse the
+same entry, and the card expires when the entry is completed or the local date changes.
+
+To exercise the same path immediately, put a private `MOOD_REMINDER_TEST_TOKEN` in the backend
+environment and restart. With the token also set in your local shell, run:
+
+```bash
+curl --fail-with-body -X POST \
+  -H "Authorization: Bearer ${MOOD_REMINDER_TEST_TOKEN}" \
+  "http://localhost:8000/internal/reminders/mood/${ACTION_ID}/run"
+```
+
+The endpoint bypasses the scheduled clock time while honoring opt-in, cadence, local date,
+completion, and one reminder per day. A successful test run consumes that day’s reminder.
+The standalone browser replay lives in the mobile repository and needs no connection to this
+backend. Native push delivery is a separate milestone.
+
 ### Permanently delete a Record mood Action
 
 ```http
@@ -728,8 +758,8 @@ session insight generation. These features are deliberately deferred:
 - Database metadata and recording ownership.
 - Supabase or other object storage.
 - Audio-content validation beyond extension and MIME screening.
-- Queues, workers, retries, and background jobs.
-- Reminders, action execution, scheduling, or writes to clinical records.
+- External queues and distributed workers.
+- Native push delivery, broader action scheduling, and writes to clinical records.
 - Horizontal scaling across multiple application replicas.
 
 The next storage milestone should replace the local volume with object storage before introducing

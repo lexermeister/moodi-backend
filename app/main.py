@@ -1,3 +1,4 @@
+import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -10,6 +11,7 @@ from app.api import (
     activity_attempts,
     demo_reset,
     health,
+    mood_reminders,
     practice_attempts,
     recordings,
     session_insights,
@@ -21,6 +23,7 @@ from app.core.logging import configure_logging, get_logger
 from app.services.actions import ActionService
 from app.services.activity_attempts import ActivityAttemptService
 from app.services.mood_preparation import MoodPreparationService
+from app.services.mood_reminders import MoodReminderService
 from app.services.practice_attempts import PracticeAttemptService
 from app.services.recording_storage import RecordingStorage
 from app.services.session_insights import SessionInsightsService
@@ -99,6 +102,18 @@ def create_app(
                 transcription_client,
             ),
         )
+        reminder_service = MoodReminderService(
+            action_service,
+            application.state.mood_preparation_service,
+            enabled=application_settings.mood_reminders_enabled,
+        )
+        application.state.mood_reminder_service = reminder_service
+        stop_reminders = asyncio.Event()
+        reminder_worker = (
+            asyncio.create_task(reminder_service.watch(stop_reminders))
+            if reminder_service.enabled
+            else None
+        )
         logger.info(
             "Moodi backend started and is ready to accept requests. | event=application_started "
             "app_env=%s recordings_dir=%s max_upload_mb=%s transcription_model=%s "
@@ -116,6 +131,9 @@ def create_app(
         try:
             yield
         finally:
+            if reminder_worker is not None:
+                stop_reminders.set()
+                await reminder_worker
             logger.info("Moodi backend shut down. | event=application_stopped")
 
     application = FastAPI(title="Moodi API", lifespan=lifespan)
@@ -132,6 +150,7 @@ def create_app(
     application.include_router(session_insights.router)
     application.include_router(session_insights_review.router)
     application.include_router(actions.router)
+    application.include_router(mood_reminders.router)
     application.include_router(activity_attempts.router)
     application.include_router(practice_attempts.router)
     application.include_router(demo_reset.router)

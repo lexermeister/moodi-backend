@@ -95,6 +95,7 @@ class MoodAction(StrictModel):
     settings: RecordMoodActionSettings
     created_at: datetime
     revision: int = Field(ge=1)
+    reminders_enabled: bool = False
 
 
 class ActivityActionSettings(StrictModel):
@@ -331,6 +332,7 @@ class MoodEntry(StrictModel):
     check_in_time_zone: str | None = None
     adaptive: bool = False
     ai_reflection: MoodReflection | None = None
+    prepared_only: bool = False
 
 
 class MoodActionListResponse(StrictModel):

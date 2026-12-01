@@ -30,6 +30,7 @@ from app.schemas.actions import (
     SaveMoodEntryDraftRequest,
 )
 from app.schemas.mood_preparation import MoodPreparation, MoodReflection
+from app.schemas.mood_reminders import MoodReminderOccurrence, mood_reminder_id
 from app.schemas.session_insights import (
     EnjoyableActivityCandidate,
     PracticeCandidate,
@@ -69,6 +70,7 @@ class ActionService:
         self.reviews_directory = self.root / "reviews"
         self.confirmations_directory = self.root / "confirmations"
         self.entries_directory = self.root / "entries"
+        self.reminders_directory = self.root / "reminders"
         self.deletions_directory = self.root / ".deleting"
         self.insights_service = insights_service
         self._mutation_lock = RLock()
@@ -78,6 +80,7 @@ class ActionService:
         self.reviews_directory.mkdir(parents=True, exist_ok=True)
         self.confirmations_directory.mkdir(parents=True, exist_ok=True)
         self.entries_directory.mkdir(parents=True, exist_ok=True)
+        self.reminders_directory.mkdir(parents=True, exist_ok=True)
         self.deletions_directory.mkdir(parents=True, exist_ok=True)
         self._recover_pending_deletions()
 
@@ -606,6 +609,10 @@ class ActionService:
             ],
             *[(path, deletion_path / "confirmations" / path.name) for path in confirmation_paths],
             (entries_path, deletion_path / "entries" / entries_path.name),
+            (
+                self.reminders_directory / str(action_id),
+                deletion_path / "reminders" / str(action_id),
+            ),
             (action_path, deletion_path / "records" / action_path.name),
         ]
         moved: list[tuple[Path, Path]] = []
@@ -634,7 +641,15 @@ class ActionService:
         with self._mutation_lock:
             return self._save_draft(action_id, entry_id, request)
 
-    def open_daily(self, action_id: UUID, time_zone: str, *, adaptive: bool = False) -> MoodEntry:
+    def open_daily(
+        self,
+        action_id: UUID,
+        time_zone: str,
+        *,
+        adaptive: bool = False,
+        at: datetime | None = None,
+        prepare_only: bool = False,
+    ) -> MoodEntry:
         """Reserve the existing entry before preparation or answers, in one process."""
         with self._mutation_lock:
             action = self.load_action(action_id)
@@ -645,7 +660,7 @@ class ActionService:
             if action.state != "active":
                 raise ActionConflictError("This Action is not active")
             zone_name = action.settings.preferred_time_zone or time_zone
-            now = datetime.now(UTC).astimezone(ZoneInfo(zone_name))
+            now = (at or datetime.now(UTC)).astimezone(ZoneInfo(zone_name))
             today = now.date()
             matches = [
                 entry
@@ -660,6 +675,8 @@ class ActionService:
                 if entry.check_in_time_zone is None:
                     entry = entry.model_copy(update={"check_in_time_zone": zone_name})
                     self._save_entry(entry)
+                if entry.prepared_only and not prepare_only:
+                    return self._start_prepared_entry(entry, now)
                 return entry
             values = MoodEntryValues(
                 relevant_date=today,
@@ -682,6 +699,7 @@ class ActionService:
                     "check_in_time_zone": zone_name,
                     "adaptive": adaptive
                     and action.settings.configuration.input_kind == "numeric_0_10",
+                    "prepared_only": prepare_only,
                 }
             )
             self._save_entry(entry)
@@ -693,6 +711,80 @@ class ActionService:
         if entry is None:
             raise ActionNotFoundError("Mood entry was not found")
         return entry
+
+    def set_mood_reminders(self, action_id: UUID, enabled: bool) -> MoodAction:
+        with self._mutation_lock:
+            action = self.load_action(action_id)
+            if not isinstance(action, MoodAction):
+                raise ActionNotFoundError("Record mood action was not found")
+            settings = action.settings
+            if enabled and (
+                action.state != "active"
+                or settings.configuration.input_kind != "numeric_0_10"
+                or not settings.cadence
+                or not settings.preferred_check_in_time
+                or not settings.preferred_time_zone
+            ):
+                raise ActionConflictError(
+                    "Choose a schedule for Record mood before enabling reminders"
+                )
+            if action.reminders_enabled != enabled:
+                action = action.model_copy(update={"reminders_enabled": enabled})
+                self._atomic_write(self._action_path(action_id), action.model_dump(mode="json"))
+            return action
+
+    def load_mood_reminder(
+        self, action_id: UUID, reminder_id: UUID
+    ) -> MoodReminderOccurrence | None:
+        path = self._reminder_path(action_id, reminder_id)
+        if not path.is_file():
+            return None
+        return self._load_model(path, MoodReminderOccurrence, "Failed to load mood reminder")
+
+    def save_mood_reminder(
+        self,
+        action: MoodAction,
+        entry_id: UUID,
+        reminder_id: UUID,
+        occurrence: MoodReminderOccurrence,
+    ) -> bool:
+        with self._mutation_lock:
+            if self._load_action_if_present(action.id) != action:
+                return False
+            entry = self._load_entry_if_present(action.id, entry_id)
+            if entry is None or entry.status != "draft" or self.mood_entry_day_complete(entry):
+                return False
+            path = self._reminder_path(action.id, reminder_id)
+            self._atomic_write(path, occurrence.model_dump(mode="json"))
+            return True
+
+    def mood_entry_day_complete(self, entry: MoodEntry) -> bool:
+        return any(
+            other.status == "confirmed" and other.values.relevant_date == entry.values.relevant_date
+            for other in self.list_entries(entry.action_id)
+        )
+
+    def open_prepared_entry(self, action: MoodAction, entry_id: UUID, at: datetime) -> MoodEntry:
+        with self._mutation_lock:
+            if self.load_action(action.id) != action:
+                raise ActionConflictError("This reminder is no longer active")
+            entry = self.load_entry(action.id, entry_id)
+            if entry.status != "draft" or self.mood_entry_day_complete(entry):
+                raise ActionConflictError("This check-in is complete")
+            return self._start_prepared_entry(entry, at) if entry.prepared_only else entry
+
+    def _start_prepared_entry(self, entry: MoodEntry, at: datetime) -> MoodEntry:
+        values = entry.values.model_copy(
+            update={
+                "entry_time": at,
+                "timezone_offset_minutes": int(at.utcoffset().total_seconds() // 60),
+            }
+        )
+        opened = entry.model_copy(
+            update={"prepared_only": False, "values": values, "updated_at": at.astimezone(UTC)}
+        )
+        self._save_entry(opened)
+        return opened
 
     def claim_preparation(
         self, action_id: UUID, entry_id: UUID, model: str, *, retry: bool = False
@@ -767,6 +859,22 @@ class ActionService:
             entry = entry.model_copy(update={"ai_preparation": preparation})
             self._save_entry(entry)
             return entry
+
+    def release_preparation(
+        self,
+        action_id: UUID,
+        entry_id: UUID,
+        generation_id: UUID,
+        previous: MoodPreparation | None,
+    ) -> None:
+        with self._mutation_lock:
+            entry = self.load_entry(action_id, entry_id)
+            current = entry.ai_preparation
+            if current and current.status == "pending" and current.generation_id == generation_id:
+                # A reclaimed lease cannot be restored as another in-flight request.
+                if previous and previous.status == "pending":
+                    previous = None
+                self._save_entry(entry.model_copy(update={"ai_preparation": previous}))
 
     def claim_reflection(
         self, action_id: UUID, entry_id: UUID, model: str, expected_revision: int, *, retry: bool
@@ -962,8 +1070,15 @@ class ActionService:
                 "This Action does not accept mood entries", reason="wrong_action_type"
             )
         path = self._entry_path(action_id, entry_id)
-        if not path.is_file():
+        entry = self._load_entry_if_present(action_id, entry_id)
+        if entry is None:
             raise ActionNotFoundError("Mood entry was not found")
+        reminder_id = mood_reminder_id(action_id, entry.values.relevant_date)
+        occurrence = self.load_mood_reminder(action_id, reminder_id)
+        if occurrence and occurrence.card and occurrence.card.entry_id == entry_id:
+            self._atomic_write(
+                self._reminder_path(action_id, reminder_id), MoodReminderOccurrence().model_dump()
+            )
         try:
             path.unlink()
         except OSError as error:
@@ -1324,10 +1439,17 @@ class ActionService:
     def _entry_path(self, action_id: UUID, entry_id: UUID) -> Path:
         return self._entry_directory(action_id) / f"{entry_id}.json"
 
+    def _reminder_path(self, action_id: UUID, reminder_id: UUID) -> Path:
+        return self.reminders_directory / str(action_id) / f"{reminder_id}.json"
+
     def _deletion_path(self, action_id: UUID) -> Path:
         return self.deletions_directory / str(action_id)
 
     def _recover_pending_deletions(self) -> None:
+        with self._mutation_lock:
+            self._recover_staged_deletions()
+
+    def _recover_staged_deletions(self) -> None:
         if not self.deletions_directory.is_dir():
             return
         try:
@@ -1355,6 +1477,7 @@ class ActionService:
             "reviews": self.reviews_directory,
             "confirmations": self.confirmations_directory,
             "entries": self.entries_directory,
+            "reminders": self.reminders_directory,
         }
         try:
             for group, destination_directory in destinations.items():

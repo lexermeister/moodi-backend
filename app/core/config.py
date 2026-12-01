@@ -2,7 +2,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, field_validator
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
@@ -40,6 +40,8 @@ class Settings(BaseSettings):
     openai_role_attribution_model: str = "gpt-4o-mini"
     openai_insights_model: str = "gpt-6-luna"
     openai_mood_preparation_model: str = "gpt-6-luna"
+    mood_reminders_enabled: bool = False
+    mood_reminder_test_token: SecretStr | None = None
     openai_insights_reasoning_effort: Literal["none", "low", "medium", "high", "xhigh", "max"] = (
         "none"
     )
