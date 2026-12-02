@@ -13,6 +13,7 @@ from app.api import (
     health,
     mood_reminders,
     practice_attempts,
+    pre_session_insights,
     recordings,
     session_insights,
     session_insights_review,
@@ -25,12 +26,14 @@ from app.services.activity_attempts import ActivityAttemptService
 from app.services.mood_preparation import MoodPreparationService
 from app.services.mood_reminders import MoodReminderService
 from app.services.practice_attempts import PracticeAttemptService
+from app.services.pre_session_insights import PreSessionInsightsService
 from app.services.recording_storage import RecordingStorage
 from app.services.session_insights import SessionInsightsService
 from app.services.session_insights_review import SessionInsightsReviewService
 from app.services.transcript_store import TranscriptStore
 from app.services.transcription import (
     OpenAIMoodPreparationGenerator,
+    OpenAIPreSessionGenerator,
     OpenAISessionInsightsGenerator,
     TranscriptionClient,
     TranscriptionService,
@@ -90,6 +93,19 @@ def create_app(
         )
         application.state.practice_attempt_service = PracticeAttemptService(
             application_settings.recordings_path, action_service
+        )
+        application.state.pre_session_insights_service = PreSessionInsightsService(
+            storage,
+            application.state.session_insights_review_service,
+            action_service,
+            application.state.activity_attempt_service,
+            application.state.practice_attempt_service,
+            OpenAIPreSessionGenerator(
+                api_key=application_settings.openai_api_key,
+                model=application_settings.openai_insights_model,
+                reasoning_effort=application_settings.openai_insights_reasoning_effort,
+                client=transcription_client,
+            ),
         )
         application.state.mood_preparation_service = MoodPreparationService(
             action_service,
@@ -153,6 +169,7 @@ def create_app(
     application.include_router(mood_reminders.router)
     application.include_router(activity_attempts.router)
     application.include_router(practice_attempts.router)
+    application.include_router(pre_session_insights.router)
     application.include_router(demo_reset.router)
     return application
 

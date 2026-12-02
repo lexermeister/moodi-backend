@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date, datetime
 from typing import Literal
 from uuid import UUID
 
@@ -37,6 +37,7 @@ class ActivitySelection(StrictModel):
 
 class ActivityAttemptData(StrictModel):
     status: Literal["draft", "confirmed"]
+    relevant_date: date | None = None
     selection: ActivitySelection
     planned_minutes: int | None = Field(default=None, ge=1, le=1440)
     outcome: ActivityOutcome | None = None

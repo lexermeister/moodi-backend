@@ -101,6 +101,8 @@ class ActivityAttemptService:
             self._validate_selection(action, request.selection)
             values = request.model_dump(exclude={"expected_revision", "action_revision"})
             if existing is not None:
+                if "relevant_date" not in request.model_fields_set:
+                    values["relevant_date"] = existing.relevant_date
                 current_values = existing.model_dump(include=set(ActivityAttemptData.model_fields))
                 if values == current_values:
                     return existing

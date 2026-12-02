@@ -1,0 +1,256 @@
+import json
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime
+from types import SimpleNamespace
+from uuid import uuid4
+
+from app.schemas.pre_session_insights import GeneratedPreSessionBrief
+from app.services import pre_session_insights
+from tests.test_actions import activate_candidate, entry_values, generate_candidate
+from tests.test_activity_attempts import action
+from tests.test_session_insights import FakeOpenAIClient, configured_client
+from tests.test_session_insights_review import review_payload
+
+
+class BriefClient(FakeOpenAIClient):
+    def __init__(self):
+        super().__init__(record_mood_candidate=True)
+        self.calls = []
+        self.invalid = False
+        self.on_generate = None
+        original = self.responses.parse
+
+        def parse(**kwargs):
+            if kwargs["text_format"] is not GeneratedPreSessionBrief:
+                return original(**kwargs)
+            assert kwargs["store"] is False
+            evidence = json.loads(kwargs["input"][1]["content"])["evidence"]
+            self.calls.append(evidence)
+            if self.on_generate:
+                self.on_generate()
+            sections = []
+            recap = next((item for item in evidence if item["kind"] == "reviewed_recap"), None)
+            if recap:
+                sections.append(
+                    {
+                        "key": "last_session",
+                        "text": None,
+                        "bullets": recap["text"].splitlines(),
+                        "evidence_ids": [recap["id"]],
+                    }
+                )
+            recent = next((item for item in evidence if item["kind"] == "check_in"), None)
+            if recent:
+                sections.append(
+                    {
+                        "key": "since_last_session",
+                        "text": "Talking to someone felt easier.",
+                        "evidence_ids": ["invented"] if self.invalid else [recent["id"]],
+                    }
+                )
+            return SimpleNamespace(output_parsed=GeneratedPreSessionBrief(sections=sections))
+
+        self.responses.parse = parse
+
+
+def test_uses_current_review_and_full_interval_and_reuses_saved_brief(recordings_dir, monkeypatch):
+    class FrozenClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 11, 29, 20, tzinfo=UTC).astimezone(tz or UTC)
+
+    monkeypatch.setattr(pre_session_insights, "datetime", FrozenClock)
+    fake = BriefClient()
+    with configured_client(recordings_dir, fake) as client:
+        recording, insights = generate_candidate(client)
+        mood_action = activate_candidate(client, recording, insights)["action"]
+        review_url = f"/recordings/{recording['id']}/insights/review"
+        recap_points = [
+            "You discussed how hard it was to start a conversation after work.",
+            "You agreed to try a short walk with someone you trust.",
+        ]
+        edited = "\n".join(recap_points)
+        assert (
+            client.put(
+                review_url,
+                json=review_payload(insights, disposition="edited", displayed_text=edited),
+            ).status_code
+            == 200
+        )
+
+        for day, hour, mood, note in [
+            ("10", "21", 9, "Before the previous session."),
+            ("11", "18", 8, "Before the previous session on that day."),
+            ("11", "21", 0, "It felt easier to talk while walking."),
+            ("12", "21", 5, None),
+        ]:
+            values = entry_values(
+                relevant_date=f"2026-11-{day}",
+                entry_time=f"2026-11-{day}T{hour}:00:00+01:00",
+                mood_value=mood,
+                context=note,
+            )
+            entry_url = f"/actions/{mood_action['id']}/entries/{uuid4()}"
+            response = client.post(
+                f"{entry_url}/confirm", json={"values": values, "idempotency_key": str(uuid4())}
+            )
+            assert response.status_code == 200, response.text
+        draft_url = f"/actions/{mood_action['id']}/entries/{uuid4()}/draft"
+        assert (
+            client.put(
+                draft_url,
+                json={
+                    "values": entry_values(
+                        relevant_date="2026-11-13",
+                        entry_time="2026-11-13T21:00:00+01:00",
+                        context="Unconfirmed check-in",
+                    )
+                },
+            ).status_code
+            == 200
+        )
+
+        payload = {
+            "recording_id": recording["id"],
+            "session_started_at": "2026-11-11T19:00:00+01:00",
+            "time_zone": "Europe/Belgrade",
+        }
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            first, second = pool.map(
+                lambda _: client.post("/pre-session-insights", json=payload), range(2)
+            )
+        assert first.status_code == second.status_code == 200, first.text
+        assert first.headers["cache-control"] == "no-store"
+        assert first.json() == second.json()
+        assert len(fake.calls) == 1
+        assert first.json()["sections"][0] == {
+            "key": "last_session",
+            "text": edited,
+            "bullets": recap_points,
+        }
+        evidence = fake.calls[0]
+        assert "Unconfirmed check-in" not in str(evidence)
+        assert "Before the previous session" not in str(evidence)
+        assert "It felt easier to talk while walking." in str(evidence)
+        aggregate = next(item for item in evidence if item["kind"] == "calculated_mood")
+        assert [item["rating"] for item in aggregate["days"]] == [0, 5]
+        assert first.json()["has_interval_records"]
+
+        def remove_review():
+            assert (
+                client.put(
+                    review_url,
+                    json=review_payload(insights, disposition="removed", displayed_text=None),
+                ).status_code
+                == 200
+            )
+
+        fake.on_generate = remove_review
+        amended_url = f"/actions/{mood_action['id']}/entries/{uuid4()}/confirm"
+        assert (
+            client.post(
+                amended_url,
+                json={
+                    "values": entry_values(
+                        relevant_date="2026-11-14",
+                        entry_time="2026-11-14T21:00:00+01:00",
+                    ),
+                    "idempotency_key": str(uuid4()),
+                },
+            ).status_code
+            == 200
+        )
+        assert client.post("/pre-session-insights", json=payload).status_code == 409
+        fake.on_generate = None
+        fake.invalid = True
+        rejected = client.post("/pre-session-insights", json=payload)
+        assert rejected.status_code == 502
+        assert edited not in rejected.text
+        fake.invalid = False
+        replacement = client.post("/pre-session-insights", json=payload)
+        assert replacement.status_code == 200
+        assert edited not in str(fake.calls[-1])
+        assert replacement.json()["sections"] == [
+            {
+                "key": "last_session",
+                "text": "A reviewed recap of your last session isn’t available yet.",
+                "bullets": [],
+            },
+            {
+                "key": "since_last_session",
+                "text": "Talking to someone felt easier.",
+                "bullets": [],
+            },
+            {
+                "key": "mood",
+                "text": "There isn’t enough information to summarize mood for this period.",
+                "bullets": [],
+            },
+            {
+                "key": "carry_forward",
+                "text": "There’s no specific follow-up to carry into this session.",
+                "bullets": [],
+            },
+        ]
+
+
+def test_activity_occurrence_date_and_legacy_reporting(recordings_dir):
+    fake = BriefClient()
+    with configured_client(recordings_dir, fake) as client:
+        active = action()
+        actions = client.app.state.action_service
+        actions._atomic_write(actions._action_path(active.id), active.model_dump(mode="json"))
+        selection = {"origin": "own_idea", "label": "Walk after work"}
+        payload = {
+            "selection": selection,
+            "status": "confirmed",
+            "outcome": "completed",
+            "action_revision": 1,
+            "expected_revision": 0,
+        }
+        activity_url = f"/actions/{active.id}/activity-attempts"
+        legacy = client.put(f"{activity_url}/{uuid4()}", json=payload)
+        outside = client.put(
+            f"{activity_url}/{uuid4()}", json={**payload, "relevant_date": "2000-01-01"}
+        )
+        current_day = datetime.now(UTC).date().isoformat()
+        dated_url = f"{activity_url}/{uuid4()}"
+        dated = client.put(dated_url, json={**payload, "relevant_date": current_day})
+        assert legacy.status_code == outside.status_code == dated.status_code == 200
+        amended = client.put(
+            dated_url,
+            json={**payload, "expected_revision": 1, "how_it_went": "We talked more easily."},
+        )
+        assert amended.status_code == 200
+        assert amended.json()["relevant_date"] == current_day
+        result = client.post("/pre-session-insights", json={"time_zone": "UTC"})
+        assert result.status_code == 200, result.text
+        attempts = {item["id"]: item for item in fake.calls[0]}
+        assert attempts[f"activity:{legacy.json()['id']}"]["reported_only"] is True
+        assert attempts[f"activity:{dated.json()['id']}"]["reported_only"] is False
+        assert f"activity:{outside.json()['id']}" not in attempts
+
+
+def test_empty_history_and_invalid_time_zone(client):
+    response = client.post("/pre-session-insights", json={"time_zone": "UTC"})
+    assert response.status_code == 200
+    assert response.json()["sections"] == [
+        {"key": "last_session", "text": "There’s no previous session to recap yet.", "bullets": []},
+        {
+            "key": "since_last_session",
+            "text": "There are no recorded updates for this period yet.",
+            "bullets": [],
+        },
+        {
+            "key": "mood",
+            "text": "There isn’t enough information to summarize mood for this period.",
+            "bullets": [],
+        },
+        {
+            "key": "carry_forward",
+            "text": "There’s no specific follow-up to carry into this session.",
+            "bullets": [],
+        },
+    ]
+    assert response.json()["has_interval_records"] is False
+    assert client.post("/pre-session-insights", json={"time_zone": "../bad"}).status_code == 422

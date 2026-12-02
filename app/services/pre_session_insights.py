@@ -1,0 +1,385 @@
+import hashlib
+import json
+from collections import defaultdict
+from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
+from threading import Lock
+from typing import Protocol
+from uuid import UUID
+from zoneinfo import ZoneInfo
+
+from pydantic import ValidationError
+
+from app.schemas.actions import MoodEntry
+from app.schemas.pre_session_insights import (
+    BriefSection,
+    BriefSectionKey,
+    CachedPreSessionBrief,
+    GeneratedPreSessionBrief,
+    PreSessionBrief,
+    PreSessionRequest,
+)
+from app.services.actions import ActionService
+from app.services.activity_attempts import ActivityAttemptService
+from app.services.practice_attempts import PracticeAttemptService
+from app.services.recording_storage import RecordingStorage
+from app.services.session_insights_review import (
+    InsightsReviewConflictError,
+    InsightsReviewDraftNotFoundError,
+    InsightsReviewNotFoundError,
+    SessionInsightsReviewService,
+)
+
+MOOD_FIELDS = {
+    "mood_value",
+    "mood_label",
+    "scale_id",
+    "feelings",
+    "custom_feeling",
+    "feeling_intensity",
+    "energy_value",
+    "sleep_quality_value",
+    "motivation_value",
+    "context",
+    "thoughts",
+    "actions_taken",
+    "session_note",
+}
+
+
+class BriefChangedError(Exception):
+    """Source records changed while the brief was being generated."""
+
+
+class BriefValidationError(Exception):
+    """The generated brief did not match its evidence contract."""
+
+
+class BriefGenerator(Protocol):
+    model: str
+
+    def generate(
+        self, recording_id: UUID | None, prompt: str, data: dict[str, object]
+    ) -> GeneratedPreSessionBrief: ...
+
+
+class PreSessionInsightsService:
+    def __init__(
+        self,
+        storage: RecordingStorage,
+        reviews: SessionInsightsReviewService,
+        actions: ActionService,
+        activities: ActivityAttemptService,
+        practices: PracticeAttemptService,
+        generator: BriefGenerator,
+    ) -> None:
+        self.storage = storage
+        self.reviews = reviews
+        self.actions = actions
+        self.activities = activities
+        self.practices = practices
+        self.generator = generator
+        # A fixed number of locks also bounds memory for requests with different recordings.
+        self.locks = [Lock() for _ in range(16)]
+        self.prompt = (
+            Path(__file__).resolve().parents[1] / "prompts" / "pre_session_insights_v1.txt"
+        ).read_text(encoding="utf-8")
+
+    def generate(self, request: PreSessionRequest, now: datetime | None = None) -> PreSessionBrief:
+        recording_id = request.recording_id
+        bucket = recording_id.int % len(self.locks) if recording_id else 0
+        path = (
+            self.storage.directory
+            / "actions"
+            / "pre-session-insights"
+            / (f"{recording_id or 'without-recording'}.json")
+        )
+        at = now or datetime.now(UTC)
+        with self.locks[bucket]:
+            period, evidence = self._evidence(request, at)
+            key = self._fingerprint(period, evidence)
+            if path.is_file():
+                try:
+                    cached = CachedPreSessionBrief.model_validate_json(path.read_bytes())
+                except (FileNotFoundError, ValidationError):
+                    cached = None
+                if cached and cached.fingerprint == key:
+                    return self._public(period, cached.brief, evidence)
+                path.unlink(missing_ok=True)
+            if not evidence:
+                return self._public(period, GeneratedPreSessionBrief(sections=[]), evidence)
+
+            generated = self.generator.generate(
+                recording_id, self.prompt, {"period": period, "evidence": evidence}
+            )
+            self._validate(generated, evidence)
+            if self._evidence(request, at) != (period, evidence):
+                raise BriefChangedError
+            cached = CachedPreSessionBrief(fingerprint=key, brief=generated)
+            ActionService._atomic_write(path, cached.model_dump(mode="json"))
+            return self._public(period, generated, evidence)
+
+    def _fingerprint(self, period: dict[str, str | None], evidence: list[dict[str, object]]) -> str:
+        content = json.dumps(
+            [
+                self.generator.model,
+                self.prompt,
+                period["session_date"],
+                period["period_start"],
+                evidence,
+            ],
+            sort_keys=True,
+            ensure_ascii=False,
+        )
+        return hashlib.sha256(content.encode()).hexdigest()
+
+    def _evidence(
+        self, request: PreSessionRequest, at: datetime
+    ) -> tuple[dict[str, str | None], list[dict[str, object]]]:
+        zone = ZoneInfo(request.time_zone)
+        end = at.astimezone(zone).date()
+        started_at = request.session_started_at
+        session_day = started_at.astimezone(zone).date() if started_at else None
+        evidence: list[dict[str, object]] = []
+        agreement_ids: dict[str, list[str]] = defaultdict(list)
+        if request.recording_id:
+            self.storage.find(request.recording_id)
+            draft = self.reviews.insights_service.load_completed(request.recording_id)
+            if draft and draft.session_date:
+                if draft.session_date != session_day:
+                    started_at = None
+                session_day = draft.session_date
+            try:
+                review = self.reviews.load(request.recording_id)
+            except (
+                InsightsReviewDraftNotFoundError,
+                InsightsReviewConflictError,
+                InsightsReviewNotFoundError,
+            ):
+                review = None
+            if review and draft:
+                bullets = {
+                    item.item_id: item
+                    for section in draft.response().result.sections
+                    for item in section.bullets
+                }
+                for section in review.sections:
+                    for item in section.items:
+                        if item.disposition == "removed" or not item.displayed_text:
+                            continue
+                        source_id = f"recap:{item.item_id}"
+                        evidence.append(
+                            {
+                                "id": source_id,
+                                "kind": "reviewed_recap",
+                                "section": section.key,
+                                "text": item.displayed_text,
+                                "provenance": item.provenance,
+                            }
+                        )
+                        if section.key == "agreements" and item.disposition == "retained":
+                            for candidate_id in bullets[item.item_id].candidate_ids:
+                                agreement_ids[candidate_id].append(source_id)
+
+        # Date-only reports on the session day cannot be placed before or after the session.
+        first_day = min(session_day or end - timedelta(days=13), end)
+
+        def in_interval(day: date) -> bool:
+            return first_day <= day <= end and (session_day is None or day > session_day)
+
+        mood_entries: list[MoodEntry] = []
+        for action in self.actions.list_actions():
+            links = (
+                agreement_ids.get(action.candidate_id, [])
+                if action.recording_id == request.recording_id
+                else []
+            )
+            if action.type == "record_mood":
+                for entry in self.actions.list_entries(action.id, first_day, end):
+                    values = entry.values
+                    same_day_after_session = (
+                        values.relevant_date == session_day
+                        and started_at is not None
+                        and values.entry_time >= started_at
+                    )
+                    if (
+                        entry.status != "confirmed"
+                        or values.entry_time > at
+                        or not (in_interval(values.relevant_date) or same_day_after_session)
+                    ):
+                        continue
+                    mood_entries.append(entry)
+                    evidence.append(
+                        {
+                            "id": f"mood:{entry.id}",
+                            "kind": "check_in",
+                            "date": values.relevant_date.isoformat(),
+                            "agreement_ids": links,
+                            **values.model_dump(
+                                mode="json", include=MOOD_FIELDS, exclude_none=True
+                            ),
+                            "reflections": [answer.answer for answer in values.reflection_answers],
+                        }
+                    )
+            elif action.type == "practise_relaxation_breathing":
+                for attempt in self.practices.list_attempts(action.id):
+                    if attempt.status == "confirmed" and in_interval(attempt.relevant_date):
+                        evidence.append(
+                            {
+                                "id": f"practice:{attempt.id}",
+                                "kind": "practice",
+                                "date": attempt.relevant_date.isoformat(),
+                                "agreement_ids": links,
+                                "technique": action.settings.technique,
+                                **attempt.model_dump(
+                                    include={
+                                        "outcome",
+                                        "notes",
+                                        "tension_before",
+                                        "tension_after",
+                                        "before_rating_retrospective",
+                                    }
+                                ),
+                            }
+                        )
+            else:
+                for attempt in self.activities.list_attempts(action.id):
+                    if attempt.status != "confirmed":
+                        continue
+                    first_report = next(
+                        (
+                            version.saved_at
+                            for version in attempt.history
+                            if version.status == "confirmed"
+                        ),
+                        attempt.updated_at,
+                    )
+                    day = attempt.relevant_date or first_report.astimezone(zone).date()
+                    if not in_interval(day):
+                        continue
+                    evidence.append(
+                        {
+                            "id": f"activity:{attempt.id}",
+                            "kind": "activity",
+                            "date": day.isoformat(),
+                            "reported_only": attempt.relevant_date is None,
+                            "agreement_ids": links,
+                            "activity": attempt.selection.label,
+                            "outcome": attempt.outcome,
+                            "how_it_went": attempt.how_it_went,
+                            "feelings_after": attempt.feelings_after,
+                        }
+                    )
+        evidence.extend(self._mood_aggregates(mood_entries))
+        return {
+            "session_date": session_day.isoformat() if session_day else None,
+            "period_start": first_day.isoformat(),
+            "period_end": end.isoformat(),
+        }, sorted(evidence, key=lambda item: str(item["id"]))
+
+    @staticmethod
+    def _mood_aggregates(entries: list[MoodEntry]) -> list[dict[str, object]]:
+        by_scale: dict[str, dict[date, MoodEntry]] = defaultdict(dict)
+        for entry in sorted(
+            entries, key=lambda item: (item.values.entry_time, item.updated_at, str(item.id))
+        ):
+            if entry.values.scale_id and entry.values.mood_value is not None:
+                by_scale[entry.values.scale_id][entry.values.day_key] = entry
+        return [
+            {
+                "id": f"mood_summary:{scale}",
+                "kind": "calculated_mood",
+                "days_with_ratings": len(days),
+                "days": [
+                    {
+                        "date": day.isoformat(),
+                        "rating": item.values.mood_value,
+                        "evidence_id": f"mood:{item.id}",
+                    }
+                    for day, item in sorted(days.items())
+                ],
+            }
+            for scale, days in by_scale.items()
+        ]
+
+    @staticmethod
+    def _validate(result: GeneratedPreSessionBrief, evidence: list[dict[str, object]]) -> None:
+        kinds = {item["id"]: item["kind"] for item in evidence}
+        seen = set()
+        for section in result.sections:
+            cited = {kinds.get(identifier) for identifier in section.evidence_ids}
+            if section.key == "last_session":
+                if section.text is not None or not section.bullets or cited != {"reviewed_recap"}:
+                    raise BriefValidationError
+                parts = section.bullets
+            else:
+                if section.text is None or section.bullets:
+                    raise BriefValidationError
+                parts = [section.text]
+            if (
+                None in cited
+                or len(section.evidence_ids) != len(set(section.evidence_ids))
+                or section.key in seen
+                or len({part.strip().casefold() for part in parts}) != len(parts)
+                or any(
+                    not part.strip()
+                    or any(char.isdigit() for char in part)
+                    or any(identifier in part for identifier in section.evidence_ids)
+                    for part in parts
+                )
+            ):
+                raise BriefValidationError
+            if section.key == "since_last_session" and not cited & {
+                "check_in",
+                "activity",
+                "practice",
+            }:
+                raise BriefValidationError
+            if section.key == "mood" and not cited & {
+                "check_in",
+                "activity",
+                "practice",
+                "calculated_mood",
+            }:
+                raise BriefValidationError
+            seen.add(section.key)
+        if "reviewed_recap" in kinds.values() and "last_session" not in seen:
+            raise BriefValidationError
+
+    @staticmethod
+    def _public(
+        period: dict[str, str | None],
+        result: GeneratedPreSessionBrief,
+        evidence: list[dict[str, object]],
+    ) -> PreSessionBrief:
+        has_interval_records = any(item["kind"] != "reviewed_recap" for item in evidence)
+        generated = {}
+        for section in result.sections:
+            bullets = [bullet.strip() for bullet in section.bullets]
+            text = section.text.strip() if section.text is not None else "\n".join(bullets)
+            generated[section.key] = BriefSection(key=section.key, text=text, bullets=bullets)
+        fallback: dict[BriefSectionKey, str] = {
+            "last_session": (
+                "A reviewed recap of your last session isn’t available yet."
+                if period["session_date"]
+                else "There’s no previous session to recap yet."
+            ),
+            "since_last_session": (
+                "There’s no clear update to summarize from the entries for this period."
+                if has_interval_records
+                else "There are no recorded updates for this period yet."
+            ),
+            "mood": "There isn’t enough information to summarize mood for this period.",
+            "carry_forward": "There’s no specific follow-up to carry into this session.",
+        }
+        sections = [
+            generated[key] if key in generated else BriefSection(key=key, text=message)
+            for key, message in fallback.items()
+        ]
+        return PreSessionBrief.model_validate(
+            {
+                **period,
+                "sections": sections,
+                "has_interval_records": has_interval_records,
+            }
+        )

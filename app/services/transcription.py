@@ -17,6 +17,7 @@ from app.schemas.mood_preparation import (
     MoodPreparationFailure,
 )
 from app.schemas.mood_reminders import MoodReminderDecision
+from app.schemas.pre_session_insights import GeneratedPreSessionBrief
 from app.schemas.session_insights import SessionInsightsResult
 from app.services.session_insights import (
     InsightsNotConfiguredError,
@@ -324,7 +325,7 @@ class RoleAttributionService:
         )
 
 
-class OpenAISessionInsightsGenerator:
+class _OpenAIInsightsClient:
     def __init__(
         self,
         api_key: str | None,
@@ -337,6 +338,17 @@ class OpenAISessionInsightsGenerator:
         self.reasoning_effort = reasoning_effort
         self.client = client
 
+    def _get_client(self) -> TranscriptionClient:
+        if self.client is not None:
+            return self.client
+        if not self.api_key:
+            raise InsightsNotConfiguredError("OpenAI session insights are not configured")
+
+        self.client = OpenAI(api_key=self.api_key, timeout=INSIGHTS_PROVIDER_TIMEOUT, max_retries=0)
+        return self.client
+
+
+class OpenAISessionInsightsGenerator(_OpenAIInsightsClient):
     def generate(
         self,
         recording_id: UUID,
@@ -421,14 +433,53 @@ class OpenAISessionInsightsGenerator:
         )
         return result
 
-    def _get_client(self) -> TranscriptionClient:
-        if self.client is not None:
-            return self.client
-        if not self.api_key:
-            raise InsightsNotConfiguredError("OpenAI session insights are not configured")
 
-        self.client = OpenAI(api_key=self.api_key, timeout=INSIGHTS_PROVIDER_TIMEOUT, max_retries=0)
-        return self.client
+class OpenAIPreSessionGenerator(_OpenAIInsightsClient):
+    def generate(
+        self, recording_id: UUID | None, prompt: str, input_data: dict[str, object]
+    ) -> GeneratedPreSessionBrief:
+        client = self._get_client()
+        started_at = monotonic()
+        try:
+            response = client.responses.parse(
+                model=self.model,
+                reasoning={"effort": self.reasoning_effort},
+                input=[
+                    {"role": "system", "content": prompt},
+                    {"role": "user", "content": json.dumps(input_data, ensure_ascii=False)},
+                ],
+                text_format=GeneratedPreSessionBrief,
+                store=False,
+                timeout=INSIGHTS_PROVIDER_TIMEOUT,
+            )
+        except Exception as error:
+            error_class = (
+                InsightsTimeoutError
+                if isinstance(error, (APITimeoutError, httpx.TimeoutException, TimeoutError))
+                else InsightsProviderError
+            )
+            raise error_class(
+                "Pre-session generation failed",
+                provider_error_type=type(error).__name__,
+                status_code=getattr(error, "status_code", None),
+                request_id=getattr(error, "request_id", None),
+            ) from error
+
+        result = getattr(response, "output_parsed", None)
+        request_id = getattr(response, "_request_id", None)
+        if not isinstance(result, GeneratedPreSessionBrief):
+            raise InsightsProviderError(
+                "Pre-session generation returned no brief",
+                provider_error_type="InvalidPreSessionBriefResponse",
+                request_id=request_id,
+            )
+        logger.info(
+            "event=pre_session_provider_completed recording_id=%s request_id=%s duration_ms=%s",
+            recording_id,
+            request_id,
+            round((monotonic() - started_at) * 1000),
+        )
+        return result
 
 
 class TranscriptionService:
