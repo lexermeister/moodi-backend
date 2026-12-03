@@ -27,6 +27,7 @@ from app.schemas.mood_preparation import (
     OpenDailyMoodRequest,
     PrepareMoodReflectionRequest,
     PrepareMoodRequest,
+    PrepareMoodSummaryRequest,
 )
 from app.services.actions import (
     ActionConflictError,
@@ -58,6 +59,7 @@ _ACTION_OPERATIONS = {
     "mood_daily_open_failed": "open the daily check-in",
     "mood_preparation_failed": "prepare the check-in",
     "mood_reflection_failed": "prepare the reflection",
+    "mood_summary_failed": "summarize the mood check-in",
 }
 
 
@@ -327,6 +329,23 @@ def prepare_mood_reflection(
         ActionStorageError,
     ) as error:
         _raise_action_error(error, event="mood_reflection_failed")
+
+
+@router.post("/actions/{action_id}/entries/{entry_id}/summary", response_model=MoodEntry)
+def summarize_mood_entry(
+    action_id: UUID, entry_id: UUID, payload: PrepareMoodSummaryRequest, request: Request
+) -> MoodEntry:
+    try:
+        return request.app.state.mood_preparation_service.summarize(
+            action_id, entry_id, payload.expected_revision, retry=payload.retry
+        )
+    except (
+        ActionNotFoundError,
+        ActionConflictError,
+        ActionValidationError,
+        ActionStorageError,
+    ) as error:
+        _raise_action_error(error, event="mood_summary_failed")
 
 
 @router.put("/actions/{action_id}/entries/{entry_id}/draft", response_model=MoodEntry)

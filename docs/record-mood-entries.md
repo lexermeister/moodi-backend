@@ -104,7 +104,7 @@ The mobile wizard uses the saved text at each step and above each additional rat
 Mood, energy, sleep quality, and motivation use scales without numeric text inputs.
 
 Context includes the current reviewed action, the latest valid reviewed session,
-and up to 20 recent confirmed mood/activity/practice records since that session.
+and up to 20 recent confirmed mood/activity/practice records since that session, always including the last three days for the brief.
 Without a reviewed session, recent activity is limited to 14 days. Removed review
 items are excluded and edited displayed text retains its client-edited provenance.
 Session dates are now persisted on insight artifacts when supplied; older sessions
@@ -166,8 +166,11 @@ diagnostics after recovery; generated text and provider errors are never logged.
 
 ## Adaptive reflection
 
-Mobile sends `adaptive: true` when opening today's entry. New numeric check-ins use
-prompt v3 for a brief opening. Existing entries keep the flow they started with.
+Mobile sends `adaptive: true` when opening today's entry. New check-ins use prompt v4 for a brief before the first rating.
+The brief leads with a confirmed activity or practice on the check-in day, followed by
+the previous day’s mood, especially if it was very low. A recent activity can supply
+context when neither is available. Undated older activity records carry their reporting
+date. With no recent history, Moodi invites the person to recall their own day. Existing entries keep the flow they started with.
 
 After saving ratings or a reflection reply, call
 `POST /actions/{action_id}/entries/{entry_id}/reflect` with the saved
@@ -178,12 +181,19 @@ entry is confirmed. The opening and reflection use the configured Moodi model,
 which defaults to GPT-6 Luna.
 
 An entry can be confirmed with ratings alone. Submitted reflection answers keep
-the question each answer addressed. The first question explores what shaped the
-person's mood, using very low or high ratings to decide where to focus without
-repeating the number. At most one follow-up stays on that topic. The app shows
-a closing when reflection ends and a review of the entered ratings and answers
-before confirmation. Luna reads the full reply with the question it answers before
-deciding whether to follow up. If a reply cannot be generated, the app offers retry
-or review. Users can move to review at any point after the ratings.
+the question each answer addressed. The app displays the opening, rating question, ratings, and all
+submitted questions and answers in order. The model receives the conversation after
+each submitted reply and decides whether to explore one detail, suggest a session note,
+or finish. The reflection offers one to five questions, with the rating question outside
+that limit. The person can go to review at any time. A generation failure offers retry
+or review while retaining the conversation.
 A session note is carried into Journey when the user marks it and confirms the
 entry. AI proposals and in-progress edits are distinct from the marked note.
+
+The review shows the ratings and a short recap of the person's answers. After saving
+the review draft, the app calls `POST /actions/{action_id}/entries/{entry_id}/summary`
+with the saved `expected_revision`. The endpoint returns the draft and its
+`ai_summary` status. It reuses a ready summary until the answers change and accepts
+`retry: true` after a failure. The saved entry displays that same summary and can
+request a missing summary without changing the entry revision or answers.
+Ratings-only check-ins can be saved immediately.

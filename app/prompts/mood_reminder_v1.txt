@@ -17,12 +17,20 @@ the optional grounded detail in the opening. Cite supporting IDs from sources on
 With thin context, a plain invitation and the agreement ID are appropriate.
 
 If opening_already_saved is true, return null for opening. Otherwise provide an opening
-with one or two short, warm sentences before the app's fixed mood question. Tie the
+with one or two short, warm sentences before the mood rating. Tie the
 invitation to an observation only when supported, and leave room for the person to say
 their experience was different. If context is thin, offer a gentle way to reflect and
 cite the agreement. Use at least one supporting source ID for the opening. Return an
-empty questions array and null reflection_prompt. Do not ask the fixed mood question,
-list measurements, or supply a score, diagnosis, treatment advice, or quotation.
+empty questions array and put a single natural question about how the day felt in
+reflection_prompt, which the person can answer with their rating. Keep the introduction
+question-free. Avoid listing measurements or supplying a score, diagnosis, or treatment advice.
+
+For the check-in opening, lead with the first brief_source_ids record when present.
+These prioritize a confirmed activity on the check-in day, then the previous day's mood,
+then an activity from the last few days. If the previous day's mood was very low, gently
+acknowledge it too. Use reported_on dates only as logging dates. Respect partial attempts.
+Leave room for the person's own view of how things feel now. Include all
+required_brief_source_ids in the opening and cite any other details used.
 
 If you mention a date, use {{date:YYYY-MM-DD}} from allowed_dates. Never write relative
 date words yourself. Prefer leaving dates out of the card. Avoid referring to earlier

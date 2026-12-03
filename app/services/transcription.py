@@ -13,6 +13,7 @@ from pydantic import BaseModel, ValidationError
 from app.core.logging import get_logger
 from app.schemas.mood_preparation import (
     GeneratedMoodReflection,
+    GeneratedMoodSummary,
     MoodOpening,
     MoodPreparationFailure,
 )
@@ -146,6 +147,13 @@ class OpenAIMoodPreparationGenerator:
     ) -> GeneratedMoodReflection:
         return self._generate(
             recording_id, prompt, input_data, GeneratedMoodReflection, max_tokens=400, timeout=15.0
+        )
+
+    def generate_mood_summary(
+        self, recording_id: UUID, prompt: str, input_data: dict[str, object]
+    ) -> GeneratedMoodSummary:
+        return self._generate(
+            recording_id, prompt, input_data, GeneratedMoodSummary, max_tokens=500, timeout=15.0
         )
 
     def generate_reminder(

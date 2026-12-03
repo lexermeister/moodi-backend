@@ -8,6 +8,7 @@ from zoneinfo import ZoneInfo
 from app.core.logging import get_logger
 from app.schemas.actions import MoodAction, MoodEntry
 from app.schemas.mood_preparation import (
+    MAX_REFLECTION_QUESTIONS,
     GeneratedMoodReflection,
     MoodContextReference,
     MoodOpening,
@@ -26,6 +27,13 @@ logger = get_logger("services.mood_preparation")
 DATE_TOKEN = re.compile(r"\{\{[dD]ate:(\d{4}-\d{2}-\d{2})\}\}")
 
 
+class ReflectionValidationError(ValueError):
+    def __init__(self, reason: str, correction: str) -> None:
+        super().__init__(correction)
+        self.reason = reason
+        self.correction = correction
+
+
 class MoodPreparationService:
     def __init__(
         self,
@@ -42,8 +50,9 @@ class MoodPreparationService:
         self.generator = generator
         prompts = Path(__file__).resolve().parents[1] / "prompts"
         self.prompt = (prompts / "mood_preparation_v2.txt").read_text(encoding="utf-8")
-        self.adaptive_prompt = (prompts / "mood_preparation_v3.txt").read_text(encoding="utf-8")
-        self.reflection_prompt = (prompts / "mood_reflection_v1.txt").read_text(encoding="utf-8")
+        self.adaptive_prompt = (prompts / "mood_preparation_v4.txt").read_text(encoding="utf-8")
+        self.reflection_prompt = (prompts / "mood_reflection_v2.txt").read_text(encoding="utf-8")
+        self.summary_prompt = (prompts / "mood_summary_v1.txt").read_text(encoding="utf-8")
 
     def prepare(self, action_id: UUID, entry_id: UUID, *, retry: bool = False) -> MoodEntry:
         entry, claimed = self.actions.claim_preparation(
@@ -69,7 +78,11 @@ class MoodPreparationService:
                 try:
                     opening = self.normalize_dates(opening, context["current_local_date"])
                     self.validate(
-                        opening, references, context["allowed_dates"], context["question_targets"]
+                        opening,
+                        references,
+                        context["allowed_dates"],
+                        context["question_targets"],
+                        context["required_brief_source_ids"],
                     )
                 except ValueError as error:
                     validation_reason = self.validation_reason(error)
@@ -157,6 +170,7 @@ class MoodPreparationService:
         assert reflection is not None
         action = self.actions.load_action(action_id)
         assert isinstance(action, MoodAction)
+        reason = "context_error"
         try:
             context, references = self.context(action, entry)
             for key in ("question_targets", "unfinished_answers", "recent_openings"):
@@ -173,10 +187,19 @@ class MoodPreparationService:
                     **current.model_dump(mode="json"),
                     "data": entry.values.reflection_input(),
                 },
-                "remaining_questions": 2 - len(answers),
+                "opening_already_shown": (
+                    {
+                        "brief": entry.ai_preparation.opening.introduction,
+                        "rating_question": entry.ai_preparation.opening.reflection_prompt,
+                    }
+                    if entry.ai_preparation and entry.ai_preparation.opening
+                    else None
+                ),
+                "remaining_questions": MAX_REFLECTION_QUESTIONS - len(answers),
                 **context,
             }
             references.append(current)
+            reason = "unknown"
             for attempt in range(2):
                 try:
                     generated = self.generator.generate_reflection(
@@ -190,18 +213,25 @@ class MoodPreparationService:
                         context["current_local_date"],
                         context["allowed_dates"],
                     )
-                except (MoodPreparationProviderError, ValueError) as error:
-                    invalid = not isinstance(error, MoodPreparationProviderError) or (
-                        error.reason == "invalid_response"
-                    )
-                    if attempt or not invalid:
+                except (MoodPreparationProviderError, ReflectionValidationError) as error:
+                    if isinstance(error, MoodPreparationProviderError):
+                        reason = error.reason
+                        correction = "Return one complete structured question, note, or finish."
+                        if reason != "invalid_response":
+                            raise
+                    else:
+                        reason = error.reason
+                        correction = error.correction
+                    if attempt:
                         raise
                     logger.info(
                         "Retrying an invalid reflection. | event=mood_reflection_validation_retry "
-                        "recording_id=%s",
+                        "recording_id=%s entry_id=%s reason=%s",
                         action.recording_id,
+                        entry.id,
+                        reason,
                     )
-                    context = {**context, "format_retry": True}
+                    context = {**context, "format_retry": True, "validation_feedback": correction}
                 else:
                     break
             reflection = reflection.model_copy(
@@ -216,12 +246,46 @@ class MoodPreparationService:
         except Exception as error:
             logger.warning(
                 "Mood reflection unavailable. | event=mood_reflection_unavailable "
-                "recording_id=%s error_type=%s",
+                "recording_id=%s entry_id=%s reason=%s error_type=%s",
                 action.recording_id,
+                entry.id,
+                reason,
                 type(error).__name__,
             )
             reflection = reflection.model_copy(update={"status": "unavailable"})
         return self.actions.finish_reflection(action_id, entry_id, reflection)
+
+    def summarize(
+        self, action_id: UUID, entry_id: UUID, expected_revision: int, *, retry: bool
+    ) -> MoodEntry:
+        entry, claimed = self.actions.claim_summary(
+            action_id, entry_id, expected_revision, retry=retry
+        )
+        if not claimed:
+            return entry
+        summary = entry.ai_summary
+        assert summary is not None
+        recording_id = self.actions.load_action(action_id).recording_id
+        try:
+            generated = self.generator.generate_mood_summary(
+                recording_id, self.summary_prompt, entry.values.summary_input()
+            )
+            text = generated.text.strip()
+            if not text or "{{" in text or "}}" in text:
+                raise MoodPreparationProviderError(
+                    "Invalid summary text", reason="invalid_response"
+                )
+            summary = summary.model_copy(update={"status": "ready", "text": text})
+        except MoodPreparationProviderError as error:
+            logger.warning(
+                "Mood summary unavailable. | event=mood_summary_unavailable "
+                "recording_id=%s entry_id=%s reason=%s",
+                recording_id,
+                entry.id,
+                error.reason,
+            )
+            summary = summary.model_copy(update={"status": "unavailable"})
+        return self.actions.finish_summary(action_id, entry_id, summary)
 
     @classmethod
     def validate_reflection(
@@ -235,43 +299,76 @@ class MoodPreparationService:
     ) -> MoodReflectionReply:
         ids = set(reply.source_ids)
         if len(ids) != len(reply.source_ids) or not ids <= {ref.id for ref in references}:
-            raise ValueError("Unknown or duplicate reflection evidence")
+            raise ReflectionValidationError(
+                "invalid_sources", "Use each supplied source ID at most once."
+            )
         if not answers and reply.kind != "question":
-            raise ValueError("The first reflection must ask about the mood rating")
+            raise ReflectionValidationError(
+                "first_question_required", "Return a question for the first turn."
+            )
         if reply.kind == "finish":
             if reply.text is not None or ids:
-                raise ValueError("Finish cannot contain generated prose")
+                raise ReflectionValidationError(
+                    "invalid_finish", "For finish, return null text and no sources."
+                )
             return MoodReflectionReply(kind="finish", text=None, source_ids=[])
         if not reply.text or not reply.text.strip():
-            raise ValueError("Reflection text is empty")
+            raise ReflectionValidationError(
+                "empty_reply", "Supply nonempty text for a question or note."
+            )
         if re.search(r"\b\d{1,2}\s*(?:/\s*|out\s+of\s+)10\b", reply.text, re.I):
-            raise ValueError("Reflection must leave out numeric ratings")
+            raise ReflectionValidationError(
+                "numeric_rating", "Leave numerical ratings out of the reply."
+            )
         if reply.kind == "question":
             if (
-                len(answers) >= 2
+                len(answers) >= MAX_REFLECTION_QUESTIONS
                 or current_id not in ids
                 or reply.text.count("?") != 1
                 or not reply.text.strip().endswith("?")
             ):
-                raise ValueError("Expected one optional reflection question")
-            if not answers and not re.search(r"\bmood\b", reply.text, re.I):
-                raise ValueError("The first question must ask about mood")
-            if answers:
-                excerpt = " ".join((reply.answer_excerpt or "").casefold().split())
+                raise ReflectionValidationError(
+                    "invalid_question",
+                    "Return one question ending in a question mark and cite current_entry.id. "
+                    "When no questions remain, return a note or finish.",
+                )
+            if answers and reply.answer_excerpt:
+                excerpt = " ".join(reply.answer_excerpt.casefold().split())
                 latest_answer = " ".join(answers[-1].answer.casefold().split())
                 if not excerpt or excerpt not in latest_answer:
-                    raise ValueError("The follow-up must cite a detail from the latest answer")
+                    raise ReflectionValidationError(
+                        "invalid_answer_excerpt",
+                        "Use null or copy an exact fragment of the latest answer into "
+                        "answer_excerpt without adding quotation marks.",
+                    )
         elif not answers or ids != {current_id}:
-            raise ValueError("A proposed note must reflect a current answer only")
+            raise ReflectionValidationError(
+                "invalid_note_sources",
+                "Base a note only on current answers and cite only current_entry.id.",
+            )
         text = (
             cls.normalize_date_text(reply.text.strip(), current_local_date)
             if reply.kind == "question"
             else reply.text.strip()
         )
         if reply.kind == "question":
-            cls.validate_dates(text, allowed_dates)
+            try:
+                cls.validate_dates(text, allowed_dates)
+            except ValueError as error:
+                raise ReflectionValidationError(
+                    cls.validation_reason(error), "Use an allowed date token or leave the date out."
+                ) from None
+            if any(
+                answer.question and answer.question.casefold() == text.casefold()
+                for answer in answers
+            ):
+                raise ReflectionValidationError(
+                    "repeated_question", "Ask about a new detail or return a note or finish."
+                )
         elif "{{" in text or "}}" in text:
-            raise ValueError("A session note must use plain text")
+            raise ReflectionValidationError(
+                "invalid_note_text", "Use plain text without date tokens in a session note."
+            )
         return MoodReflectionReply(kind=reply.kind, text=text, source_ids=reply.source_ids)
 
     @staticmethod
@@ -328,11 +425,14 @@ class MoodPreparationService:
         references: list[MoodContextReference],
         allowed_dates: list[str],
         question_targets: list[str],
+        required_brief_source_ids: list[str],
     ) -> None:
         known = {reference.id for reference in references}
         if not set(opening.source_ids) <= known or len(set(opening.source_ids)) != len(
             opening.source_ids
         ):
+            raise ValueError("Invalid opening evidence")
+        if not set(required_brief_source_ids) <= set(opening.source_ids):
             raise ValueError("Invalid opening evidence")
         targets = [question.target for question in opening.questions]
         if len(targets) != len(set(targets)) or set(targets) != set(question_targets):
@@ -435,7 +535,7 @@ class MoodPreparationService:
                                 "section": section.key,
                             },
                         )
-        recent: list[tuple[date, datetime, str, str, str, object]] = []
+        recent: list[tuple[date, datetime, str, str, str, dict]] = []
         recent_openings = []
         for other in self.actions.list_actions():
             if other.type == "record_mood":
@@ -474,7 +574,7 @@ class MoodPreparationService:
                     if attempt.status == "confirmed":
                         recent.append(
                             (
-                                attempt.updated_at.astimezone(zone).date(),
+                                attempt.relevant_date or attempt.updated_at.astimezone(zone).date(),
                                 attempt.updated_at,
                                 f"activity:{attempt.id}",
                                 "activity",
@@ -484,7 +584,9 @@ class MoodPreparationService:
                                     "outcome": attempt.outcome,
                                     "how_it_went": attempt.how_it_went,
                                     "feelings_after": attempt.feelings_after,
-                                    "date_kind": "reported_on",
+                                    "date_kind": "occurred_on"
+                                    if attempt.relevant_date
+                                    else "reported_on",
                                 },
                             )
                         )
@@ -507,16 +609,50 @@ class MoodPreparationService:
                                 },
                             )
                         )
-        eligible = [item for item in recent if cutoff <= item[0] <= entry.values.relevant_date]
-        for source_day, _, source_id, kind, version, data in sorted(
-            eligible, key=lambda item: item[:3], reverse=True
-        )[:20]:
+        day = entry.values.relevant_date
+        # A session boundary can fall between yesterday's check-in and today's activity.
+        brief_start = day - timedelta(days=3)
+        eligible = sorted(
+            (item for item in recent if min(cutoff, brief_start) <= item[0] <= day),
+            key=lambda item: item[:3],
+            reverse=True,
+        )
+        previous_day = day - timedelta(days=1)
+        same_day = previous_mood = recent_activity = recent_account = None
+        for item in eligible:
+            source_day, _, _, kind, _, data = item
+            if kind == "mood_entry":
+                if source_day == previous_day and (
+                    data["mood_value"] is not None or data["mood_label"]
+                ):
+                    previous_mood = previous_mood or item
+                elif source_day >= brief_start and any(
+                    data[key] for key in ("context", "actions_taken", "reflection_answers")
+                ):
+                    recent_account = recent_account or item
+            elif source_day >= brief_start and data["outcome"] != "skipped":
+                if source_day == day and data.get("date_kind") != "reported_on":
+                    same_day = same_day or item
+                else:
+                    recent_activity = recent_activity or item
+        # Reserve room for the brief even on days with many other confirmed entries.
+        priority = [
+            item for item in (same_day, previous_mood, recent_activity or recent_account) if item
+        ]
+        required = [item[2] for item in priority[:1]]
+        if same_day and previous_mood:
+            previous_score = previous_mood[-1]["mood_value"]
+            if previous_score is not None and previous_score <= 3:
+                required.append(previous_mood[2])
+        selected = {item[2]: item for item in [*priority, *eligible]}
+        for source_day, _, source_id, kind, version, data in list(selected.values())[:20]:
             add(source_id, kind, version, source_day, data)
         local_today = (at or datetime.now(UTC)).astimezone(zone).date()
         return {
             "check_in_date": entry.values.relevant_date.isoformat(),
             "current_local_date": local_today.isoformat(),
             "time_zone": str(zone),
+            "mood_input_kind": action.settings.configuration.input_kind,
             "measurements": action.settings.what_to_record,
             "question_targets": []
             if entry.adaptive
@@ -528,6 +664,8 @@ class MoodPreparationService:
                 "thoughts",
                 "actions_taken",
             ],
+            "brief_source_ids": [item[2] for item in priority],
+            "required_brief_source_ids": required,
             "sources": sources,
             "allowed_dates": sorted(
                 {

@@ -216,7 +216,13 @@ class MoodReminderService:
                     if opening is None or not opening.source_ids:
                         raise ValueError("Missing reminder opening")
                     opening = self.preparation.normalize_dates(opening, anchor)
-                    self.preparation.validate(opening, references, context["allowed_dates"], [])
+                    self.preparation.validate(
+                        opening,
+                        references,
+                        context["allowed_dates"],
+                        [],
+                        context["required_brief_source_ids"],
+                    )
                 break
             except (ValueError, MoodPreparationProviderError) as error:
                 reason = error.reason if isinstance(error, MoodPreparationProviderError) else None

@@ -57,7 +57,7 @@ class MoodClient(FakeOpenAIClient):
                 + context["check_in_date"]
                 + "}}.",
                 reflection_prompt=None,
-                source_ids=[],
+                source_ids=context["required_brief_source_ids"],
                 questions=[
                     MoodQuestion(target=target, text="How did this feel?", source_ids=[])
                     for target in context["question_targets"]
@@ -679,3 +679,92 @@ def test_validation_failure_is_corrected_once_and_diagnostics_survive_success(re
         assert prepared["revision"] == entry["revision"]
         assert client.post(f"{path}/prepare", json={"retry": True}).json() == prepared
         assert len(fake.opening_calls) == 2
+
+
+def test_brief_prioritizes_activity_occurrence_then_previous_mood_then_recent_activity(
+    recordings_dir,
+):
+    from app.schemas.activity_attempts import ActivitySelection, SaveActivityAttemptRequest
+    from tests.test_activity_attempts import action as activity_action
+
+    fake = MoodClient()
+    with configured_client(recordings_dir, fake) as client:
+        action, _, _ = setup(client)
+        prior = open_today(client, action["id"])
+        base = f"/actions/{action['id']}/entries"
+        confirmed = client.post(
+            f"{base}/{prior['id']}/confirm",
+            json={
+                "values": prior["values"]
+                | {
+                    "mood_value": 0,
+                    "scale_id": action["settings"]["configuration"]["scale"]["id"],
+                },
+                "expected_revision": prior["revision"],
+                "idempotency_key": "low-day",
+            },
+        )
+        assert confirmed.status_code == 200
+        Clock.instant += timedelta(days=1)
+        entry = client.post(
+            f"{base}/today", json={"time_zone": "Europe/Belgrade", "adaptive": True}
+        ).json()
+        actions = client.app.state.action_service
+        active = activity_action()
+        actions._atomic_write(actions._action_path(active.id), active.model_dump(mode="json"))
+        ids = {}
+        for label, day, outcome in [
+            ("library", "2026-11-30", "partly_completed"),
+            ("walk", "2026-11-28", "completed"),
+            ("skipped", "2026-11-30", "skipped"),
+            ("future", "2026-12-01", "completed"),
+        ]:
+            attempt_id = uuid4()
+            ids[label] = f"activity:{attempt_id}"
+            client.app.state.activity_attempt_service.save_attempt(
+                active.id,
+                attempt_id,
+                SaveActivityAttemptRequest(
+                    action_revision=1,
+                    expected_revision=0,
+                    status="confirmed",
+                    relevant_date=day,
+                    selection=ActivitySelection(origin="own_idea", label=label),
+                    outcome=outcome,
+                ),
+            )
+        prepared = client.post(f"{base}/{entry['id']}/prepare").json()["ai_preparation"]
+        assert prepared["status"] == "ready"
+        context = fake.contexts[-1]
+        assert context["brief_source_ids"] == [ids["library"], f"entry:{prior['id']}", ids["walk"]]
+        sources = {source["id"]: source for source in context["sources"]}
+        assert prepared["opening"]["source_ids"] == [ids["library"], f"entry:{prior['id']}"]
+        assert sources[ids["library"]]["data"]["date_kind"] == "occurred_on"
+        assert sources[f"entry:{prior['id']}"]["data"]["mood_value"] == 0
+        assert ids["future"] not in sources
+
+
+def test_changing_adaptive_draft_date_replaces_the_brief_for_that_day(recordings_dir):
+    fake = MoodClient()
+    with configured_client(recordings_dir, fake) as client:
+        action, _, _ = setup(client)
+        base = f"/actions/{action['id']}/entries"
+        entry = client.post(f"{base}/today", json={"time_zone": "UTC", "adaptive": True}).json()
+        path = f"{base}/{entry['id']}"
+        assert client.post(f"{path}/prepare").json()["ai_preparation"]["status"] == "ready"
+        moved = client.put(
+            f"{path}/draft",
+            json={
+                "expected_revision": entry["revision"],
+                "values": entry["values"]
+                | {
+                    "entry_time": "2026-11-27T12:00:00Z",
+                    "day_key": "2026-11-27",
+                    "relevant_date": "2026-11-27",
+                },
+            },
+        )
+        assert moved.json()["ai_preparation"] is None
+        prepared = client.post(f"{path}/prepare").json()
+        assert prepared["ai_preparation"]["status"] == "ready"
+        assert fake.contexts[-1]["check_in_date"] == "2026-11-27"

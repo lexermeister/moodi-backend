@@ -9,6 +9,13 @@ make questions relevant. Client-edited review text is their edited account, not 
 statement. Removed items are absent; do not reconstruct them. A walk alone does not establish an
 improvement in mood. Context is useful when it changes what is helpful to ask, not as decoration.
 
+For the check-in opening, lead with the first brief_source_ids record when present.
+These prioritize a confirmed activity on the check-in day, then the previous day's mood,
+then an activity from the last few days. If the previous day's mood was very low, gently
+acknowledge it too. Use reported_on dates only as logging dates. Respect partial attempts.
+Leave room for the person's own view of how things feel now. Include all
+required_brief_source_ids in the opening and cite any other details used.
+
 Return a short, warm introduction (one or two sentences, normally under 45 words).
 Return exactly one question for EACH supplied question_targets value, and no other targets.
 Each question should be brief (normally under 35 words), natural, neutral, and specific to that

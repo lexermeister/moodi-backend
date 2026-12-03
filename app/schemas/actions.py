@@ -5,7 +5,13 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import Field, model_validator
 
-from app.schemas.mood_preparation import MoodPreparation, MoodReflection, MoodReflectionAnswer
+from app.schemas.mood_preparation import (
+    MAX_REFLECTION_QUESTIONS,
+    MoodPreparation,
+    MoodReflection,
+    MoodReflectionAnswer,
+    MoodSummary,
+)
 from app.schemas.session_insights import (
     ActivityMention,
     MoodMeasurement,
@@ -254,7 +260,9 @@ class MoodEntryValues(StrictModel):
     thoughts: str | None = Field(default=None, min_length=1, max_length=2000)
     actions_taken: str | None = Field(default=None, min_length=1, max_length=2000)
     scale_id: str | None = Field(default=None, min_length=1, max_length=120)
-    reflection_answers: list[MoodReflectionAnswer] = Field(default_factory=list, max_length=2)
+    reflection_answers: list[MoodReflectionAnswer] = Field(
+        default_factory=list, max_length=MAX_REFLECTION_QUESTIONS
+    )
     reflection_draft: str | None = Field(default=None, max_length=750)
     session_note: str | None = Field(default=None, max_length=1600)
     session_note_draft: str | None = Field(default=None, max_length=750)
@@ -265,12 +273,29 @@ class MoodEntryValues(StrictModel):
             include={
                 "relevant_date",
                 "mood_value",
+                "mood_label",
+                "context",
                 "energy_value",
                 "sleep_quality_value",
                 "motivation_value",
                 "reflection_answers",
             },
         )
+
+    def summary_input(self) -> dict[str, object]:
+        content = self.model_dump(
+            mode="json",
+            exclude={"reflection_answers": {"__all__": {"question_id"}}},
+            include={
+                "feelings",
+                "custom_feeling",
+                "context",
+                "thoughts",
+                "actions_taken",
+                "reflection_answers",
+            },
+        )
+        return {key: value for key, value in content.items() if value}
 
     @model_validator(mode="after")
     def validate_captured_date(self) -> "MoodEntryValues":
@@ -332,6 +357,7 @@ class MoodEntry(StrictModel):
     check_in_time_zone: str | None = None
     adaptive: bool = False
     ai_reflection: MoodReflection | None = None
+    ai_summary: MoodSummary | None = None
     prepared_only: bool = False
 
 

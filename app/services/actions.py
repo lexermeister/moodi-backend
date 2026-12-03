@@ -29,7 +29,7 @@ from app.schemas.actions import (
     RecordMoodActionSettings,
     SaveMoodEntryDraftRequest,
 )
-from app.schemas.mood_preparation import MoodPreparation, MoodReflection
+from app.schemas.mood_preparation import MoodPreparation, MoodReflection, MoodSummary
 from app.schemas.mood_reminders import MoodReminderOccurrence, mood_reminder_id
 from app.schemas.session_insights import (
     EnjoyableActivityCandidate,
@@ -697,8 +697,7 @@ class ActionService:
             entry = entry.model_copy(
                 update={
                     "check_in_time_zone": zone_name,
-                    "adaptive": adaptive
-                    and action.settings.configuration.input_kind == "numeric_0_10",
+                    "adaptive": adaptive,
                     "prepared_only": prepare_only,
                 }
             )
@@ -817,7 +816,7 @@ class ActionService:
                 generation_id=uuid4(),
                 started_at=now,
                 model=model,
-                prompt_version="v3" if entry.adaptive else "v2",
+                prompt_version="v4" if entry.adaptive else "v2",
                 opening=preparation.opening if preparation is not None else None,
                 sources=preparation.sources if preparation is not None else [],
                 generated_at=preparation.generated_at if preparation is not None else None,
@@ -887,7 +886,7 @@ class ActionService:
             if (
                 not entry.adaptive
                 or entry.values.current_step != "reflection"
-                or entry.values.mood_value is None
+                or (entry.values.mood_value is None and not entry.values.mood_label)
             ):
                 raise ActionConflictError("Save your ratings before starting a reflection")
             if self.load_action(action_id).state != "active":
@@ -926,6 +925,45 @@ class ActionService:
             ):
                 return entry
             entry = entry.model_copy(update={"ai_reflection": reflection})
+            self._save_entry(entry)
+            return entry
+
+    def claim_summary(
+        self, action_id: UUID, entry_id: UUID, expected_revision: int, *, retry: bool
+    ) -> tuple[MoodEntry, bool]:
+        with self._mutation_lock:
+            entry = self.load_entry(action_id, entry_id)
+            self._ensure_revision(entry, expected_revision)
+            if entry.status == "draft" and entry.values.current_step != "review":
+                raise ActionConflictError("Open the check-in review before generating its summary")
+            if not entry.values.summary_input():
+                return entry, False
+            current = entry.ai_summary
+            now = datetime.now(UTC)
+            if current is not None and (
+                current.status == "ready"
+                or (current.status == "unavailable" and not retry)
+                or (
+                    current.status == "pending" and now - current.started_at < timedelta(seconds=40)
+                )
+            ):
+                return entry, False
+            summary = MoodSummary(status="pending", generation_id=uuid4(), started_at=now)
+            entry = entry.model_copy(update={"ai_summary": summary})
+            self._save_entry(entry)
+            return entry, True
+
+    def finish_summary(self, action_id: UUID, entry_id: UUID, summary: MoodSummary) -> MoodEntry:
+        with self._mutation_lock:
+            entry = self.load_entry(action_id, entry_id)
+            current = entry.ai_summary
+            if (
+                current is None
+                or current.status != "pending"
+                or current.generation_id != summary.generation_id
+            ):
+                return entry
+            entry = entry.model_copy(update={"ai_summary": summary})
             self._save_entry(entry)
             return entry
 
@@ -1258,6 +1296,17 @@ class ActionService:
                     changed_at=existing.updated_at,
                 )
             )
+        preparation = existing.ai_preparation if existing is not None else None
+        if (
+            existing is not None
+            and existing.adaptive
+            and existing.status == "draft"
+            and existing.values.relevant_date != values.relevant_date
+        ):
+            preparation = None
+        summary = existing.ai_summary if existing is not None else None
+        if summary is not None and existing.values.summary_input() != values.summary_input():
+            summary = None
         return MoodEntry(
             id=entry_id,
             action_id=action_id,
@@ -1266,10 +1315,11 @@ class ActionService:
             revision=1 if existing is None else existing.revision + 1,
             revision_history=history,
             idempotency_key=idempotency_key,
-            ai_preparation=existing.ai_preparation if existing is not None else None,
+            ai_preparation=preparation,
             check_in_time_zone=existing.check_in_time_zone if existing is not None else None,
             adaptive=existing.adaptive if existing is not None else False,
             ai_reflection=reflection,
+            ai_summary=summary,
             created_at=now if existing is None else existing.created_at,
             updated_at=now,
             confirmed_at=(

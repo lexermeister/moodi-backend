@@ -7,6 +7,8 @@ from pydantic import Field, field_validator, model_validator
 
 from app.schemas.session_insights import StrictModel
 
+MAX_REFLECTION_QUESTIONS = 5
+
 
 class OpenDailyMoodRequest(StrictModel):
     time_zone: str = Field(min_length=1, max_length=120)
@@ -134,3 +136,19 @@ class MoodReflection(StrictModel):
     model: str
     reply: MoodReflectionReply | None = None
     sources: list[MoodContextReference] = Field(default_factory=list)
+
+
+class PrepareMoodSummaryRequest(StrictModel):
+    expected_revision: int = Field(ge=1)
+    retry: bool = False
+
+
+class GeneratedMoodSummary(StrictModel):
+    text: str = Field(min_length=1, max_length=450)
+
+
+class MoodSummary(StrictModel):
+    status: Literal["pending", "ready", "unavailable"]
+    generation_id: UUID
+    started_at: datetime
+    text: str | None = Field(default=None, min_length=1, max_length=450)

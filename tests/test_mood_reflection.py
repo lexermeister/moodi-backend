@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.schemas.mood_preparation import GeneratedMoodReflection
+from app.schemas.mood_preparation import GeneratedMoodReflection, GeneratedMoodSummary
 from tests.test_actions import generate_candidate
 from tests.test_mood_preparation import MoodClient, open_today
 from tests.test_mood_setup import setup_request
@@ -16,6 +16,7 @@ class ReflectionClient(MoodClient):
     def __init__(self):
         super().__init__()
         self.reflection_calls = []
+        self.summary_inputs = []
         self.context = []
         self.waiting = Event()
         self.release_reflection = None
@@ -27,6 +28,13 @@ class ReflectionClient(MoodClient):
         original = self.responses.parse
 
         def parse(**kwargs):
+            if kwargs["text_format"] is GeneratedMoodSummary:
+                self.summary_inputs.append(json.loads(kwargs["input"][1]["content"]))
+                return SimpleNamespace(
+                    output_parsed=GeneratedMoodSummary(
+                        text="Going outside after the calls helped you feel more at ease."
+                    )
+                )
             if kwargs["text_format"] is not GeneratedMoodReflection:
                 return original(**kwargs)
             self.reflection_calls.append(kwargs)
@@ -51,12 +59,19 @@ class ReflectionClient(MoodClient):
                 "question": (
                     self.first_question or "What do you think shaped your mood today?"
                     if not count
-                    else "How did your mood feel when you came back inside?"
+                    else {
+                        1: "How did it feel when you came back inside?",
+                        2: "What stood out about that moment?",
+                        3: "What made it easier to pause?",
+                        4: "What would you like to remember from that?",
+                    }.get(count, "Was there anything else?")
                 ),
             }[kind]
             excerpt = None
             if count and kind == "question":
-                excerpt = self.follow_up_excerpt or answers[-1]["answer"][:160]
+                excerpt = answers[-1]["answer"][:160]
+                if self.follow_up_excerpt is not None:
+                    excerpt = self.follow_up_excerpt or None
             reply = GeneratedMoodReflection(
                 kind=kind,
                 text=text,
@@ -142,7 +157,7 @@ def test_adaptive_opening_and_reflection_restore_through_follow_up_and_session_n
         path, entry = open_adaptive(client, action)
         assert entry["adaptive"] is True
         opening = client.post(f"{path}/prepare").json()["ai_preparation"]
-        assert opening["prompt_version"] == "v3"
+        assert opening["prompt_version"] == "v4"
         assert opening["opening"]["questions"] == []
         saved = ratings(client, path, entry, action)
         first = reflect(client, path, saved)
@@ -177,7 +192,7 @@ def test_adaptive_opening_and_reflection_restore_through_follow_up_and_session_n
         answered = answer(client, path, second, "I felt a little more alert.")
         finished = reflect(client, path, answered)
         assert finished["ai_reflection"]["reply"]["kind"] == "note"
-        assert fake.context[2]["remaining_questions"] == 0
+        assert fake.context[2]["remaining_questions"] == 3
         confirm = client.post(
             f"{path}/confirm",
             json={
@@ -199,6 +214,100 @@ def test_adaptive_opening_and_reflection_restore_through_follow_up_and_session_n
         )
         assert reflect(client, path, confirm) == confirm
         assert len(fake.reflection_calls) == 3
+
+
+def test_review_summary_uses_all_submitted_answers_and_tracks_edits(recordings_dir):
+    fake = ReflectionClient()
+    with configured_client(recordings_dir, fake) as client:
+        path, entry = open_adaptive(client, action := setup(client))
+        first = reflect(client, path, ratings(client, path, entry, action))
+        one = answer(client, path, first, "The calls were exhausting.")
+        second = reflect(client, path, one)
+        two = answer(client, path, second, "It helped to get outside.")
+        review = save(client, path, two, current_step="review")
+        request = {"expected_revision": review["revision"]}
+
+        response = client.post(f"{path}/summary", json=request)
+        assert response.status_code == 200
+        summarized = response.json()
+        assert summarized["ai_summary"]["status"] == "ready"
+        assert summarized["ai_summary"]["text"] == (
+            "Going outside after the calls helped you feel more at ease."
+        )
+        assert summarized["revision"] == review["revision"]
+        assert summarized["values"] == review["values"]
+        assert summarized["ai_reflection"] == review["ai_reflection"]
+        [content] = fake.summary_inputs
+        assert list(content) == ["reflection_answers"]
+        assert content["reflection_answers"] == [
+            {"question": item["question"], "answer": item["answer"]}
+            for item in two["values"]["reflection_answers"]
+        ]
+        assert client.post(f"{path}/summary", json=request).json() == summarized
+        assert len(fake.summary_inputs) == 1
+
+        marked = save(client, path, summarized, session_note="Bring this up next time.")
+        assert marked["ai_summary"] == summarized["ai_summary"]
+        edited = save(client, path, marked, context="Other things also helped.")
+        assert edited["ai_summary"] is None
+        regenerated = client.post(
+            f"{path}/summary", json={"expected_revision": edited["revision"]}
+        ).json()
+        assert regenerated["ai_summary"]["status"] == "ready"
+        assert fake.summary_inputs[-1]["context"] == "Other things also helped."
+        confirmed = client.post(
+            f"{path}/confirm",
+            json={
+                "expected_revision": regenerated["revision"],
+                "values": regenerated["values"],
+                "idempotency_key": "summary-review",
+            },
+        ).json()
+        assert confirmed["status"] == "confirmed"
+        assert confirmed["ai_summary"] == regenerated["ai_summary"]
+
+
+def test_ratings_only_review_does_not_call_summary_model(recordings_dir):
+    fake = ReflectionClient()
+    with configured_client(recordings_dir, fake) as client:
+        path, entry = open_adaptive(client, action := setup(client))
+        review = save(client, path, ratings(client, path, entry, action), current_step="review")
+        response = client.post(f"{path}/summary", json={"expected_revision": review["revision"]})
+        assert response.status_code == 200
+        assert response.json()["ai_summary"] is None
+        assert fake.summary_inputs == []
+
+
+def test_saved_entry_can_generate_a_missing_summary_without_changing_the_entry(recordings_dir):
+    fake = ReflectionClient()
+    with configured_client(recordings_dir, fake) as client:
+        action = setup(client)
+        path, entry = open_adaptive(client, action)
+        first = reflect(client, path, ratings(client, path, entry, action))
+        answered = answer(client, path, first, "It helped to get outside.")
+        confirmed = client.post(
+            f"{path}/confirm",
+            json={
+                "expected_revision": answered["revision"],
+                "values": answered["values"],
+                "idempotency_key": "confirm-before-summary",
+            },
+        ).json()
+        assert confirmed["status"] == "confirmed"
+        assert confirmed["ai_summary"] is None
+
+        request = {"expected_revision": confirmed["revision"]}
+        response = client.post(f"{path}/summary", json=request)
+        assert response.status_code == 200
+        summarized = response.json()
+        assert summarized["ai_summary"]["status"] == "ready"
+        assert summarized == confirmed | {"ai_summary": summarized["ai_summary"]}
+        assert client.post(f"{path}/summary", json=request).json() == summarized
+        assert len(fake.summary_inputs) == 1
+
+    with configured_client(recordings_dir, fake) as client:
+        assert client.post(f"{path}/summary", json=request).json() == summarized
+    assert len(fake.summary_inputs) == 1
 
 
 def test_pending_generation_joins_and_cannot_write_after_finish(recordings_dir):
@@ -287,7 +396,7 @@ def test_edited_ratings_invalidate_a_pending_question(recordings_dir):
 
 @pytest.mark.parametrize(
     "generated",
-    ["How did your energy feel?", "Why was your mood 4 out of 10?", "Why was your mood 4/10?"],
+    ["What stood out? Why?", "Why was your mood 4 out of 10?", "Why was your mood 4/10?"],
 )
 def test_invalid_first_question_has_no_scripted_replacement(recordings_dir, generated):
     fake = ReflectionClient()
@@ -317,11 +426,29 @@ def test_invalid_provider_format_is_retried_with_the_same_full_reply(recordings_
         result = reflect(client, path, answered)
         assert result["ai_reflection"]["reply"]["kind"] == "question"
         assert len(fake.reflection_calls) == 3
-        assert fake.context[2] == fake.context[1] | {"format_retry": True}
+        assert fake.context[2] == fake.context[1] | {
+            "format_retry": True,
+            "validation_feedback": "Return one complete structured question, note, or finish.",
+        }
         assert fake.reflection_calls[2]["timeout"] == 15.0
 
 
-def test_follow_up_cannot_cite_words_the_user_did_not_say(recordings_dir):
+def test_follow_up_without_an_excerpt_keeps_the_conversation_going(recordings_dir):
+    fake = ReflectionClient()
+    fake.follow_up_excerpt = ""
+    with configured_client(recordings_dir, fake) as client:
+        action = setup(client)
+        path, entry = open_adaptive(client, action)
+        first = reflect(client, path, ratings(client, path, entry, action))
+        answered = answer(client, path, first, "It was alright.")
+        followed = reflect(client, path, answered)
+        assert followed["ai_reflection"]["status"] == "ready"
+        assert followed["ai_reflection"]["reply"]["kind"] == "question"
+        assert followed["values"]["reflection_answers"] == answered["values"]["reflection_answers"]
+        assert len(fake.reflection_calls) == 2
+
+
+def test_follow_up_cannot_cite_words_the_user_did_not_say(recordings_dir, caplog):
     fake = ReflectionClient()
     with configured_client(recordings_dir, fake) as client:
         action = setup(client)
@@ -333,6 +460,10 @@ def test_follow_up_cannot_cite_words_the_user_did_not_say(recordings_dir):
         assert failed["ai_reflection"]["status"] == "unavailable"
         assert failed["ai_reflection"]["reply"] is None
         assert failed["values"]["reflection_answers"] == answered["values"]["reflection_answers"]
+
+        assert "reason=invalid_answer_excerpt" in caplog.text
+        assert "The quiet outside" not in caplog.text
+        assert "My manager criticised me." not in caplog.text
 
         fake.follow_up_excerpt = "The quiet outside"
         retried = reflect(client, path, failed, retry=True)
@@ -362,3 +493,74 @@ def test_reflection_can_close_after_one_answer_and_resume_in_review(recordings_d
         response = client.post(f"{path}/reflect", json={"expected_revision": review["revision"]})
         assert response.status_code == 409
         assert len(fake.reflection_calls) == 2
+
+
+def test_full_conversation_can_reach_five_questions_and_never_offer_a_sixth(recordings_dir):
+    fake = ReflectionClient()
+    fake.first_question = "How did it feel to get outside?"
+    fake.reply_kind = "question"
+    with configured_client(recordings_dir, fake) as client:
+        action = setup(client)
+        path, entry = open_adaptive(client, action)
+        opening = client.post(f"{path}/prepare").json()["ai_preparation"]["opening"]
+        entry = ratings(client, path, entry, action)
+        for index in range(5):
+            question = reflect(client, path, entry)
+            sent = fake.context[-1]
+            assert sent["remaining_questions"] == 5 - index
+            assert sent["opening_already_shown"]["brief"] == opening["introduction"]
+            assert (
+                sent["current_entry"]["data"]["reflection_answers"]
+                == entry["values"]["reflection_answers"]
+            )
+            entry = answer(client, path, question, f"I noticed detail {index + 1}.")
+        _, reopened = open_adaptive(client, action)
+        assert reopened == entry
+        rejected = reflect(client, path, entry)
+        assert fake.context[-1]["remaining_questions"] == 0
+        assert rejected["ai_reflection"]["status"] == "unavailable"
+        fake.reply_kind = "note"
+        closed = reflect(client, path, rejected, retry=True)
+        assert closed["ai_reflection"]["reply"]["kind"] == "note"
+        assert len(closed["values"]["reflection_answers"]) == 5
+        invalid = client.put(
+            f"{path}/draft",
+            json={
+                "expected_revision": closed["revision"],
+                "values": closed["values"]
+                | {
+                    "reflection_answers": [
+                        *closed["values"]["reflection_answers"],
+                        {"answer": "six"},
+                    ]
+                },
+            },
+        )
+        assert invalid.status_code == 422
+
+
+def test_label_check_in_uses_persons_own_words_with_no_numeric_score(recordings_dir):
+    fake = ReflectionClient()
+    with configured_client(recordings_dir, fake) as client:
+        action = setup(client)
+        # Existing actions can have a session-agreed label configuration.
+        stored = recordings_dir / "actions" / "records" / f"{action['id']}.json"
+        persisted = json.loads(stored.read_text())
+        persisted["settings"]["configuration"] = {"input_kind": "label", "context_enabled": True}
+        stored.write_text(json.dumps(persisted))
+        path, entry = open_adaptive(client, action)
+        saved = save(
+            client,
+            path,
+            entry,
+            mood_label="Uneasy",
+            context="Before a visit",
+            current_step="reflection",
+        )
+        assert reflect(client, path, saved)["ai_reflection"]["reply"]["kind"] == "question"
+        sent = fake.context[-1]["current_entry"]["data"]
+        assert (sent["mood_label"], sent["context"], sent["mood_value"]) == (
+            "Uneasy",
+            "Before a visit",
+            None,
+        )
