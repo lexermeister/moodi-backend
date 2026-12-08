@@ -1,6 +1,8 @@
+from datetime import UTC, datetime
+from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Request, status
+from fastapi import APIRouter, HTTPException, Query, Request, Response, status
 
 from app.core.logging import get_logger
 from app.schemas.session_insights_review import (
@@ -16,6 +18,7 @@ from app.services.session_insights_review import (
     InsightsReviewValidationError,
     SessionInsightsReviewService,
 )
+from app.services.session_summary_pdf import SummaryPdfTextError, render_summary_pdf
 
 router = APIRouter(prefix="/recordings", tags=["session insights review"])
 logger = get_logger("api.session_insights_review")
@@ -27,6 +30,82 @@ def get_recording_storage(request: Request) -> RecordingStorage:
 
 def get_review_service(request: Request) -> SessionInsightsReviewService:
     return request.app.state.session_insights_review_service
+
+
+@router.get("/{recording_id}/insights/summary", response_model=SessionInsightsReviewResponse)
+def get_current_summary(recording_id: UUID, request: Request) -> SessionInsightsReviewResponse:
+    try:
+        get_recording_storage(request).find(recording_id)
+        return get_review_service(request).current_summary(recording_id)
+    except (
+        RecordingNotFoundError,
+        InsightsReviewDraftNotFoundError,
+        InsightsReviewValidationError,
+        InsightsReviewStorageError,
+    ) as error:
+        raise summary_read_error(recording_id, error) from error
+
+
+@router.get("/{recording_id}/insights/summary.pdf", response_class=Response)
+def download_summary(
+    recording_id: UUID,
+    request: Request,
+    draft_id: Annotated[str, Query(min_length=1, max_length=128)],
+    revision: Annotated[int, Query(ge=1)],
+) -> Response:
+    try:
+        recording = get_recording_storage(request).find(recording_id)
+        summary, draft = get_review_service(request).summary_for_export(
+            recording_id, draft_id, revision
+        )
+        session_date = (
+            draft.session_date or datetime.fromtimestamp(recording.stat().st_mtime, UTC).date()
+        )
+        content = render_summary_pdf(summary, session_date, draft.result.coverage_note)
+    except (
+        RecordingNotFoundError,
+        InsightsReviewDraftNotFoundError,
+        InsightsReviewConflictError,
+        InsightsReviewValidationError,
+        InsightsReviewStorageError,
+    ) as error:
+        raise summary_read_error(recording_id, error) from error
+    except SummaryPdfTextError as error:
+        raise HTTPException(
+            status_code=422, detail="The PDF cannot display some characters in this summary."
+        ) from error
+    except Exception as error:
+        logger.error(
+            "Could not export a summary. | event=summary_pdf_failed recording_id=%s error_type=%s",
+            recording_id,
+            type(error).__name__,
+        )
+        raise HTTPException(status_code=502, detail="Could not prepare the summary PDF") from error
+
+    filename = f"moodi-summary-{recording_id}-r{revision}.pdf"
+    return Response(
+        content,
+        media_type="application/pdf",
+        headers={
+            "Cache-Control": "no-store",
+            "Content-Disposition": f'attachment; filename="{filename}"',
+        },
+    )
+
+
+def summary_read_error(recording_id: UUID, error: Exception) -> HTTPException:
+    if isinstance(error, RecordingNotFoundError):
+        return HTTPException(status_code=404, detail=str(error))
+    if isinstance(error, (InsightsReviewDraftNotFoundError, InsightsReviewConflictError)):
+        return HTTPException(status_code=409, detail=str(error))
+    if isinstance(error, InsightsReviewValidationError):
+        return HTTPException(status_code=422, detail=str(error))
+    logger.error(
+        "Could not load the summary. | event=summary_load_failed recording_id=%s error_type=%s",
+        recording_id,
+        type(error).__name__,
+    )
+    return HTTPException(status_code=502, detail="Could not load the saved summary")
 
 
 @router.get(
@@ -124,11 +203,13 @@ def save_session_insights_review(
 
     items = [item for section in review.sections for item in section.items]
     logger.info(
-        "Saved the session insights review and its item decisions. | "
-        "event=insights_review_saved recording_id=%s draft_id=%s retained_count=%s "
-        "edited_count=%s removed_count=%s",
+        "Saved the session summary and its item decisions. | "
+        "event=insights_review_saved recording_id=%s draft_id=%s revision=%s status=%s "
+        "retained_count=%s edited_count=%s removed_count=%s",
         recording_id,
         review.draft_id,
+        review.revision,
+        review.status,
         sum(item.disposition == "retained" for item in items),
         sum(item.disposition == "edited" for item in items),
         sum(item.disposition == "removed" for item in items),

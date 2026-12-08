@@ -32,7 +32,7 @@ authentication, a shared database, and clinical-record integration are still def
 - Structured role attribution that returns `client` and `therapist` turns or fails as ambiguous.
 - Atomic local transcript JSON storage.
 - `POST /recordings/{recording_id}/insights` for evidence-linked session insights.
-- `GET` and `PUT /recordings/{recording_id}/insights/review` for a separate client-reviewed layer.
+- Editable session summary revisions, patient review, and versioned PDF downloads.
 - Reviewable Record mood Actions with dated drafts, confirmed entries, history, export, and
   permanent cascade deletion.
 - Opt-in Record mood reminders with a Luna-authored Today card and a saved check-in opening.
@@ -373,6 +373,8 @@ Important insight error responses:
 ### Review and edit session insights
 
 ```http
+GET /recordings/{recording_id}/insights/summary
+GET /recordings/{recording_id}/insights/summary.pdf?draft_id={draft_id}&revision={revision}
 GET /recordings/{recording_id}/insights/review
 PUT /recordings/{recording_id}/insights/review
 Content-Type: application/json
@@ -380,17 +382,23 @@ Content-Type: application/json
 {
   "draft_id": "sha256:...",
   "source_version": "sha256:...",
+  "operation": "edit",
+  "expected_revision": 1,
   "items": [
     {"item_id": "B1", "disposition": "edited", "displayed_text": "Updated wording"}
   ]
 }
 ```
 
-The review is a complete overlay on the immutable generated draft. Each generated bullet must be
-retained, edited, or removed. Edited text is stored as `client_edited` provenance and is not treated
-as transcript-backed wording. The reviewed layer is atomically saved as
-`<uuid>.insights-review.json`. A stale draft or source version returns `409` instead of silently
-applying edits to regenerated insights.
+The summary is a complete overlay on the immutable generated draft. Include every generated point
+as `retained`, `edited`, or `removed`. Use `added` with an existing `section_key` and a unique
+`user-` item ID for a new point. Edited and added points use `client_edited` provenance.
+
+An edit creates a new draft revision when the content changes. `mark_reviewed` records the
+patient's review of the current content. The API stores the summary atomically as
+`<uuid>.insights-review.json`, and `GET .../insights/review` returns the current summary only after
+patient review. The PDF export takes the current draft ID and revision. An outdated draft,
+source, or revision returns `409`.
 
 ### Review and activate Record mood Actions
 
