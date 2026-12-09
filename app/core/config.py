@@ -17,12 +17,17 @@ class Settings(BaseSettings):
 
     app_env: str = "development"
     cors_allowed_origins: list[str] = Field(default_factory=list)
+    demo_transcripts_enabled: bool = False
     transcription_fixture_path: Path | None = None
 
     @field_validator("transcription_fixture_path", mode="before")
     @classmethod
     def empty_fixture_disables_override(cls, value):
         return None if value == "" else value
+
+    @property
+    def demo_transcripts_available(self) -> bool:
+        return self.app_env == "development" and self.demo_transcripts_enabled
 
     @property
     def fixture_path(self) -> Path | None:

@@ -50,7 +50,10 @@ def create_session_insights(
     )
 
     try:
-        get_recording_storage(request).find(recording_id)
+        get_recording_storage(request).find(
+            recording_id,
+            include_demo=request.app.state.settings.demo_transcripts_available,
+        )
         completed = get_session_insights_service(request).generate(
             recording_id,
             payload.session_date,

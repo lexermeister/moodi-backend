@@ -1,0 +1,23 @@
+FICTIONAL CBT-STYLE QA TRANSCRIPT — NOT PATIENT DATA
+Synthetic session date: Monday, May 10, 2027. Time zone: Asia/Dubai.
+Case 03
+
+Therapist: Last time we talked about checking your personal email before you hit send. What did you notice?
+Leila: The landlord asked if Friday worked for a delivery. I read my two-line reply six times. Then I asked my sister whether “Friday is fine” sounded cross. I lost half an hour.
+Therapist: What were you afraid they'd think?
+Leila: That I was annoyed and being difficult. I was raised to put “no worries” in everything. It feels weird to leave it out.
+Therapist: What's a low-stakes way to test that?
+Leila: I have to reply to the building office about which day I can pick up a parcel. I can read it once. Then send it myself without asking my sister.
+Therapist: How would you know if the experiment was useful, regardless of what they reply?
+Leila: If I can tell how anxious I was before and after. I could write two numbers and whether I did one read. I don't need you to write the email for me.
+Therapist: What if this turns out to be about something higher stakes?
+Leila: Then it's a different example. I don't want the plan applied to work contracts or anything involving money.
+Therapist: When might you do it?
+Leila: Maybe Friday. No, it depends on when the office replies. I don't know the time, and I don't want a push notification for it.
+Therapist: Is there anything else that needs its own conversation?
+Leila: I've been getting headaches. I wondered if I should stop the medication, but I'm not changing it on my own. I'll call my prescriber and ask. Can the app just keep “ask about headaches” on my private list? Don't phone anyone for me.
+Therapist: Yes, keep that question separate from the experiment.
+Leila: And I mentioned last session that my sister likes updates. That doesn't mean send her these notes. I'd like to see my own summary first.
+Therapist: To make sure I have this right: one read on a routine parcel email, you send it yourself when the reply comes, and a short record of how it felt. The medication question goes to the prescriber.
+Leila: Yes. If I read it twice, I'd rather say that than have the app decide I failed.
+Therapist: That gives us something to talk through next time.

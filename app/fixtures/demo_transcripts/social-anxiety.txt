@@ -1,0 +1,27 @@
+FICTIONAL CBT-STYLE QA TRANSCRIPT — NOT PATIENT DATA
+Synthetic session date: Monday, May 10, 2027. Time zone: Asia/Dubai.
+Case 02
+
+Therapist: Did you get a chance to look at the thought record?
+Ravi: I opened it on the train, saw six boxes, and closed it. It felt like I needed to do it properly or not at all.
+Therapist: What was going on when you opened it?
+Ravi: My manager had asked for comments on the rollout. I had one, but I could hear myself sounding stupid before I'd said a word.
+Therapist: What did you predict would happen?
+Ravi: Someone would point out that the answer was obvious. Maybe 80 percent. I know that number sounds dramatic.
+Therapist: It gives us something to compare. What happened in the meeting?
+Ravi: I waited, then wrote the question in the chat. My colleague answered “good catch.” I thought she was being polite. I didn't write that bit down.
+Therapist: What's a small version of trying it aloud?
+Ravi: In Wednesday's team sync, I can ask one clarification question. Not lead a whole agenda item. If there's a genuine question, I can ask near the start instead of waiting for the perfect gap.
+Therapist: What if there isn't a genuine question or the meeting gets canceled?
+Ravi: I'll mark it as no opportunity. I don't want it to show up as failed. If it moves, I'll pick a new reminder time myself.
+Therapist: What would you put in a simpler record?
+Ravi: My prediction, what somebody actually said or did, and the percent afterward. Three lines. I can do it right after.
+Therapist: Should there be a reminder before the meeting?
+Ravi: Wednesday at nine forty-five, please. The meeting is ten. Actually my calendar says ten-thirty this week. Make the reminder ten-fifteen. It should say “test the prediction,” not “social anxiety.”
+Therapist: You also considered telling your manager what you're working on.
+Ravi: No. I might draft a Teams message asking for the agenda in advance, but don't send anything. I'll decide on the draft myself.
+Therapist: Is drafting it part of the plan or just something you're considering?
+Ravi: I'd like to draft it tonight. No reminder for that, and no detail about therapy in it. I might not use it at all.
+Therapist: Okay. Anything we shouldn't assume?
+Ravi: Yes, don't assume a polite reaction means they liked what I said. I want to write down what actually happened.
+Therapist: Next time we'll look at the observation, not try to decide what everyone was thinking.
