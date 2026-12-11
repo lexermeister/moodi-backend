@@ -151,6 +151,51 @@ class PracticeCandidate(StrictModel):
     source_ids: list[str] = Field(min_length=1)
 
 
+class TodoCandidate(StrictModel):
+    id: str
+    type: Literal["todo"]
+    state: Literal["review_ready"]
+    actor: Literal["client"]
+    title: str | None = Field(
+        default=None, min_length=1, max_length=44, exclude_if=lambda value: value is None
+    )
+    extracted_task: str | None = Field(
+        default=None, min_length=1, max_length=1000, exclude_if=lambda value: value is None
+    )
+    exact_task: str = Field(min_length=1, max_length=1000)
+    timing: str | None = Field(max_length=200)
+    source_excerpt: str
+    source_ids: list[str] = Field(min_length=1)
+
+
+class TodoWording(StrictModel):
+    candidate_id: str
+    decision: Literal["keep", "omit"]
+    title: str | None = Field(max_length=44)
+    brief: str | None = Field(max_length=400)
+    behavior_source_id: str | None
+    behavior_excerpt: str | None = Field(max_length=350)
+
+    @model_validator(mode="after")
+    def validate_wording(self) -> "TodoWording":
+        wording_fields = (self.title, self.brief, self.behavior_source_id, self.behavior_excerpt)
+        if self.decision == "omit":
+            if any(value is not None for value in wording_fields):
+                raise ValueError("Omitted To-dos must have null wording and evidence")
+        elif not all(value and value.strip() for value in wording_fields):
+            raise ValueError("Kept To-dos need wording and evidence of the behavior")
+        return self
+
+
+class TodoWordingResult(StrictModel):
+    tasks: list[TodoWording]
+
+
+type ActionCandidate = (
+    RecordMoodCandidate | EnjoyableActivityCandidate | PracticeCandidate | TodoCandidate
+)
+
+
 class InsightBullet(StrictModel):
     text: str
     fact_ids: list[str]
@@ -197,7 +242,7 @@ class SessionInsightsResult(StrictModel):
     secondary_variant: InsightVariant | None
     selection_note: str | None
     facts: list[InsightFact]
-    action_candidates: list[RecordMoodCandidate | EnjoyableActivityCandidate | PracticeCandidate]
+    action_candidates: list[ActionCandidate]
     sections: list[InsightSection]
     review_flags: list[InsightReviewFlag]
 
@@ -221,7 +266,7 @@ class SessionInsightsDraftResult(StrictModel):
     secondary_variant: InsightVariant | None
     selection_note: str | None
     facts: list[InsightFact]
-    action_candidates: list[RecordMoodCandidate | EnjoyableActivityCandidate | PracticeCandidate]
+    action_candidates: list[ActionCandidate]
     sections: list[InsightDraftSection]
     review_flags: list[InsightReviewFlag]
 

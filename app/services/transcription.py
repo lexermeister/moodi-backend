@@ -19,7 +19,7 @@ from app.schemas.mood_preparation import (
 )
 from app.schemas.mood_reminders import MoodReminderDecision
 from app.schemas.pre_session_insights import GeneratedPreSessionBrief
-from app.schemas.session_insights import SessionInsightsResult
+from app.schemas.session_insights import SessionInsightsResult, TodoWordingResult
 from app.services.session_insights import (
     InsightsNotConfiguredError,
     InsightsProviderError,
@@ -34,6 +34,7 @@ from app.services.transcript_store import (
 
 # Two evidence-validation attempts must fit inside the mobile 180-second deadline.
 INSIGHTS_PROVIDER_TIMEOUT = httpx.Timeout(60.0, connect=5.0, write=5.0, pool=5.0)
+TODO_WORDING_PROVIDER_TIMEOUT = httpx.Timeout(25.0, connect=5.0, write=5.0, pool=5.0)
 
 OPENAI_MAX_FILE_BYTES = 25 * 1024 * 1024
 SUPPORTED_EXTENSIONS = {".m4a", ".wav"}
@@ -436,6 +437,55 @@ class OpenAISessionInsightsGenerator(_OpenAIInsightsClient):
             recording_id,
             self.model,
             client_request_id,
+            getattr(response, "_request_id", None),
+            round((monotonic() - started_at) * 1000),
+        )
+        return result
+
+
+class OpenAITodoWordingGenerator(_OpenAIInsightsClient):
+    def generate(
+        self, recording_id: UUID, prompt: str, input_data: dict[str, object]
+    ) -> TodoWordingResult:
+        client = self._get_client()
+        started_at = monotonic()
+        try:
+            response = client.responses.parse(
+                model=self.model,
+                reasoning={"effort": self.reasoning_effort},
+                input=[
+                    {"role": "system", "content": prompt},
+                    {"role": "user", "content": json.dumps(input_data, ensure_ascii=False)},
+                ],
+                text_format=TodoWordingResult,
+                store=False,
+                timeout=TODO_WORDING_PROVIDER_TIMEOUT,
+            )
+        except Exception as error:
+            error_class = (
+                InsightsTimeoutError
+                if isinstance(error, (APITimeoutError, httpx.TimeoutException, TimeoutError))
+                else InsightsProviderError
+            )
+            raise error_class(
+                "OpenAI To-do wording request failed",
+                provider_error_type=type(error).__name__,
+                status_code=getattr(error, "status_code", None),
+                request_id=getattr(error, "request_id", None),
+            ) from error
+
+        result = getattr(response, "output_parsed", None)
+        if not isinstance(result, TodoWordingResult):
+            raise InsightsProviderError(
+                "OpenAI To-do wording request returned no result",
+                provider_error_type="InvalidTodoWordingResponse",
+                request_id=getattr(response, "_request_id", None),
+            )
+        logger.info(
+            "Received To-do wording for validation. | event=todo_wording_provider_completed "
+            "recording_id=%s model=%s request_id=%s duration_ms=%s",
+            recording_id,
+            self.model,
             getattr(response, "_request_id", None),
             round((monotonic() - started_at) * 1000),
         )

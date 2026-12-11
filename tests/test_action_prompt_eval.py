@@ -40,6 +40,27 @@ def test_prompt_evaluation_accepts_supported_raw_output():
     assert evaluate_case(generator, "", CASE, 1)["passed"] is True
 
 
+def test_raw_prompt_evaluation_checks_todo_title_meaning_and_length():
+    case = {
+        "name": "draft_repair_note",
+        "turns": [{"role": "client", "text": "I'll draft a note about the repair."}],
+        "expected_types": ["todo"],
+        "expected_todo_title_terms": [["draft", "write"], ["repair", "note"]],
+    }
+    todo = SimpleNamespace(
+        type="todo",
+        title="Write repair note",
+        source_ids=["S10"],
+        source_excerpt=case["turns"][0]["text"],
+    )
+    generator = SimpleNamespace(generate=lambda *_: SimpleNamespace(action_candidates=[todo]))
+    assert evaluate_case(generator, "", case, 1)["passed"]
+    todo.title = "Send repair note"
+    assert evaluate_case(generator, "", case, 1)["issues"] == ["wrong_todo_title_meaning"]
+    todo.title = "Write a long note about the repair"
+    assert evaluate_case(generator, "", case, 1)["issues"] == ["invalid_todo_title_length"]
+
+
 def test_complete_prompt_examples_match_the_actual_candidate_schemas():
     import json
     from pathlib import Path

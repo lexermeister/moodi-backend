@@ -14,6 +14,7 @@ from uuid import UUID
 
 from app.core.logging import get_logger
 from app.schemas.session_insights import (
+    ActionCandidate,
     ActivityMention,
     EnjoyableActivityCandidate,
     InsightDraftBullet,
@@ -26,11 +27,28 @@ from app.schemas.session_insights import (
     SessionInsightsDraftResult,
     SessionInsightsResponse,
     SessionInsightsResult,
+    TodoCandidate,
+    TodoWordingResult,
 )
 from app.services.transcript_store import TranscriptStore
 
-SESSION_INSIGHTS_PROMPT_VERSION = "v0.8.0"
+SESSION_INSIGHTS_PROMPT_VERSION = "v0.10.3"
+CACHE_COMPATIBLE_PROMPT_VERSIONS = {
+    SESSION_INSIGHTS_PROMPT_VERSION,
+    "v0.10.2",
+    "v0.10.1",
+    "v0.10.0",
+    "v0.9.2",
+    "v0.9.1",
+    "v0.9.0",
+    "v0.8.0",
+}
 MAX_GENERATION_ATTEMPTS = 2
+_MOTIVATION_ONLY_TODO_TITLE = re.compile(
+    r"^(?:try\s+(?:to\s+)?)?(?:start(?:ing)?|get(?:ting)?\s+started)\s+(?:before|without|even\s+if)\b"
+    r"|^(?:try\s+)?tak(?:e|ing)\s+(?:a|the)\s+first\s+step\b",
+    re.IGNORECASE,
+)
 logger = get_logger("services.session_insights")
 
 
@@ -95,6 +113,12 @@ class InsightsGenerator(Protocol):
     ) -> SessionInsightsResult: ...
 
 
+class TodoWordingGenerator(Protocol):
+    def generate(
+        self, recording_id: UUID, prompt: str, input_data: dict[str, object]
+    ) -> TodoWordingResult: ...
+
+
 def _to_draft_result(result: SessionInsightsResult) -> SessionInsightsDraftResult:
     item_number = 1
     sections: list[InsightDraftSection] = []
@@ -142,7 +166,8 @@ class CompletedSessionInsights:
     result: SessionInsightsResult
     session_date: date | None = None
 
-    def response(self) -> SessionInsightsResponse:
+    def response(self, *, include_todos: bool = True) -> SessionInsightsResponse:
+        result = self.result if include_todos else SessionInsightsService.without_todos(self.result)
         return SessionInsightsResponse(
             recording_id=self.recording_id,
             draft_id=self.draft_id,
@@ -151,7 +176,7 @@ class CompletedSessionInsights:
             model=self.model,
             generated_at=self.generated_at,
             session_date=self.session_date,
-            result=_to_draft_result(self.result),
+            result=_to_draft_result(result),
         )
 
 
@@ -162,11 +187,15 @@ class SessionInsightsService:
         transcript_store: TranscriptStore,
         generator: InsightsGenerator,
         prompt_path: Path,
+        todo_wording_generator: TodoWordingGenerator,
+        todo_wording_prompt_path: Path,
     ) -> None:
         self.directory = directory
         self.transcript_store = transcript_store
         self.generator = generator
         self.prompt = prompt_path.read_text(encoding="utf-8")
+        self.todo_wording_generator = todo_wording_generator
+        self.todo_wording_prompt = todo_wording_prompt_path.read_text(encoding="utf-8")
         self._in_progress: set[UUID] = set()
         self._in_progress_lock = Lock()
 
@@ -223,8 +252,9 @@ class SessionInsightsService:
         cached = self._load(recording_id)
         if (
             cached is not None
-            and cached.prompt_version == SESSION_INSIGHTS_PROMPT_VERSION
-            and cached.request_fingerprint == request_fingerprint
+            and cached.prompt_version in CACHE_COMPATIBLE_PROMPT_VERSIONS
+            and cached.request_fingerprint
+            == self._request_fingerprint(input_data, prompt_version=cached.prompt_version)
         ):
             logger.info(
                 "Reusing saved session insights because the input and generation settings match. | "
@@ -232,7 +262,7 @@ class SessionInsightsService:
                 "model=%s",
                 recording_id,
                 source_version,
-                SESSION_INSIGHTS_PROMPT_VERSION,
+                cached.prompt_version,
                 self.generator.model,
             )
             return cached
@@ -322,7 +352,7 @@ class SessionInsightsService:
                 if attempt == MAX_GENERATION_ATTEMPTS:
                     raise
             else:
-                result = candidate
+                result = self._collapse_todos(candidate)
                 break
 
         if result is None:
@@ -330,6 +360,7 @@ class SessionInsightsService:
                 "Session insights failed evidence validation",
                 reason="missing_valid_result",
             )
+        result = self._refine_todo_wording(recording_id, result, segments)
 
         completed = CompletedSessionInsights(
             session_date=session_date,
@@ -357,18 +388,134 @@ class SessionInsightsService:
         )
         return completed
 
+    def _refine_todo_wording(
+        self, recording_id: UUID, result: SessionInsightsResult, segments: list[dict[str, str]]
+    ) -> SessionInsightsResult:
+        todos = [item for item in result.action_candidates if isinstance(item, TodoCandidate)]
+        if not todos:
+            return result
+
+        evidence = {segment["id"]: segment for segment in segments}
+        positions = {segment["id"]: index for index, segment in enumerate(segments)}
+        # Nearby turns can identify the concrete step when a cited turn discusses its purpose.
+        context = {
+            item.id: [
+                segments[index]
+                for index in sorted(
+                    {
+                        nearby
+                        for source_id in item.source_ids
+                        for nearby in range(
+                            max(0, positions[source_id] - 2),
+                            min(len(segments), positions[source_id] + 3),
+                        )
+                    }
+                )
+            ]
+            for item in todos
+        }
+        input_data = {
+            "tasks": [
+                {
+                    "candidate_id": item.id,
+                    "exact_task": item.exact_task,
+                    "timing": item.timing,
+                    "evidence": [evidence[source_id] for source_id in item.source_ids],
+                    "nearby_turns": context[item.id],
+                }
+                for item in todos
+            ],
+            "specialized_actions": [
+                {
+                    "type": item.type,
+                    "exact_task": item.exact_task,
+                    "agreed_activity": item.agreed_activity
+                    if isinstance(item, EnjoyableActivityCandidate)
+                    else None,
+                }
+                for item in result.action_candidates
+                if not isinstance(item, TodoCandidate)
+            ],
+        }
+        wording = None
+        fallbacks = [
+            item.model_copy(update={"extracted_task": None})
+            if isinstance(item, TodoCandidate)
+            else item
+            for item in result.action_candidates
+        ]
+        try:
+            wording = self.todo_wording_generator.generate(
+                recording_id, self.todo_wording_prompt, input_data
+            )
+        except InsightsProviderError as error:
+            logger.warning(
+                "Using extracted To-do wording after the second pass failed. | "
+                "event=todo_wording_fallback recording_id=%s reason=%s "
+                "status_code=%s request_id=%s",
+                recording_id,
+                error.provider_error_type or "provider_error",
+                error.status_code,
+                error.request_id,
+            )
+        by_id = {item.candidate_id: item for item in wording.tasks} if wording else {}
+        if wording and (
+            len(by_id) != len(wording.tasks) or set(by_id) != {item.id for item in todos}
+        ):
+            logger.warning(
+                "Using extracted To-do wording because returned candidate IDs did not match. | "
+                "event=todo_wording_fallback recording_id=%s reason=candidate_id_mismatch",
+                recording_id,
+            )
+            by_id = {}
+
+        kept: list[ActionCandidate] = []
+        omitted: set[str] = set()
+        for item in fallbacks:
+            if isinstance(item, TodoCandidate):
+                edit = by_id.get(item.id)
+                if edit is not None and edit.decision == "omit":
+                    omitted.add(item.id)
+                    continue
+                if edit is not None and any(
+                    segment["id"] == edit.behavior_source_id
+                    and self._normalize_excerpt(edit.behavior_excerpt)
+                    in self._normalize_excerpt(segment["text"])
+                    for segment in context[item.id]
+                ):
+                    item = item.model_copy(
+                        update={
+                            "title": edit.title.strip(),
+                            "exact_task": edit.brief.strip(),
+                            "extracted_task": item.exact_task,
+                            "source_ids": list(
+                                dict.fromkeys([*item.source_ids, edit.behavior_source_id])
+                            ),
+                        }
+                    )
+                if _MOTIVATION_ONLY_TODO_TITLE.search((item.title or item.exact_task).strip()):
+                    omitted.add(item.id)
+                    continue
+            kept.append(item)
+        return self._rewrite_candidate_references(result, kept, omitted_ids=omitted)
+
     @staticmethod
     def _source_version(segments: list[dict[str, str]]) -> str:
         canonical = json.dumps(segments, ensure_ascii=False, separators=(",", ":"))
         return f"sha256:{hashlib.sha256(canonical.encode()).hexdigest()}"
 
-    def _request_fingerprint(self, input_data: dict[str, object]) -> str:
+    def _request_fingerprint(
+        self,
+        input_data: dict[str, object],
+        *,
+        prompt_version: str = SESSION_INSIGHTS_PROMPT_VERSION,
+    ) -> str:
         canonical = json.dumps(
             {
                 "input": input_data,
                 "model": self.generator.model,
                 "reasoning_effort": self.generator.reasoning_effort,
-                "prompt_version": SESSION_INSIGHTS_PROMPT_VERSION,
+                "prompt_version": prompt_version,
             },
             ensure_ascii=False,
             separators=(",", ":"),
@@ -551,7 +698,7 @@ class SessionInsightsService:
             else:
                 kept.append(candidate)
         if omitted_ids:
-            result = SessionInsightsService._rewrite_activity_candidates(
+            result = SessionInsightsService._rewrite_candidate_references(
                 result, kept, omitted_ids=omitted_ids
             )
             result = result.model_copy(
@@ -574,9 +721,9 @@ class SessionInsightsService:
         return collapsed, len(omitted_ids) + duplicate_count
 
     @staticmethod
-    def _rewrite_activity_candidates(
+    def _rewrite_candidate_references(
         result: SessionInsightsResult,
-        candidates: list[RecordMoodCandidate | EnjoyableActivityCandidate | PracticeCandidate],
+        candidates: list[ActionCandidate],
         *,
         replacements: dict[str, str] | None = None,
         omitted_ids: set[str] | None = None,
@@ -653,9 +800,43 @@ class SessionInsightsService:
             return result, 0
         merged = first.model_copy(update={"activity_mentions": mentions})
         kept = [merged if candidate is first else candidate for candidate in kept]
-        return SessionInsightsService._rewrite_activity_candidates(
+        return SessionInsightsService._rewrite_candidate_references(
             result, kept, replacements=replacements
         ), len(replacements)
+
+    @staticmethod
+    def without_todos(result: SessionInsightsResult) -> SessionInsightsResult:
+        omitted = {item.id for item in result.action_candidates if isinstance(item, TodoCandidate)}
+        if not omitted:
+            return result
+        return SessionInsightsService._rewrite_candidate_references(
+            result,
+            [item for item in result.action_candidates if item.id not in omitted],
+            omitted_ids=omitted,
+        )
+
+    @staticmethod
+    def _collapse_todos(result: SessionInsightsResult) -> SessionInsightsResult:
+        task_ids = {
+            SessionInsightsService._normalize_excerpt(item.exact_task): item.id
+            for item in result.action_candidates
+            if not isinstance(item, TodoCandidate)
+        }
+        kept: list[ActionCandidate] = []
+        replacements: dict[str, str] = {}
+        for item in result.action_candidates:
+            if isinstance(item, TodoCandidate):
+                task = SessionInsightsService._normalize_excerpt(item.exact_task)
+                if task in task_ids:
+                    replacements[item.id] = task_ids[task]
+                    continue
+                task_ids[task] = item.id
+            kept.append(item)
+        if not replacements:
+            return result
+        return SessionInsightsService._rewrite_candidate_references(
+            result, kept, replacements=replacements
+        )
 
     @staticmethod
     def _validate(result: SessionInsightsResult, input_data: dict[str, object]) -> None:
@@ -671,6 +852,9 @@ class SessionInsightsService:
             raise InsightsValidationError("Input segments are invalid", reason="invalid_input")
         source_ids = {segment["id"] for segment in segments}
         segments_by_id = {segment["id"]: segment["text"] for segment in segments}
+        client_source_ids = {
+            segment["id"] for segment in segments if segment.get("role") == "client"
+        }
 
         fact_ids = [fact.id for fact in result.facts]
         if sum(candidate.type == "record_mood" for candidate in result.action_candidates) > 1:
@@ -737,6 +921,27 @@ class SessionInsightsService:
                             "An activity mention has invalid evidence",
                             reason="invalid_activity_mention_evidence",
                         )
+            if isinstance(candidate, TodoCandidate) and (
+                not any(
+                    SessionInsightsService._normalize_excerpt(candidate.source_excerpt)
+                    in SessionInsightsService._normalize_excerpt(segments_by_id[source_id])
+                    for source_id in client_source_ids.intersection(candidate.source_ids)
+                )
+                or (
+                    candidate.timing is not None
+                    and (
+                        not candidate.timing.strip()
+                        or not any(
+                            SessionInsightsService._normalize_excerpt(candidate.timing)
+                            in SessionInsightsService._normalize_excerpt(segments_by_id[source_id])
+                            for source_id in candidate.source_ids
+                        )
+                    )
+                )
+            ):
+                raise InsightsValidationError(
+                    "A to-do has invalid client or timing evidence", reason="invalid_todo_evidence"
+                )
 
         section_keys = [section.key for section in result.sections]
         if len(section_keys) != len(set(section_keys)):
@@ -793,7 +998,7 @@ class SessionInsightsService:
         try:
             payload = json.loads(path.read_text(encoding="utf-8"))
             if payload.get("prompt_version") not in {
-                SESSION_INSIGHTS_PROMPT_VERSION,
+                *CACHE_COMPATIBLE_PROMPT_VERSIONS,
                 "v0.5.0",
                 "v0.5.1",
                 "v0.6.0",

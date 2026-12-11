@@ -6,6 +6,7 @@ This calls the configured OpenAI model and may incur API charges. Ordinary pytes
 
 import argparse
 import json
+import re
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -42,6 +43,26 @@ def evaluate_case(generator, prompt: str, case: dict, repetition: int) -> dict:
         issues = []
         if Counter(types) != Counter(case["expected_types"]):
             issues.append("wrong_types_or_duplicate")
+        todos = [item for item in result.action_candidates if item.type == "todo"]
+        if "expected_todo_timing" in case and Counter(item.timing for item in todos) != Counter(
+            case["expected_todo_timing"]
+        ):
+            issues.append("wrong_todo_timing")
+        titles = [(item.title or "").strip() for item in todos]
+        if any(not 2 <= len(title.split()) <= 5 or len(title) > 44 for title in titles):
+            issues.append("invalid_todo_title_length")
+        expected_terms = case.get("expected_todo_title_terms")
+        if expected_terms and not any(
+            all(
+                any(
+                    re.search(rf"\b{re.escape(term)}\b", title, re.IGNORECASE)
+                    for term in alternatives
+                )
+                for alternatives in expected_terms
+            )
+            for title in titles
+        ):
+            issues.append("wrong_todo_title_meaning")
         source = {turn["id"]: turn["text"] for turn in segments}
         for item in result.action_candidates:
             if not item.source_ids or not set(item.source_ids) <= source.keys():

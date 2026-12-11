@@ -11,6 +11,7 @@ from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 from zoneinfo import ZoneInfo
 
 from app.schemas.actions import (
+    Action,
     ActionReviewConfirmationRequest,
     ActionReviewConfirmationResponse,
     ActivityAction,
@@ -28,13 +29,18 @@ from app.schemas.actions import (
     PracticeActionSettings,
     RecordMoodActionSettings,
     SaveMoodEntryDraftRequest,
+    TodoAction,
+    TodoActionSettings,
+    TodoDueDateRequest,
 )
 from app.schemas.mood_preparation import MoodPreparation, MoodReflection, MoodSummary
 from app.schemas.mood_reminders import MoodReminderOccurrence, mood_reminder_id
 from app.schemas.session_insights import (
+    ActionCandidate,
     EnjoyableActivityCandidate,
     PracticeCandidate,
     RecordMoodCandidate,
+    TodoCandidate,
 )
 from app.services.session_insights import CompletedSessionInsights, SessionInsightsService
 
@@ -114,7 +120,7 @@ class ActionService:
         )
         if candidate is None:
             raise ActionNotFoundError("Record mood candidate was not found")
-        if isinstance(candidate, (EnjoyableActivityCandidate, PracticeCandidate)):
+        if not isinstance(candidate, RecordMoodCandidate):
             return self._review_task_candidate(recording_id, candidate, draft, request)
         if request.settings is not None and not isinstance(
             request.settings, RecordMoodActionSettings
@@ -265,14 +271,39 @@ class ActionService:
     def _review_task_candidate(
         self,
         recording_id: UUID,
-        candidate: EnjoyableActivityCandidate | PracticeCandidate,
+        candidate: EnjoyableActivityCandidate | PracticeCandidate | TodoCandidate,
         draft: CompletedSessionInsights,
         request: MoodCandidateReviewRequest,
     ) -> MoodCandidateReviewResponse:
-        practice = isinstance(candidate, PracticeCandidate)
-        settings_model = PracticeActionSettings if practice else ActivityActionSettings
-        action_model = PracticeAction if practice else ActivityAction
-        existing = self._load_review(recording_id, candidate.id)
+        extra = {}
+        if isinstance(candidate, PracticeCandidate):
+            settings_model = PracticeActionSettings
+            action_model = PracticeAction
+            assignment_fields = (
+                "exact_task",
+                "technique",
+                "resource_url",
+                "duration_minutes",
+                "repetitions",
+                "limits",
+            )
+        elif isinstance(candidate, EnjoyableActivityCandidate):
+            settings_model = ActivityActionSettings
+            action_model = ActivityAction
+            assignment_fields = ("exact_task", "assignment_kind", "agreed_activity")
+            extra = {
+                "agreed_frequency": candidate.frequency,
+                "agreed_timing": candidate.timing,
+                "agreed_reference_period": candidate.reference_period,
+                "activity_mentions": candidate.activity_mentions,
+            }
+        else:
+            settings_model = TodoActionSettings
+            action_model = TodoAction
+            assignment_fields = ()
+            extra = {"agreed_timing": candidate.timing}
+
+        existing = self._load_draft_candidate_review(recording_id, draft, candidate)
         if existing is not None:
             if (
                 existing.draft_id != draft.draft_id
@@ -294,43 +325,26 @@ class ActionService:
             raise ActionConflictError("The candidate has already been reviewed")
 
         reviewed_at = datetime.now(UTC)
-        action: ActivityAction | PracticeAction | None = None
+        action: ActivityAction | PracticeAction | TodoAction | None = None
         if request.disposition == "activate":
             settings = request.settings
             if not isinstance(settings, settings_model):
                 raise ActionValidationError(
                     "Settings for this Action are required", reason="invalid_settings_type"
                 )
-            assignment_fields = (
-                (
-                    "exact_task",
-                    "technique",
-                    "resource_url",
-                    "duration_minutes",
-                    "repetitions",
-                    "limits",
-                )
-                if practice
-                else ("exact_task", "assignment_kind", "agreed_activity")
-            )
             if any(getattr(settings, key) != getattr(candidate, key) for key in assignment_fields):
                 raise ActionValidationError(
                     "The agreed assignment cannot be changed during setup",
                     reason="agreed_assignment_changed",
                 )
-            action_id = uuid5(
-                NAMESPACE_URL,
-                f"moodi:{recording_id}:{draft.source_version}:{candidate.id}",
-            )
-            extra = (
-                {}
-                if practice
-                else {
-                    "agreed_frequency": candidate.frequency,
-                    "agreed_timing": candidate.timing,
-                    "agreed_reference_period": candidate.reference_period,
-                    "activity_mentions": candidate.activity_mentions,
-                }
+            if isinstance(candidate, TodoCandidate) and isinstance(settings, TodoActionSettings):
+                extra["title"] = settings.title or candidate.title
+            action_id = (
+                self._todo_action_id(recording_id, draft.source_version, candidate)
+                if isinstance(candidate, TodoCandidate)
+                else uuid5(
+                    NAMESPACE_URL, f"moodi:{recording_id}:{draft.source_version}:{candidate.id}"
+                )
             )
             action = action_model(
                 id=action_id,
@@ -352,12 +366,15 @@ class ActionService:
                     not isinstance(prior, action_model)
                     or prior.recording_id != recording_id
                     or prior.transcript_version != draft.source_version
-                    or prior.candidate_id != candidate.id
-                    or prior.settings != settings
+                    or (
+                        not isinstance(candidate, TodoCandidate)
+                        and (prior.candidate_id != candidate.id or prior.settings != settings)
+                    )
                 ):
                     raise ActionConflictError("A different Action already uses this candidate")
-                action = prior
-            else:
+                if prior.settings == settings:
+                    action = prior
+            if action is not prior:
                 self._atomic_write(self._action_path(action.id), action.model_dump(mode="json"))
         review = MoodCandidateReviewResponse(
             recording_id=recording_id,
@@ -369,7 +386,11 @@ class ActionService:
             action=action,
         )
         self._atomic_write(
-            self._review_path(recording_id, candidate.id), review.model_dump(mode="json")
+            self._review_path(
+                recording_id,
+                self._candidate_review_key(recording_id, draft.source_version, candidate),
+            ),
+            review.model_dump(mode="json"),
         )
         return review
 
@@ -388,7 +409,7 @@ class ActionService:
             if candidate is None:
                 raise ActionNotFoundError("Record mood candidate was not found")
 
-            review = self._load_review(recording_id, candidate_id)
+            review = self._load_draft_candidate_review(recording_id, draft, candidate)
             if review is not None:
                 if (
                     review.draft_id != draft.draft_id
@@ -406,7 +427,7 @@ class ActionService:
                     action=self._review_with_current_action(review).action,
                 )
 
-            if isinstance(candidate, (EnjoyableActivityCandidate, PracticeCandidate)):
+            if not isinstance(candidate, RecordMoodCandidate):
                 return MoodCandidateResolutionResponse(
                     recording_id=recording_id,
                     candidate_id=candidate_id,
@@ -441,31 +462,40 @@ class ActionService:
         self, recording_id: UUID, candidate_id: str
     ) -> MoodCandidateReviewResponse:
         self._recover_pending_deletions()
-        review = self._load_review(recording_id, candidate_id)
+        draft = self._load_current_draft(recording_id)
+        candidate = next(
+            (item for item in draft.result.action_candidates if item.id == candidate_id), None
+        )
+        review = (
+            self._load_draft_candidate_review(recording_id, draft, candidate)
+            if candidate is not None
+            else self._load_review(recording_id, candidate_id)
+        )
         if review is None:
             raise ActionNotFoundError("Action candidate review was not found")
-        draft = self._load_current_draft(recording_id)
         if review.draft_id != draft.draft_id or review.source_version != draft.source_version:
             raise ActionConflictError("Session insights changed; review the latest candidate")
         return self._review_with_current_action(review)
 
     def confirm_action_reviews(
-        self, recording_id: UUID, request: ActionReviewConfirmationRequest
+        self,
+        recording_id: UUID,
+        request: ActionReviewConfirmationRequest,
+        *,
+        include_todos: bool = True,
     ) -> ActionReviewConfirmationResponse:
         with self._mutation_lock:
             self.prepare()
             draft = self._load_current_draft(recording_id)
             if request.draft_id != draft.draft_id or request.source_version != draft.source_version:
                 raise ActionConflictError("Session insights changed; review the latest actions")
-            candidate_ids = [candidate.id for candidate in draft.result.action_candidates]
+            candidates, path = self._confirmation_scope(recording_id, draft, include_todos)
+            candidate_ids = [candidate.id for candidate in candidates]
             if not candidate_ids:
                 raise ActionValidationError(
                     "There are no proposed actions to confirm", reason="no_action_candidates"
                 )
-            action_ids = self._reviewed_action_ids(
-                recording_id, candidate_ids, draft.draft_id, draft.source_version
-            )
-            path = self.confirmations_directory / f"{recording_id}.json"
+            action_ids = self._reviewed_action_ids(recording_id, draft, candidates)
             if path.is_file():
                 existing = self._load_model(
                     path, ActionReviewConfirmationResponse, "Failed to load Action confirmation"
@@ -489,18 +519,18 @@ class ActionService:
             return confirmation
 
     def load_action_review_confirmation(
-        self, recording_id: UUID
+        self, recording_id: UUID, *, include_todos: bool = True
     ) -> ActionReviewConfirmationResponse:
         with self._mutation_lock:
             self.prepare()
-            path = self.confirmations_directory / f"{recording_id}.json"
+            draft = self._load_current_draft(recording_id)
+            candidates, path = self._confirmation_scope(recording_id, draft, include_todos)
             if not path.is_file():
                 raise ActionNotFoundError("Action review confirmation was not found")
             confirmation = self._load_model(
                 path, ActionReviewConfirmationResponse, "Failed to load Action confirmation"
             )
-            draft = self._load_current_draft(recording_id)
-            candidate_ids = [candidate.id for candidate in draft.result.action_candidates]
+            candidate_ids = [candidate.id for candidate in candidates]
             if (
                 confirmation.draft_id != draft.draft_id
                 or confirmation.source_version != draft.source_version
@@ -508,9 +538,7 @@ class ActionService:
             ):
                 raise ActionConflictError("Session insights changed; review the latest actions")
             try:
-                action_ids = self._reviewed_action_ids(
-                    recording_id, candidate_ids, draft.draft_id, draft.source_version
-                )
+                action_ids = self._reviewed_action_ids(recording_id, draft, candidates)
             except ActionValidationError as error:
                 raise ActionNotFoundError(
                     "Action review confirmation is no longer current"
@@ -519,16 +547,32 @@ class ActionService:
                 raise ActionNotFoundError("Action review confirmation is no longer current")
             return confirmation
 
+    def _confirmation_scope(
+        self, recording_id: UUID, draft: CompletedSessionInsights, include_todos: bool
+    ) -> tuple[list[ActionCandidate], Path]:
+        all_candidates = draft.result.action_candidates
+        candidates = (
+            all_candidates
+            if include_todos
+            else [
+                candidate
+                for candidate in all_candidates
+                if not isinstance(candidate, TodoCandidate)
+            ]
+        )
+        suffix = ".legacy" if len(candidates) != len(all_candidates) else ""
+        return candidates, self.confirmations_directory / f"{recording_id}{suffix}.json"
+
     def _reviewed_action_ids(
-        self, recording_id: UUID, candidate_ids: list[str], draft_id: str, source_version: str
+        self, recording_id: UUID, draft: CompletedSessionInsights, candidates: list[ActionCandidate]
     ) -> list[UUID]:
         action_ids: list[UUID] = []
-        for candidate_id in candidate_ids:
-            review = self._load_review(recording_id, candidate_id)
+        for candidate in candidates:
+            review = self._load_draft_candidate_review(recording_id, draft, candidate)
             if (
                 review is None
-                or review.draft_id != draft_id
-                or review.source_version != source_version
+                or review.draft_id != draft.draft_id
+                or review.source_version != draft.source_version
             ):
                 raise ActionValidationError(
                     "Review every proposed action before confirming",
@@ -551,11 +595,9 @@ class ActionService:
             action_ids.append(action.id)
         return action_ids
 
-    def list_actions(
-        self, recording_id: UUID | None = None
-    ) -> list[MoodAction | ActivityAction | PracticeAction]:
+    def list_actions(self, recording_id: UUID | None = None) -> list[Action]:
         self._recover_pending_deletions()
-        actions: list[MoodAction | ActivityAction | PracticeAction] = []
+        actions: list[Action] = []
         if not self.actions_directory.is_dir():
             return actions
         try:
@@ -564,26 +606,57 @@ class ActionService:
             raise ActionStorageError("Failed to list Actions") from error
         for path in paths:
             action = self._load_stored_action(path)
-            if recording_id is None or action.recording_id == recording_id:
+            if (recording_id is None or action.recording_id == recording_id) and (
+                not isinstance(action, TodoAction) or self._todo_is_approved(action)
+            ):
                 actions.append(action)
         return sorted(actions, key=lambda item: item.created_at, reverse=True)
 
-    def load_action(self, action_id: UUID) -> MoodAction | ActivityAction | PracticeAction:
+    def load_action(self, action_id: UUID) -> Action:
         self._recover_pending_deletions()
         action = self._load_action_if_present(action_id)
-        if action is None:
+        if action is None or (
+            isinstance(action, TodoAction) and not self._todo_is_approved(action)
+        ):
             raise ActionNotFoundError("Mood Action was not found")
         return action
 
-    def delete_action(
-        self, action_id: UUID
-    ) -> tuple[MoodAction | ActivityAction | PracticeAction, int]:
+    def complete_todo(self, action_id: UUID) -> TodoAction:
+        with self._mutation_lock:
+            action = self.load_action(action_id)
+            if not isinstance(action, TodoAction):
+                raise ActionNotFoundError("To-do was not found")
+            if action.completed_at is not None:
+                return action
+            completed = action.model_copy(
+                update={"completed_at": datetime.now(UTC), "revision": action.revision + 1}
+            )
+            self._atomic_write(self._action_path(action_id), completed.model_dump(mode="json"))
+            return completed
+
+    def update_todo_due_date(self, action_id: UUID, request: TodoDueDateRequest) -> TodoAction:
+        with self._mutation_lock:
+            action = self.load_action(action_id)
+            if not isinstance(action, TodoAction):
+                raise ActionNotFoundError("To-do was not found")
+            if action.settings.due_date == request.due_date:
+                return action
+            if action.revision != request.expected_revision:
+                raise ActionConflictError(
+                    "The To-do changed. Reopen it before updating its due date."
+                )
+            settings = action.settings.model_copy(update={"due_date": request.due_date})
+            updated = action.model_copy(
+                update={"settings": settings, "revision": action.revision + 1}
+            )
+            self._atomic_write(self._action_path(action_id), updated.model_dump(mode="json"))
+            return updated
+
+    def delete_action(self, action_id: UUID) -> tuple[Action, int]:
         with self._mutation_lock:
             return self._delete_action(action_id)
 
-    def _delete_action(
-        self, action_id: UUID
-    ) -> tuple[MoodAction | ActivityAction | PracticeAction, int]:
+    def _delete_action(self, action_id: UUID) -> tuple[Action, int]:
         self.prepare()
         action = self.load_action(action_id)
         action_path = self._action_path(action_id)
@@ -1357,25 +1430,21 @@ class ActionService:
                 return draft
         return replace(draft, result=collapsed)
 
-    def _load_action_if_present(
-        self, action_id: UUID
-    ) -> MoodAction | ActivityAction | PracticeAction | None:
+    def _load_action_if_present(self, action_id: UUID) -> Action | None:
         path = self._action_path(action_id)
         if not path.is_file():
             return None
         return self._load_stored_action(path)
 
     @staticmethod
-    def _load_stored_action(path: Path) -> MoodAction | ActivityAction | PracticeAction:
+    def _load_stored_action(path: Path) -> Action:
         try:
             payload = json.loads(path.read_text(encoding="utf-8"))
-            model = (
-                ActivityAction
-                if payload.get("type") == "do_enjoyable_or_meaningful_activity"
-                else PracticeAction
-                if payload.get("type") == "practise_relaxation_breathing"
-                else MoodAction
-            )
+            model = {
+                "do_enjoyable_or_meaningful_activity": ActivityAction,
+                "practise_relaxation_breathing": PracticeAction,
+                "todo": TodoAction,
+            }.get(payload.get("type"), MoodAction)
             return model.model_validate(payload)
         except Exception as error:
             raise ActionStorageError("Failed to load Action") from error
@@ -1387,6 +1456,40 @@ class ActionService:
         if not path.is_file():
             return None
         return self._load_model(path, MoodCandidateReviewResponse, "Failed to load Action review")
+
+    @staticmethod
+    def _todo_action_id(recording_id: UUID, source_version: str, candidate: TodoCandidate) -> UUID:
+        task = SessionInsightsService._normalize_excerpt(
+            candidate.extracted_task or candidate.exact_task
+        )
+        return uuid5(NAMESPACE_URL, f"moodi:todo:{recording_id}:{source_version}:{task}")
+
+    def _candidate_review_key(
+        self, recording_id: UUID, source_version: str, candidate: ActionCandidate
+    ) -> str:
+        if isinstance(candidate, TodoCandidate):
+            return str(self._todo_action_id(recording_id, source_version, candidate))
+        return candidate.id
+
+    def _load_draft_candidate_review(
+        self, recording_id: UUID, draft: CompletedSessionInsights, candidate: ActionCandidate
+    ) -> MoodCandidateReviewResponse | None:
+        key = self._candidate_review_key(recording_id, draft.source_version, candidate)
+        review = self._load_review(recording_id, key)
+        if review is not None and isinstance(candidate, TodoCandidate):
+            # The commitment and transcript identify the decision across draft-local C numbers.
+            return review.model_copy(
+                update={"draft_id": draft.draft_id, "candidate_id": candidate.id}
+            )
+        return review
+
+    def _todo_is_approved(self, action: TodoAction) -> bool:
+        review = self._load_review(action.recording_id, str(action.id))
+        return (
+            review is not None
+            and isinstance(review.action, TodoAction)
+            and review.action.id == action.id
+        )
 
     def _load_entry_if_present(self, action_id: UUID, entry_id: UUID) -> MoodEntry | None:
         path = self._entry_path(action_id, entry_id)

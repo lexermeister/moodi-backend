@@ -41,6 +41,7 @@ def create_session_insights(
     recording_id: UUID,
     payload: SessionInsightsRequest,
     request: Request,
+    include_todos: bool = False,
 ) -> SessionInsightsResponse:
     started_at = monotonic()
     logger.info(
@@ -150,4 +151,4 @@ def create_session_insights(
         completed.model,
         round((monotonic() - started_at) * 1000),
     )
-    return completed.response()
+    return completed.response(include_todos=include_todos)

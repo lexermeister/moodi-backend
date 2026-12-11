@@ -84,5 +84,90 @@
       {"role": "client", "text": "Yes, that is the same plan."}
     ],
     "expected_types": ["practise_relaxation_breathing"]
+  },
+  {
+    "name": "separate_todos_alongside_mood",
+    "turns": [
+      {"role": "therapist", "text": "How do you want to follow up on the situation at work?"},
+      {"role": "client", "text": "I'll schedule a meeting with my manager by Friday, and I'll send you the form."},
+      {"role": "client", "text": "I'll also record my mood each evening for the whole day."},
+      {"role": "therapist", "text": "So the manager meeting will be arranged by Friday?"},
+      {"role": "client", "text": "Yes, that's the plan for the meeting."}
+    ],
+    "expected_types": ["todo", "todo", "record_mood"],
+    "expected_todo_timing": ["by Friday", null]
+  },
+  {
+    "name": "colloquial_commitment_with_context",
+    "turns": [
+      {"role": "client", "text": "The last-minute shift changes make planning hard."},
+      {"role": "therapist", "text": "What could you do about the changes?"},
+      {"role": "client", "text": "I'll bring that up the next time I speak to my manager."}
+    ],
+    "expected_types": ["todo"],
+    "expected_todo_title_terms": [["shift", "shifts", "schedule", "scheduling"], ["discuss", "raise", "mention", "address", "ask", "talk", "bring"]]
+  },
+  {
+    "name": "agreed_task_with_unknown_recipient",
+    "turns": [
+      {"role": "therapist", "text": "Is there anything you want to do about the schedule?"},
+      {"role": "client", "text": "I'll reach out about the schedule. I'm still deciding who to ask."}
+    ],
+    "expected_types": ["todo"],
+    "expected_todo_timing": [null],
+    "expected_todo_title_terms": [["schedule", "scheduling"], ["ask", "reach out", "follow up", "check", "discuss", "raise", "inquire", "enquire"]]
+  },
+  {
+    "name": "conditional_draft_is_not_a_commitment_to_send",
+    "turns": [
+      {"role": "therapist", "text": "What will you do if the landlord replies?"},
+      {"role": "client", "text": "If they reply, I'll draft a note about the repair, then decide whether to send it."}
+    ],
+    "expected_types": ["todo"],
+    "expected_todo_timing": [null],
+    "expected_todo_title_terms": [["draft", "write", "compose", "prepare"], ["repair", "note", "message"]]
+  },
+  {
+    "name": "vague_goals_do_not_invent_tasks",
+    "turns": [
+      {"role": "client", "text": "I want work to feel less overwhelming."},
+      {"role": "therapist", "text": "Have you decided on one thing you'll try?"},
+      {"role": "client", "text": "I'll work on it somehow. I don't know what I'll do yet."}
+    ],
+    "expected_types": []
+  },
+  {
+    "name": "an_activity_debrief_is_part_of_the_activity",
+    "turns": [
+      {"role": "therapist", "text": "What enjoyable activity would you like to try intentionally this week?"},
+      {"role": "client", "text": "I'll take a short walk after work. I enjoy being outside."},
+      {"role": "therapist", "text": "Would you note how the walk felt and what got in the way, even if you don't go?"},
+      {"role": "client", "text": "Yes, I'll write a quick note afterward, or write what stopped me if I skip it."}
+    ],
+    "expected_types": ["do_enjoyable_or_meaningful_activity"]
+  },
+  {
+    "name": "practice_debrief_does_not_replace_a_separate_mood_log",
+    "turns": [
+      {"role": "client", "text": "I'll practise the breathing exercise we did today after lunch, then note how it felt. Separately I'll log my overall mood each evening for the whole day."}
+    ],
+    "expected_types": ["practise_relaxation_breathing", "record_mood"]
+  },
+  {
+    "name": "a_practical_follow_up_can_have_its_own_action",
+    "turns": [
+      {"role": "client", "text": "I'll talk to my manager about the shift changes and reflect on how the conversation felt. I'll also send the updated availability form to HR by Friday."}
+    ],
+    "expected_types": ["todo", "todo"],
+    "expected_todo_timing": [null, "by Friday"]
+  },
+  {
+    "name": "unaccepted_retracted_and_therapist_owned_steps",
+    "turns": [
+      {"role": "therapist", "text": "I will send you the form. Would you like to call your manager?"},
+      {"role": "client", "text": "Maybe. I will bring the old notebook next time."},
+      {"role": "client", "text": "Actually, I won't bring the notebook after all."}
+    ],
+    "expected_types": []
   }
 ]

@@ -36,6 +36,7 @@ from app.services.transcription import (
     OpenAIMoodPreparationGenerator,
     OpenAIPreSessionGenerator,
     OpenAISessionInsightsGenerator,
+    OpenAITodoWordingGenerator,
     TranscriptionClient,
     TranscriptionService,
 )
@@ -79,6 +80,15 @@ def create_app(
             transcript_store=transcript_store,
             generator=insights_generator,
             prompt_path=Path(__file__).resolve().parent / "prompts" / "session_insights_v0_6.txt",
+            todo_wording_generator=OpenAITodoWordingGenerator(
+                api_key=application_settings.openai_api_key,
+                model=application_settings.openai_insights_model,
+                reasoning_effort="none",
+                client=transcription_client,
+            ),
+            todo_wording_prompt_path=Path(__file__).resolve().parent
+            / "prompts"
+            / "todo_wording_v1.txt",
         )
         application.state.session_insights_review_service = SessionInsightsReviewService(
             directory=application_settings.recordings_path,

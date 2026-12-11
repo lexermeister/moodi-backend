@@ -173,13 +173,56 @@ class PracticeAction(StrictModel):
     revision: int = Field(ge=1)
 
 
+class TodoActionSettings(StrictModel):
+    exact_task: str = Field(min_length=1, max_length=1000, pattern=r"\S")
+    due_date: date | None
+    title: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=44,
+        pattern=r"\S",
+        exclude_if=lambda value: value is None,
+    )
+
+
+class TodoDueDateRequest(StrictModel):
+    due_date: date | None
+    expected_revision: int = Field(ge=1)
+
+
+class TodoAction(StrictModel):
+    id: UUID
+    type: Literal["todo"]
+    state: Literal["active"]
+    recording_id: UUID
+    transcript_version: str
+    candidate_id: str
+    source_ids: list[str]
+    source_excerpt: str
+    title: str | None = Field(
+        default=None, min_length=1, max_length=44, exclude_if=lambda value: value is None
+    )
+    agreed_timing: str | None
+    settings: TodoActionSettings
+    created_at: datetime
+    revision: int = Field(ge=1)
+    completed_at: datetime | None = None
+
+
+type Action = MoodAction | ActivityAction | PracticeAction | TodoAction
+
+
 class MoodCandidateReviewRequest(StrictModel):
     draft_id: str
     source_version: str
     disposition: Literal["activate", "reject"]
-    settings: RecordMoodActionSettings | ActivityActionSettings | PracticeActionSettings | None = (
-        None
-    )
+    settings: (
+        RecordMoodActionSettings
+        | ActivityActionSettings
+        | PracticeActionSettings
+        | TodoActionSettings
+        | None
+    ) = None
 
     @model_validator(mode="after")
     def validate_disposition(self) -> "MoodCandidateReviewRequest":
@@ -197,7 +240,7 @@ class MoodCandidateReviewResponse(StrictModel):
     source_version: str
     disposition: Literal["activated", "linked_existing", "rejected"]
     reviewed_at: datetime
-    action: MoodAction | ActivityAction | PracticeAction | None
+    action: Action | None
 
 
 class MoodCandidateResolutionResponse(StrictModel):
@@ -213,7 +256,7 @@ class MoodCandidateResolutionResponse(StrictModel):
         "rejected",
         "conflict",
     ]
-    action: MoodAction | ActivityAction | PracticeAction | None
+    action: Action | None
     reason: Literal["incompatible_ongoing_action"] | None = None
 
 
@@ -362,7 +405,7 @@ class MoodEntry(StrictModel):
 
 
 class MoodActionListResponse(StrictModel):
-    actions: list[MoodAction | ActivityAction | PracticeAction]
+    actions: list[Action]
 
 
 class MoodEntryListResponse(StrictModel):

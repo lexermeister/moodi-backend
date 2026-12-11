@@ -6,12 +6,11 @@ from fastapi import APIRouter, HTTPException, Query, Request, Response, status
 
 from app.core.logging import get_logger
 from app.schemas.actions import (
+    Action,
     ActionReviewConfirmationRequest,
     ActionReviewConfirmationResponse,
-    ActivityAction,
     AmendMoodEntryRequest,
     ConfirmMoodEntryRequest,
-    MoodAction,
     MoodActionListResponse,
     MoodCandidateResolutionResponse,
     MoodCandidateReviewRequest,
@@ -20,8 +19,9 @@ from app.schemas.actions import (
     MoodEntryExportRequest,
     MoodEntryExportResponse,
     MoodEntryListResponse,
-    PracticeAction,
     SaveMoodEntryDraftRequest,
+    TodoAction,
+    TodoDueDateRequest,
 )
 from app.schemas.mood_preparation import (
     OpenDailyMoodRequest,
@@ -36,7 +36,7 @@ from app.services.actions import (
     ActionStorageError,
     ActionValidationError,
 )
-from app.services.recording_storage import RecordingNotFoundError, RecordingStorage
+from app.services.recording_storage import RecordingNotFoundError
 
 router = APIRouter(tags=["actions"])
 logger = get_logger("api.actions")
@@ -50,6 +50,8 @@ _ACTION_OPERATIONS = {
     "actions_list_failed": "list actions",
     "action_load_failed": "load the action",
     "action_delete_failed": "delete the action and its associated data",
+    "todo_completion_failed": "complete the to-do",
+    "todo_due_date_update_failed": "update the to-do due date",
     "mood_entry_draft_failed": "save the mood entry draft",
     "mood_entry_confirm_failed": "confirm the mood entry",
     "mood_entry_amend_failed": "amend the mood entry",
@@ -67,8 +69,10 @@ def get_action_service(request: Request) -> ActionService:
     return request.app.state.action_service
 
 
-def get_recording_storage(request: Request) -> RecordingStorage:
-    return request.app.state.recording_storage
+def _require_action_recording(request: Request, recording_id: UUID) -> None:
+    request.app.state.recording_storage.find(
+        recording_id, include_demo=request.app.state.settings.demo_transcripts_enabled
+    )
 
 
 def _raise_action_error(error: Exception, *, event: str) -> Never:
@@ -113,7 +117,7 @@ def review_record_mood_candidate(
     request: Request,
 ) -> MoodCandidateReviewResponse:
     try:
-        get_recording_storage(request).find(recording_id)
+        _require_action_recording(request, recording_id)
         review = get_action_service(request).review_candidate(
             recording_id,
             candidate_id,
@@ -146,10 +150,13 @@ def confirm_recording_actions(
     recording_id: UUID,
     payload: ActionReviewConfirmationRequest,
     request: Request,
+    include_todos: bool = False,
 ) -> ActionReviewConfirmationResponse:
     try:
-        get_recording_storage(request).find(recording_id)
-        confirmation = get_action_service(request).confirm_action_reviews(recording_id, payload)
+        _require_action_recording(request, recording_id)
+        confirmation = get_action_service(request).confirm_action_reviews(
+            recording_id, payload, include_todos=include_todos
+        )
     except RecordingNotFoundError as error:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(error)) from error
     except (
@@ -173,11 +180,13 @@ def confirm_recording_actions(
     response_model=ActionReviewConfirmationResponse,
 )
 def get_recording_actions_confirmation(
-    recording_id: UUID, request: Request
+    recording_id: UUID, request: Request, include_todos: bool = False
 ) -> ActionReviewConfirmationResponse:
     try:
-        get_recording_storage(request).find(recording_id)
-        return get_action_service(request).load_action_review_confirmation(recording_id)
+        _require_action_recording(request, recording_id)
+        return get_action_service(request).load_action_review_confirmation(
+            recording_id, include_todos=include_todos
+        )
     except RecordingNotFoundError as error:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(error)) from error
     except (ActionNotFoundError, ActionConflictError, ActionStorageError) as error:
@@ -194,7 +203,7 @@ def get_record_mood_candidate_review(
     request: Request,
 ) -> MoodCandidateReviewResponse:
     try:
-        get_recording_storage(request).find(recording_id)
+        _require_action_recording(request, recording_id)
         return get_action_service(request).load_candidate_review(recording_id, candidate_id)
     except RecordingNotFoundError as error:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(error)) from error
@@ -218,7 +227,7 @@ def resolve_record_mood_candidate(
     request: Request,
 ) -> MoodCandidateResolutionResponse:
     try:
-        get_recording_storage(request).find(recording_id)
+        _require_action_recording(request, recording_id)
         return get_action_service(request).resolve_candidate(recording_id, candidate_id)
     except RecordingNotFoundError as error:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(error)) from error
@@ -230,22 +239,47 @@ def resolve_record_mood_candidate(
 def list_mood_actions(
     request: Request,
     recording_id: Annotated[UUID | None, Query()] = None,
+    include_todos: bool = False,
 ) -> MoodActionListResponse:
     try:
         actions = get_action_service(request).list_actions(recording_id)
     except ActionStorageError as error:
         _raise_action_error(error, event="actions_list_failed")
-    return MoodActionListResponse(actions=actions)
+    return MoodActionListResponse(
+        actions=actions
+        if include_todos
+        else [action for action in actions if action.type != "todo"]
+    )
 
 
-@router.get("/actions/{action_id}", response_model=MoodAction | ActivityAction | PracticeAction)
-def get_mood_action(
-    action_id: UUID, request: Request
-) -> MoodAction | ActivityAction | PracticeAction:
+@router.get("/actions/{action_id}", response_model=Action)
+def get_mood_action(action_id: UUID, request: Request) -> Action:
     try:
         return get_action_service(request).load_action(action_id)
     except (ActionNotFoundError, ActionStorageError) as error:
         _raise_action_error(error, event="action_load_failed")
+
+
+@router.put("/actions/{action_id}/completion", response_model=TodoAction)
+def complete_todo(action_id: UUID, request: Request) -> TodoAction:
+    try:
+        action = get_action_service(request).complete_todo(action_id)
+    except (ActionNotFoundError, ActionStorageError) as error:
+        _raise_action_error(error, event="todo_completion_failed")
+    logger.info("Saved to-do completion. | event=todo_completed action_id=%s", action_id)
+    return action
+
+
+@router.put("/actions/{action_id}/due-date", response_model=TodoAction)
+def update_todo_due_date(
+    action_id: UUID, payload: TodoDueDateRequest, request: Request
+) -> TodoAction:
+    try:
+        action = get_action_service(request).update_todo_due_date(action_id, payload)
+    except (ActionNotFoundError, ActionConflictError, ActionStorageError) as error:
+        _raise_action_error(error, event="todo_due_date_update_failed")
+    logger.info("Saved the to-do due date. | event=todo_due_date_updated action_id=%s", action_id)
+    return action
 
 
 @router.delete(

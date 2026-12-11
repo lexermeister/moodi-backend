@@ -242,7 +242,7 @@ class PreSessionInsightsService:
                                 ),
                             }
                         )
-            else:
+            elif action.type == "do_enjoyable_or_meaningful_activity":
                 for attempt in self.activities.list_attempts(action.id):
                     if attempt.status != "confirmed":
                         continue
