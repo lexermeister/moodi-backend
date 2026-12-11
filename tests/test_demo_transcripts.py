@@ -46,11 +46,20 @@ def test_demo_transcript_uses_the_normal_summary_pipeline_without_audio(
         assert not list(tmp_path.glob(f"{data['recording_id']}*"))
 
 
-@pytest.mark.parametrize(("env", "enabled"), [("development", False), ("production", True)])
-def test_demo_route_is_opt_in_development_only(tmp_path: Path, env: str, enabled: bool) -> None:
-    settings = Settings(recordings_dir=tmp_path, app_env=env, demo_transcripts_enabled=enabled)
+@pytest.mark.parametrize("env", ["development", "production"])
+def test_disabled_demo_route_is_unavailable(tmp_path: Path, env: str) -> None:
+    settings = Settings(recordings_dir=tmp_path, app_env=env, demo_transcripts_enabled=False)
     with TestClient(create_app(settings)) as client:
         assert client.post("/demo/transcripts", json={"case": "low-mood"}).status_code == 404
+
+
+def test_hosted_picker_can_load_samples_without_enabling_reset(tmp_path: Path) -> None:
+    settings = Settings(
+        recordings_dir=tmp_path, app_env="production", demo_transcripts_enabled=True
+    )
+    with TestClient(create_app(settings)) as client:
+        assert client.post("/demo/transcripts", json={"case": "low-mood"}).status_code == 201
+        assert client.delete("/demo/data").status_code == 404
 
 
 def test_demo_route_does_not_accept_custom_transcripts(tmp_path: Path) -> None:

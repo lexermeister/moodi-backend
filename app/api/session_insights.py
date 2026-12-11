@@ -52,7 +52,7 @@ def create_session_insights(
     try:
         get_recording_storage(request).find(
             recording_id,
-            include_demo=request.app.state.settings.demo_transcripts_available,
+            include_demo=request.app.state.settings.demo_transcripts_enabled,
         )
         completed = get_session_insights_service(request).generate(
             recording_id,

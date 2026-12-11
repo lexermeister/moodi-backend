@@ -26,10 +26,6 @@ class Settings(BaseSettings):
         return None if value == "" else value
 
     @property
-    def demo_transcripts_available(self) -> bool:
-        return self.app_env == "development" and self.demo_transcripts_enabled
-
-    @property
     def fixture_path(self) -> Path | None:
         if self.transcription_fixture_path is None:
             return None

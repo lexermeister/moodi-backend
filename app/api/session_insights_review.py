@@ -37,7 +37,7 @@ def get_current_summary(recording_id: UUID, request: Request) -> SessionInsights
     try:
         get_recording_storage(request).find(
             recording_id,
-            include_demo=request.app.state.settings.demo_transcripts_available,
+            include_demo=request.app.state.settings.demo_transcripts_enabled,
         )
         return get_review_service(request).current_summary(recording_id)
     except (
@@ -59,7 +59,7 @@ def download_summary(
     try:
         recording = get_recording_storage(request).find(
             recording_id,
-            include_demo=request.app.state.settings.demo_transcripts_available,
+            include_demo=request.app.state.settings.demo_transcripts_enabled,
         )
         summary, draft = get_review_service(request).summary_for_export(
             recording_id, draft_id, revision
@@ -126,7 +126,7 @@ def get_session_insights_review(
     try:
         get_recording_storage(request).find(
             recording_id,
-            include_demo=request.app.state.settings.demo_transcripts_available,
+            include_demo=request.app.state.settings.demo_transcripts_enabled,
         )
         review = get_review_service(request).load(recording_id)
     except RecordingNotFoundError as error:
@@ -176,7 +176,7 @@ def save_session_insights_review(
     try:
         get_recording_storage(request).find(
             recording_id,
-            include_demo=request.app.state.settings.demo_transcripts_available,
+            include_demo=request.app.state.settings.demo_transcripts_enabled,
         )
         review = get_review_service(request).save(recording_id, payload)
     except RecordingNotFoundError as error:
