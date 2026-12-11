@@ -17,7 +17,7 @@ class Settings(BaseSettings):
 
     app_env: str = "development"
     cors_allowed_origins: list[str] = Field(default_factory=list)
-    demo_transcripts_enabled: bool = False
+    demo_transcripts_enabled: bool = True
     transcription_fixture_path: Path | None = None
 
     @field_validator("transcription_fixture_path", mode="before")

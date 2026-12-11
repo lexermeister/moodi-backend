@@ -1,2 +1,0 @@
-[environments.production.deploy]
-startCommand = """sh -c 'export DEMO_TRANSCRIPTS_ENABLED="${DEMO_TRANSCRIPTS_ENABLED:-true}"; exec uvicorn app.main:app --host 0.0.0.0 --port "${PORT:-8000}"'"""

@@ -53,10 +53,9 @@ def test_disabled_demo_route_is_unavailable(tmp_path: Path, env: str) -> None:
         assert client.post("/demo/transcripts", json={"case": "low-mood"}).status_code == 404
 
 
-def test_hosted_picker_can_load_samples_without_enabling_reset(tmp_path: Path) -> None:
-    settings = Settings(
-        recordings_dir=tmp_path, app_env="production", demo_transcripts_enabled=True
-    )
+def test_hosted_picker_can_load_samples_without_enabling_reset(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.delenv("DEMO_TRANSCRIPTS_ENABLED", raising=False)
+    settings = Settings(_env_file=None, recordings_dir=tmp_path, app_env="production")
     with TestClient(create_app(settings)) as client:
         assert client.post("/demo/transcripts", json={"case": "low-mood"}).status_code == 201
         assert client.delete("/demo/data").status_code == 404
