@@ -6,6 +6,7 @@ from uuid import UUID, uuid4
 
 from fastapi import UploadFile
 
+DEMO_SESSION_SUFFIX = ".demo-session"
 CHUNK_SIZE_BYTES = 1024 * 1024
 
 ALLOWED_CONTENT_TYPES_BY_EXTENSION = {
@@ -88,10 +89,13 @@ class RecordingStorage:
             size_bytes=size_bytes,
         )
 
-    def find(self, recording_id: UUID) -> Path:
+    def find(self, recording_id: UUID, *, include_demo: bool = False) -> Path:
+        extensions = tuple(ALLOWED_CONTENT_TYPES_BY_EXTENSION)
+        if include_demo:
+            extensions += (DEMO_SESSION_SUFFIX,)
         matches = [
             self.directory / f"{recording_id}{extension}"
-            for extension in ALLOWED_CONTENT_TYPES_BY_EXTENSION
+            for extension in extensions
             if (self.directory / f"{recording_id}{extension}").is_file()
         ]
 

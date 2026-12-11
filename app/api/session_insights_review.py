@@ -35,7 +35,10 @@ def get_review_service(request: Request) -> SessionInsightsReviewService:
 @router.get("/{recording_id}/insights/summary", response_model=SessionInsightsReviewResponse)
 def get_current_summary(recording_id: UUID, request: Request) -> SessionInsightsReviewResponse:
     try:
-        get_recording_storage(request).find(recording_id)
+        get_recording_storage(request).find(
+            recording_id,
+            include_demo=request.app.state.settings.demo_transcripts_enabled,
+        )
         return get_review_service(request).current_summary(recording_id)
     except (
         RecordingNotFoundError,
@@ -54,7 +57,10 @@ def download_summary(
     revision: Annotated[int, Query(ge=1)],
 ) -> Response:
     try:
-        recording = get_recording_storage(request).find(recording_id)
+        recording = get_recording_storage(request).find(
+            recording_id,
+            include_demo=request.app.state.settings.demo_transcripts_enabled,
+        )
         summary, draft = get_review_service(request).summary_for_export(
             recording_id, draft_id, revision
         )
@@ -72,7 +78,8 @@ def download_summary(
         raise summary_read_error(recording_id, error) from error
     except SummaryPdfTextError as error:
         raise HTTPException(
-            status_code=422, detail="The PDF cannot display some characters in this summary."
+            status_code=422,
+            detail="The PDF cannot display some characters in this summary.",
         ) from error
     except Exception as error:
         logger.error(
@@ -117,7 +124,10 @@ def get_session_insights_review(
     request: Request,
 ) -> SessionInsightsReviewResponse:
     try:
-        get_recording_storage(request).find(recording_id)
+        get_recording_storage(request).find(
+            recording_id,
+            include_demo=request.app.state.settings.demo_transcripts_enabled,
+        )
         review = get_review_service(request).load(recording_id)
     except RecordingNotFoundError as error:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(error)) from error
@@ -164,7 +174,10 @@ def save_session_insights_review(
     request: Request,
 ) -> SessionInsightsReviewResponse:
     try:
-        get_recording_storage(request).find(recording_id)
+        get_recording_storage(request).find(
+            recording_id,
+            include_demo=request.app.state.settings.demo_transcripts_enabled,
+        )
         review = get_review_service(request).save(recording_id, payload)
     except RecordingNotFoundError as error:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(error)) from error

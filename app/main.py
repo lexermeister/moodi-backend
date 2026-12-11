@@ -10,6 +10,7 @@ from app.api import (
     actions,
     activity_attempts,
     demo_reset,
+    demo_transcripts,
     health,
     mood_reminders,
     practice_attempts,
@@ -171,6 +172,8 @@ def create_app(
     application.include_router(practice_attempts.router)
     application.include_router(pre_session_insights.router)
     application.include_router(demo_reset.router)
+    if application_settings.demo_transcripts_enabled:
+        application.include_router(demo_transcripts.router)
     return application
 
 
