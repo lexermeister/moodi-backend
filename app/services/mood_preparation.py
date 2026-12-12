@@ -590,7 +590,7 @@ class MoodPreparationService:
                                 },
                             )
                         )
-            else:
+            elif other.type == "practise_relaxation_breathing":
                 for attempt in self.practices.list_attempts(other.id):
                     if attempt.status == "confirmed":
                         recent.append(

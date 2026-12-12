@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from app.schemas.mood_preparation import MoodOpening
 from app.schemas.session_insights import SessionInsightsResult, TodoCandidate, TodoWordingResult
 from app.services import demo_transcripts
 from app.services.actions import ActionStorageError
@@ -30,6 +31,14 @@ def todo_client(*, timing: str = "by Friday") -> FakeOpenAIClient:
     )
 
     def parse_todos(**kwargs):
+        if kwargs["text_format"] is MoodOpening:
+            return SimpleNamespace(
+                output_parsed=MoodOpening(
+                    introduction="Take a moment to think back over your day.",
+                    reflection_prompt=None,
+                    source_ids=[],
+                )
+            )
         if kwargs["text_format"] is TodoWordingResult:
             return SimpleNamespace(output_parsed=None)
         response = parse(**kwargs)
@@ -159,6 +168,13 @@ def test_todos_share_session_review_and_remain_approved_after_completion(
         assert [a["type"] for a in client.get("/actions").json()["actions"]] == ["record_mood"]
         listed = client.get("/actions?include_todos=true").json()["actions"]
         assert [a["id"] for a in listed if a["type"] == "todo"] == [action["id"]]
+
+        entries_url = f"/actions/{mood.json()['action']['id']}/entries"
+        entry = client.post(f"{entries_url}/today", json={"time_zone": "UTC", "adaptive": True})
+        assert entry.status_code == 200, entry.text
+        prepared = client.post(f"{entries_url}/{entry.json()['id']}/prepare")
+        assert prepared.status_code == 200, prepared.text
+        assert prepared.json()["ai_preparation"]["status"] == "ready"
 
         completion_url = f"/actions/{action['id']}/completion"
         completed = client.put(completion_url)
