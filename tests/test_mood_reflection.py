@@ -23,6 +23,8 @@ class ReflectionClient(MoodClient):
         self.reply_kind = None
         self.first_question = None
         self.follow_up_excerpt = None
+        self.follow_up_question = None
+        self.follow_up_reason = "Find out how the new detail affected the rest of the day."
         self.fail_once = False
         self.invalid_json_once = False
         original = self.responses.parse
@@ -59,7 +61,8 @@ class ReflectionClient(MoodClient):
                 "question": (
                     self.first_question or "What do you think shaped your mood today?"
                     if not count
-                    else {
+                    else self.follow_up_question
+                    or {
                         1: "How did it feel when you came back inside?",
                         2: "What stood out about that moment?",
                         3: "What made it easier to pause?",
@@ -77,6 +80,7 @@ class ReflectionClient(MoodClient):
                 text=text,
                 source_ids=[current["id"]] if text else [],
                 answer_excerpt=excerpt,
+                follow_up_reason=self.follow_up_reason if count and kind == "question" else None,
             )
             return SimpleNamespace(output_parsed=reply, _request_id="reflection-request-id")
 
@@ -189,6 +193,7 @@ def test_adaptive_opening_and_reflection_restore_through_follow_up_and_session_n
         }
         assert second["ai_reflection"]["reply"]["kind"] == "question"
         assert "answer_excerpt" not in second["ai_reflection"]["reply"]
+        assert "follow_up_reason" not in second["ai_reflection"]["reply"]
         answered = answer(client, path, second, "I felt a little more alert.")
         finished = reflect(client, path, answered)
         assert finished["ai_reflection"]["reply"]["kind"] == "note"
@@ -433,42 +438,144 @@ def test_invalid_provider_format_is_retried_with_the_same_full_reply(recordings_
         assert fake.reflection_calls[2]["timeout"] == 15.0
 
 
-def test_follow_up_without_an_excerpt_keeps_the_conversation_going(recordings_dir):
+@pytest.mark.parametrize("text", ["Fine.", "I don’t know.", "It was alright."])
+def test_vague_reply_finishes_after_one_question_without_calling_model(recordings_dir, text):
     fake = ReflectionClient()
-    fake.follow_up_excerpt = ""
     with configured_client(recordings_dir, fake) as client:
-        action = setup(client)
-        path, entry = open_adaptive(client, action)
+        path, entry = open_adaptive(client, action := setup(client))
         first = reflect(client, path, ratings(client, path, entry, action))
-        answered = answer(client, path, first, "It was alright.")
+        answered = answer(client, path, first, text)
+        closed = reflect(client, path, answered)
+        assert closed["ai_reflection"]["status"] == "ready"
+        assert closed["ai_reflection"]["reply"] == {
+            "kind": "finish",
+            "text": None,
+            "source_ids": [],
+        }
+        assert closed["values"]["reflection_answers"] == answered["values"]["reflection_answers"]
+        assert reflect(client, path, closed) == closed
+        assert len(fake.reflection_calls) == 1
+
+
+def test_short_specific_reply_can_get_one_focused_follow_up(recordings_dir):
+    fake = ReflectionClient()
+    fake.follow_up_excerpt = "barely slept"
+    fake.follow_up_question = "What did you notice about your mood after so little sleep?"
+    fake.follow_up_reason = "Find out whether the poor sleep affected the person's mood."
+    with configured_client(recordings_dir, fake) as client:
+        path, entry = open_adaptive(client, action := setup(client))
+        first = reflect(client, path, ratings(client, path, entry, action))
+        answered = answer(client, path, first, "I barely slept.")
         followed = reflect(client, path, answered)
-        assert followed["ai_reflection"]["status"] == "ready"
-        assert followed["ai_reflection"]["reply"]["kind"] == "question"
+        assert followed["ai_reflection"]["reply"]["text"] == fake.follow_up_question
         assert followed["values"]["reflection_answers"] == answered["values"]["reflection_answers"]
         assert len(fake.reflection_calls) == 2
 
 
-def test_follow_up_cannot_cite_words_the_user_did_not_say(recordings_dir, caplog):
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Fighting with my girlfriend.", "question"),
+        ("I fought with my girlfriend and felt on edge for the rest of the day.", "finish"),
+        ("I fought with my girlfriend, but I don't want to talk about it.", "finish"),
+    ],
+)
+def test_specific_event_follow_up_depends_on_whether_impact_is_known(
+    recordings_dir, text, expected
+):
     fake = ReflectionClient()
     with configured_client(recordings_dir, fake) as client:
-        action = setup(client)
-        path, entry = open_adaptive(client, action)
+        path, entry = open_adaptive(client, action := setup(client))
+        first = reflect(client, path, ratings(client, path, entry, action))
+        saved = answer(client, path, first, text)
+        fake.reply_kind = expected
+        fake.follow_up_question = "How were you feeling after the argument?"
+        fake.follow_up_reason = "The person named the argument and left its impact open."
+        reply = reflect(client, path, saved)
+        assert reply["ai_reflection"]["status"] == "ready"
+        assert reply["ai_reflection"]["reply"]["kind"] == expected
+        assert fake.context[-1]["current_entry"]["data"]["reflection_answers"][-1]["answer"] == text
+        assert len(fake.reflection_calls) == 2
+
+        if expected == "question":
+            assert f'"{text}"' in fake.reflection_calls[-1]["input"][0]["content"]
+            assert reply["ai_reflection"]["reply"]["text"] == fake.follow_up_question
+            ambiguous = answer(client, path, reply, "I don't know.")
+            closed = reflect(client, path, ambiguous)
+            assert closed["ai_reflection"]["reply"]["kind"] == "finish"
+            assert len(fake.reflection_calls) == 2
+
+
+@pytest.mark.parametrize("kind", ["finish", "note"])
+def test_complete_reply_can_close_with_or_without_a_session_note(recordings_dir, kind):
+    fake = ReflectionClient()
+    with configured_client(recordings_dir, fake) as client:
+        path, entry = open_adaptive(client, action := setup(client))
+        first = reflect(client, path, ratings(client, path, entry, action))
+        answered = answer(
+            client, path, first, "Work felt overwhelming, but a walk helped me settle."
+        )
+        fake.reply_kind = kind
+        closed = reflect(client, path, answered)
+        assert closed["ai_reflection"]["reply"]["kind"] == kind
+        assert closed["values"]["session_note"] is None
+        assert len(fake.reflection_calls) == 2
+
+
+def test_repeated_information_closes_even_when_the_model_tries_to_ask(recordings_dir):
+    fake = ReflectionClient()
+    with configured_client(recordings_dir, fake) as client:
+        path, entry = open_adaptive(client, action := setup(client))
+        first = reflect(client, path, ratings(client, path, entry, action))
+        one = answer(client, path, first, "A quiet walk helped after work.")
+        second = reflect(client, path, one)
+        assert second["ai_reflection"]["reply"]["kind"] == "question"
+        repeated = answer(client, path, second, "A QUIET WALK HELPED AFTER WORK!")
+        assert reflect(client, path, repeated)["ai_reflection"]["reply"]["kind"] == "finish"
+        assert len(fake.reflection_calls) == 2
+
+
+def test_follow_up_cannot_reuse_an_excerpt_from_an_earlier_answer(recordings_dir):
+    fake = ReflectionClient()
+    with configured_client(recordings_dir, fake) as client:
+        path, entry = open_adaptive(client, action := setup(client))
+        first = reflect(client, path, ratings(client, path, entry, action))
+        one = answer(client, path, first, "A quiet walk helped after work.")
+        second = reflect(client, path, one)
+        fake.reply_kind = "question"
+        fake.follow_up_excerpt = "a quiet walk"
+        two = answer(client, path, second, "What helped was a quiet walk.")
+        assert reflect(client, path, two)["ai_reflection"]["reply"]["kind"] == "finish"
+        assert len(fake.reflection_calls) == 3
+
+
+@pytest.mark.parametrize(
+    ("excerpt", "reason"),
+    [
+        ("", "Explore how the quiet affected their mood."),
+        ("The quiet outside", ""),
+        ("My manager criticised me.", "Explore how the criticism affected their mood."),
+    ],
+)
+def test_follow_up_without_valid_support_closes_instead_of_retrying(
+    recordings_dir, excerpt, reason
+):
+    fake = ReflectionClient()
+    fake.follow_up_excerpt = excerpt
+    fake.follow_up_reason = reason
+    with configured_client(recordings_dir, fake) as client:
+        path, entry = open_adaptive(client, action := setup(client))
         first = reflect(client, path, ratings(client, path, entry, action))
         answered = answer(client, path, first, "The quiet outside made a difference.")
-        fake.follow_up_excerpt = "My manager criticised me."
-        failed = reflect(client, path, answered)
-        assert failed["ai_reflection"]["status"] == "unavailable"
-        assert failed["ai_reflection"]["reply"] is None
-        assert failed["values"]["reflection_answers"] == answered["values"]["reflection_answers"]
-
-        assert "reason=invalid_answer_excerpt" in caplog.text
-        assert "The quiet outside" not in caplog.text
-        assert "My manager criticised me." not in caplog.text
-
-        fake.follow_up_excerpt = "The quiet outside"
-        retried = reflect(client, path, failed, retry=True)
-        assert retried["ai_reflection"]["reply"]["kind"] == "question"
-        assert len(fake.reflection_calls) == 4
+        closed = reflect(client, path, answered)
+        assert closed["ai_reflection"]["status"] == "ready"
+        assert closed["ai_reflection"]["reply"] == {
+            "kind": "finish",
+            "text": None,
+            "source_ids": [],
+        }
+        assert closed["values"]["reflection_answers"] == answered["values"]["reflection_answers"]
+        assert len(fake.reflection_calls) == 2
 
 
 def test_reflection_can_close_after_one_answer_and_resume_in_review(recordings_dir):
@@ -477,8 +584,7 @@ def test_reflection_can_close_after_one_answer_and_resume_in_review(recordings_d
         action = setup(client)
         path, entry = open_adaptive(client, action)
         first = reflect(client, path, ratings(client, path, entry, action))
-        answered = answer(client, path, first, "Nothing more to add.")
-        fake.reply_kind = "finish"
+        answered = answer(client, path, first, "That’s all for today.")
         closed = reflect(client, path, answered)
         assert closed["ai_reflection"]["reply"] == {
             "kind": "finish",
@@ -489,10 +595,10 @@ def test_reflection_can_close_after_one_answer_and_resume_in_review(recordings_d
         assert review["status"] == "draft"
         _, reopened = open_adaptive(client, action)
         assert reopened == review
-        assert reopened["values"]["reflection_answers"][0]["answer"] == "Nothing more to add."
+        assert reopened["values"]["reflection_answers"][0]["answer"] == "That’s all for today."
         response = client.post(f"{path}/reflect", json={"expected_revision": review["revision"]})
         assert response.status_code == 409
-        assert len(fake.reflection_calls) == 2
+        assert len(fake.reflection_calls) == 1
 
 
 def test_full_conversation_can_reach_five_questions_and_never_offer_a_sixth(recordings_dir):
@@ -516,12 +622,11 @@ def test_full_conversation_can_reach_five_questions_and_never_offer_a_sixth(reco
             entry = answer(client, path, question, f"I noticed detail {index + 1}.")
         _, reopened = open_adaptive(client, action)
         assert reopened == entry
-        rejected = reflect(client, path, entry)
+        closed = reflect(client, path, entry)
         assert fake.context[-1]["remaining_questions"] == 0
-        assert rejected["ai_reflection"]["status"] == "unavailable"
-        fake.reply_kind = "note"
-        closed = reflect(client, path, rejected, retry=True)
-        assert closed["ai_reflection"]["reply"]["kind"] == "note"
+        assert closed["ai_reflection"]["status"] == "ready"
+        assert closed["ai_reflection"]["reply"]["kind"] == "finish"
+        assert len(fake.reflection_calls) == 6
         assert len(closed["values"]["reflection_answers"]) == 5
         invalid = client.put(
             f"{path}/draft",

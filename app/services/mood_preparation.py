@@ -27,6 +27,44 @@ logger = get_logger("services.mood_preparation")
 DATE_TOKEN = re.compile(r"\{\{[dD]ate:(\d{4}-\d{2}-\d{2})\}\}")
 
 
+# Match whole replies so a brief opening like "Fine, but I barely slept" is still heard.
+CLOSING_REPLIES = {
+    "fine",
+    "alright",
+    "good",
+    "okay",
+    "ok",
+    "yes",
+    "yeah",
+    "no",
+    "nope",
+    "it was fine",
+    "it was alright",
+    "nothing",
+    "nothing really",
+    "nothing new",
+    "nothing more to add",
+    "same",
+    "same as usual",
+    "not really",
+    "not sure",
+    "i dont know",
+    "i do not know",
+    "idk",
+    "thats all",
+    "thats all for today",
+    "lets stop",
+    "stop",
+    "please stop",
+    "no more questions",
+    "i dont want to talk about it",
+}
+
+
+def reflection_words(text: str) -> str:
+    return " ".join(re.findall(r"[^\W_]+", text.casefold().replace("’", "").replace("'", "")))
+
+
 class ReflectionValidationError(ValueError):
     def __init__(self, reason: str, correction: str) -> None:
         super().__init__(correction)
@@ -51,7 +89,7 @@ class MoodPreparationService:
         prompts = Path(__file__).resolve().parents[1] / "prompts"
         self.prompt = (prompts / "mood_preparation_v2.txt").read_text(encoding="utf-8")
         self.adaptive_prompt = (prompts / "mood_preparation_v4.txt").read_text(encoding="utf-8")
-        self.reflection_prompt = (prompts / "mood_reflection_v2.txt").read_text(encoding="utf-8")
+        self.reflection_prompt = (prompts / "mood_reflection_v3.txt").read_text(encoding="utf-8")
         self.summary_prompt = (prompts / "mood_summary_v1.txt").read_text(encoding="utf-8")
 
     def prepare(self, action_id: UUID, entry_id: UUID, *, retry: bool = False) -> MoodEntry:
@@ -168,6 +206,19 @@ class MoodPreparationService:
             return entry
         reflection = entry.ai_reflection
         assert reflection is not None
+        answers = entry.values.reflection_answers
+        if answers:
+            latest = reflection_words(answers[-1].answer)
+            if latest in CLOSING_REPLIES or any(
+                reflection_words(answer.answer) == latest for answer in answers[:-1]
+            ):
+                closed = reflection.model_copy(
+                    update={
+                        "status": "ready",
+                        "reply": MoodReflectionReply(kind="finish", text=None, source_ids=[]),
+                    }
+                )
+                return self.actions.finish_reflection(action_id, entry_id, closed)
         action = self.actions.load_action(action_id)
         assert isinstance(action, MoodAction)
         reason = "context_error"
@@ -181,7 +232,6 @@ class MoodPreparationService:
                 version=str(entry.revision),
                 date=entry.values.relevant_date,
             )
-            answers = entry.values.reflection_answers
             context = {
                 "current_entry": {
                     **current.model_dump(mode="json"),
@@ -306,8 +356,10 @@ class MoodPreparationService:
             raise ReflectionValidationError(
                 "first_question_required", "Return a question for the first turn."
             )
-        if reply.kind == "finish":
-            if reply.text is not None or ids:
+        if reply.kind == "finish" or (
+            reply.kind == "question" and len(answers) >= MAX_REFLECTION_QUESTIONS
+        ):
+            if reply.kind == "finish" and (reply.text is not None or ids):
                 raise ReflectionValidationError(
                     "invalid_finish", "For finish, return null text and no sources."
                 )
@@ -322,25 +374,29 @@ class MoodPreparationService:
             )
         if reply.kind == "question":
             if (
-                len(answers) >= MAX_REFLECTION_QUESTIONS
-                or current_id not in ids
+                current_id not in ids
                 or reply.text.count("?") != 1
                 or not reply.text.strip().endswith("?")
             ):
                 raise ReflectionValidationError(
                     "invalid_question",
-                    "Return one question ending in a question mark and cite current_entry.id. "
-                    "When no questions remain, return a note or finish.",
+                    "Return one question ending in a question mark and cite current_entry.id.",
                 )
-            if answers and reply.answer_excerpt:
-                excerpt = " ".join(reply.answer_excerpt.casefold().split())
-                latest_answer = " ".join(answers[-1].answer.casefold().split())
-                if not excerpt or excerpt not in latest_answer:
-                    raise ReflectionValidationError(
-                        "invalid_answer_excerpt",
-                        "Use null or copy an exact fragment of the latest answer into "
-                        "answer_excerpt without adding quotation marks.",
+            if answers:
+                excerpt = reflection_words(reply.answer_excerpt or "")
+                latest = f" {reflection_words(answers[-1].answer)} "
+                if (
+                    not reply.follow_up_reason
+                    or not reply.follow_up_reason.strip()
+                    or not excerpt
+                    or excerpt in CLOSING_REPLIES
+                    or f" {excerpt} " not in latest
+                    or any(
+                        f" {excerpt} " in f" {reflection_words(answer.answer)} "
+                        for answer in answers[:-1]
                     )
+                ):
+                    return MoodReflectionReply(kind="finish", text=None, source_ids=[])
         elif not answers or ids != {current_id}:
             raise ReflectionValidationError(
                 "invalid_note_sources",
@@ -362,9 +418,7 @@ class MoodPreparationService:
                 answer.question and answer.question.casefold() == text.casefold()
                 for answer in answers
             ):
-                raise ReflectionValidationError(
-                    "repeated_question", "Ask about a new detail or return a note or finish."
-                )
+                return MoodReflectionReply(kind="finish", text=None, source_ids=[])
         elif "{{" in text or "}}" in text:
             raise ReflectionValidationError(
                 "invalid_note_text", "Use plain text without date tokens in a session note."

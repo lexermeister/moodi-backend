@@ -126,7 +126,8 @@ class MoodReflectionReply(StrictModel):
 
 
 class GeneratedMoodReflection(MoodReflectionReply):
-    answer_excerpt: str | None = Field(max_length=160)
+    answer_excerpt: str | None = Field(default=None, max_length=160)
+    follow_up_reason: str | None = Field(default=None, max_length=160)
 
 
 class MoodReflection(StrictModel):
