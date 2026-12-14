@@ -3,12 +3,16 @@ from typing import Annotated, Literal
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import AwareDatetime, Field, field_validator
+from pydantic import AwareDatetime, Field, StringConstraints, field_validator
 
 from app.schemas.session_insights import StrictModel
 
 type BriefSectionKey = Literal["last_session", "since_last_session", "mood", "carry_forward"]
 type RecapBullet = Annotated[str, Field(min_length=1, max_length=200)]
+type ReviewedPoint = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=4000)
+]
+type ReviewedSections = dict[BriefSectionKey, Annotated[list[ReviewedPoint], Field(max_length=20)]]
 
 
 class PreSessionRequest(StrictModel):
@@ -49,8 +53,19 @@ class PreSessionBrief(StrictModel):
     period_end: date
     has_interval_records: bool
     sections: list[BriefSection] = Field(min_length=4, max_length=4)
+    brief_id: str
+    revision: int = Field(ge=1)
+    reviewed_sections: ReviewedSections = Field(default_factory=dict)
+
+
+class PreSessionReviewRequest(PreSessionRequest):
+    brief_id: str = Field(pattern=r"^[a-f0-9]{64}$")
+    expected_revision: int = Field(ge=1)
+    reviewed_sections: ReviewedSections
 
 
 class CachedPreSessionBrief(StrictModel):
     fingerprint: str
     brief: GeneratedPreSessionBrief
+    revision: int = Field(default=1, ge=1)
+    reviewed_sections: ReviewedSections = Field(default_factory=dict)

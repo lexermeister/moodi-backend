@@ -138,6 +138,13 @@ def test_uses_current_review_and_full_interval_and_reuses_saved_brief(recordings
         aggregate = next(item for item in evidence if item["kind"] == "calculated_mood")
         assert [item["rating"] for item in aggregate["days"]] == [0, 5]
         assert first.json()["has_interval_records"]
+        review_request = {
+            **payload,
+            "brief_id": first.json()["brief_id"],
+            "expected_revision": first.json()["revision"],
+            "reviewed_sections": {"carry_forward": ["Bring up the walk."]},
+        }
+        assert client.put("/pre-session-insights", json=review_request).status_code == 200
 
         def remove_review():
             assert (
@@ -164,6 +171,8 @@ def test_uses_current_review_and_full_interval_and_reuses_saved_brief(recordings
             ).status_code
             == 200
         )
+        assert client.get("/pre-session-insights", params=payload).json() is None
+        assert client.put("/pre-session-insights", json=review_request).status_code == 409
         assert client.post("/pre-session-insights", json=payload).status_code == 409
         assert len(fake.calls) == 2
         fake.on_generate = None
@@ -174,6 +183,7 @@ def test_uses_current_review_and_full_interval_and_reuses_saved_brief(recordings
         fake.invalid = False
         replacement = client.post("/pre-session-insights", json=payload)
         assert replacement.status_code == 200
+        assert replacement.json()["reviewed_sections"] == {}
         assert edited not in str(fake.calls[-1])
         assert replacement.json()["sections"] == [
             {
@@ -286,3 +296,41 @@ def test_empty_history_and_invalid_time_zone(client):
     ]
     assert response.json()["has_interval_records"] is False
     assert client.post("/pre-session-insights", json={"time_zone": "../bad"}).status_code == 422
+
+
+def test_pre_session_review_persists_edits_and_rejects_stale_revisions(recordings_dir):
+    fake = BriefClient()
+    path = "/pre-session-insights"
+    params = {"time_zone": "UTC"}
+    with configured_client(recordings_dir, fake) as client:
+        assert client.get(path, params=params).json() is None
+        original = client.post(path, json=params).json()
+        review = {
+            **params,
+            "brief_id": original["brief_id"],
+            "expected_revision": original["revision"],
+            "reviewed_sections": {"last_session": [], "carry_forward": ["  Discuss sleep.  "]},
+        }
+        saved = client.put(path, json=review)
+        assert saved.status_code == 200, saved.text
+        assert saved.headers["cache-control"] == "no-store"
+        updated = saved.json()
+        assert updated["sections"] == original["sections"]
+        assert updated["reviewed_sections"] == {
+            "last_session": [],
+            "carry_forward": ["Discuss sleep."],
+        }
+        assert updated["revision"] == original["revision"] + 1
+        assert client.put(path, json=review).json() == updated
+        assert client.put(path, json=review | {"reviewed_sections": {}}).status_code == 409
+        assert (
+            client.put(path, json=review | {"reviewed_sections": {"mood": ["  "]}}).status_code
+            == 422
+        )
+
+    with configured_client(recordings_dir, fake) as client:
+        cached = client.get(path, params=params)
+        assert cached.headers["cache-control"] == "no-store"
+        assert cached.json() == updated
+        assert client.post(path, json=params).json() == updated
+    assert fake.calls == []

@@ -19,6 +19,7 @@ from app.schemas.pre_session_insights import (
     GeneratedPreSessionBrief,
     PreSessionBrief,
     PreSessionRequest,
+    PreSessionReviewRequest,
 )
 from app.services.actions import ActionService
 from app.services.activity_attempts import ActivityAttemptService
@@ -51,7 +52,7 @@ MOOD_FIELDS = {
 
 
 class BriefChangedError(Exception):
-    """Source records changed while the brief was being generated."""
+    """The brief or its source records changed."""
 
 
 class BriefValidationError(Exception):
@@ -95,48 +96,87 @@ class PreSessionInsightsService:
 
     def generate(self, request: PreSessionRequest, now: datetime | None = None) -> PreSessionBrief:
         recording_id = request.recording_id
-        bucket = recording_id.int % len(self.locks) if recording_id else 0
-        path = (
-            self.storage.directory
-            / "actions"
-            / "pre-session-insights"
-            / (f"{recording_id or 'without-recording'}.json")
-        )
+        lock, path = self._cache_target(recording_id)
         at = now or datetime.now(UTC)
-        with self.locks[bucket]:
+        with lock:
             period, evidence = self._evidence(request, at)
             key = self._fingerprint(period, evidence)
-            if path.is_file():
-                try:
-                    cached = CachedPreSessionBrief.model_validate_json(path.read_bytes())
-                except (FileNotFoundError, ValidationError):
-                    cached = None
-                if cached and cached.fingerprint == key:
-                    return self._public(period, cached.brief, evidence)
-                path.unlink(missing_ok=True)
-            if not evidence:
-                return self._public(period, GeneratedPreSessionBrief(sections=[]), evidence)
+            cached = self._read_cache(path, key)
+            if cached is not None:
+                return self._public(period, cached, evidence)
 
-            input_data = {"period": period, "evidence": evidence}
-            try:
-                generated = self.generator.generate(recording_id, self.prompt, input_data)
-                self._validate(generated, evidence)
-            except BriefValidationError as error:
-                if self._evidence(request, at) != (period, evidence):
-                    raise BriefChangedError from error
-                logger.info(
-                    "event=pre_session_validation_retry recording_id=%s reason=%s",
-                    recording_id,
-                    error.reason,
-                )
-                retry_prompt = f"{self.prompt}\nRegenerate the full brief. {error.correction}"
-                generated = self.generator.generate(recording_id, retry_prompt, input_data)
-                self._validate(generated, evidence)
+            generated = self._generate_brief(recording_id, period, evidence, request, at)
             if self._evidence(request, at) != (period, evidence):
                 raise BriefChangedError
             cached = CachedPreSessionBrief(fingerprint=key, brief=generated)
             ActionService._atomic_write(path, cached.model_dump(mode="json"))
-            return self._public(period, generated, evidence)
+            return self._public(period, cached, evidence)
+
+    def load(self, request: PreSessionRequest) -> PreSessionBrief | None:
+        lock, path = self._cache_target(request.recording_id)
+        with lock:
+            period, evidence = self._evidence(request, datetime.now(UTC))
+            cached = self._read_cache(path, self._fingerprint(period, evidence))
+            return self._public(period, cached, evidence) if cached is not None else None
+
+    def save_review(self, request: PreSessionReviewRequest) -> PreSessionBrief:
+        lock, path = self._cache_target(request.recording_id)
+        with lock:
+            period, evidence = self._evidence(request, datetime.now(UTC))
+            cached = self._read_cache(path, self._fingerprint(period, evidence))
+            if cached is None or cached.fingerprint != request.brief_id:
+                raise BriefChangedError
+            if cached.reviewed_sections != request.reviewed_sections:
+                if cached.revision != request.expected_revision:
+                    raise BriefChangedError
+                cached = cached.model_copy(
+                    update={
+                        "revision": cached.revision + 1,
+                        "reviewed_sections": request.reviewed_sections,
+                    }
+                )
+                ActionService._atomic_write(path, cached.model_dump(mode="json"))
+            return self._public(period, cached, evidence)
+
+    def _cache_target(self, recording_id: UUID | None) -> tuple[Lock, Path]:
+        bucket = recording_id.int % len(self.locks) if recording_id else 0
+        path = self.storage.directory / "actions" / "pre-session-insights"
+        return self.locks[bucket], path / f"{recording_id or 'without-recording'}.json"
+
+    @staticmethod
+    def _read_cache(path: Path, fingerprint: str) -> CachedPreSessionBrief | None:
+        try:
+            cached = CachedPreSessionBrief.model_validate_json(path.read_bytes())
+        except (FileNotFoundError, ValidationError):
+            return None
+        return cached if cached.fingerprint == fingerprint else None
+
+    def _generate_brief(
+        self,
+        recording_id: UUID | None,
+        period: dict[str, str | None],
+        evidence: list[dict[str, object]],
+        request: PreSessionRequest,
+        at: datetime,
+    ) -> GeneratedPreSessionBrief:
+        if not evidence:
+            return GeneratedPreSessionBrief(sections=[])
+        input_data = {"period": period, "evidence": evidence}
+        try:
+            generated = self.generator.generate(recording_id, self.prompt, input_data)
+            self._validate(generated, evidence)
+        except BriefValidationError as error:
+            if self._evidence(request, at) != (period, evidence):
+                raise BriefChangedError from error
+            logger.info(
+                "event=pre_session_validation_retry recording_id=%s reason=%s",
+                recording_id,
+                error.reason,
+            )
+            retry_prompt = f"{self.prompt}\nRegenerate the full brief. {error.correction}"
+            generated = self.generator.generate(recording_id, retry_prompt, input_data)
+            self._validate(generated, evidence)
+        return generated
 
     def _fingerprint(self, period: dict[str, str | None], evidence: list[dict[str, object]]) -> str:
         content = json.dumps(
@@ -391,12 +431,12 @@ class PreSessionInsightsService:
     @staticmethod
     def _public(
         period: dict[str, str | None],
-        result: GeneratedPreSessionBrief,
+        cached: CachedPreSessionBrief,
         evidence: list[dict[str, object]],
     ) -> PreSessionBrief:
         has_interval_records = any(item["kind"] != "reviewed_recap" for item in evidence)
         generated = {}
-        for section in result.sections:
+        for section in cached.brief.sections:
             bullets = [bullet.strip() for bullet in section.bullets]
             text = section.text.strip() if section.text is not None else "\n".join(bullets)
             generated[section.key] = BriefSection(key=section.key, text=text, bullets=bullets)
@@ -423,5 +463,8 @@ class PreSessionInsightsService:
                 **period,
                 "sections": sections,
                 "has_interval_records": has_interval_records,
+                "brief_id": cached.fingerprint,
+                "revision": cached.revision,
+                "reviewed_sections": cached.reviewed_sections,
             }
         )
