@@ -48,7 +48,12 @@ def generate_brief(
             raise HTTPException(504, "The brief took too long to generate. Try again.") from error
         raise HTTPException(502, "Could not generate your brief. Try again.") from error
     except BriefValidationError as error:
-        logger.warning("event=pre_session_invalid recording_id=%s", payload.recording_id)
+        logger.warning(
+            "event=pre_session_invalid recording_id=%s reason=%s duration_ms=%s",
+            payload.recording_id,
+            error.reason,
+            round((monotonic() - started_at) * 1000),
+        )
         raise HTTPException(502, "Could not verify the brief. Try again.") from error
     except (
         ActionError,

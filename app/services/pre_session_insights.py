@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 
 from pydantic import ValidationError
 
+from app.core.logging import get_logger
 from app.schemas.actions import MoodEntry
 from app.schemas.pre_session_insights import (
     BriefSection,
@@ -29,6 +30,8 @@ from app.services.session_insights_review import (
     InsightsReviewNotFoundError,
     SessionInsightsReviewService,
 )
+
+logger = get_logger("services.pre_session_insights")
 
 MOOD_FIELDS = {
     "mood_value",
@@ -53,6 +56,11 @@ class BriefChangedError(Exception):
 
 class BriefValidationError(Exception):
     """The generated brief did not match its evidence contract."""
+
+    def __init__(self, reason: str, correction: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+        self.correction = correction
 
 
 class BriefGenerator(Protocol):
@@ -109,10 +117,21 @@ class PreSessionInsightsService:
             if not evidence:
                 return self._public(period, GeneratedPreSessionBrief(sections=[]), evidence)
 
-            generated = self.generator.generate(
-                recording_id, self.prompt, {"period": period, "evidence": evidence}
-            )
-            self._validate(generated, evidence)
+            input_data = {"period": period, "evidence": evidence}
+            try:
+                generated = self.generator.generate(recording_id, self.prompt, input_data)
+                self._validate(generated, evidence)
+            except BriefValidationError as error:
+                if self._evidence(request, at) != (period, evidence):
+                    raise BriefChangedError from error
+                logger.info(
+                    "event=pre_session_validation_retry recording_id=%s reason=%s",
+                    recording_id,
+                    error.reason,
+                )
+                retry_prompt = f"{self.prompt}\nRegenerate the full brief. {error.correction}"
+                generated = self.generator.generate(recording_id, retry_prompt, input_data)
+                self._validate(generated, evidence)
             if self._evidence(request, at) != (period, evidence):
                 raise BriefChangedError
             cached = CachedPreSessionBrief(fingerprint=key, brief=generated)
@@ -308,43 +327,66 @@ class PreSessionInsightsService:
         seen = set()
         for section in result.sections:
             cited = {kinds.get(identifier) for identifier in section.evidence_ids}
+            if None in cited or len(section.evidence_ids) != len(set(section.evidence_ids)):
+                raise BriefValidationError(
+                    "invalid_evidence_ids", "Use only supplied evidence IDs, once each per section."
+                )
+            if section.key in seen:
+                raise BriefValidationError(
+                    "duplicate_section", "Use each section key at most once."
+                )
             if section.key == "last_session":
                 if section.text is not None or not section.bullets or cited != {"reviewed_recap"}:
-                    raise BriefValidationError
+                    raise BriefValidationError(
+                        "invalid_recap",
+                        "For last_session, set text to null, write distinct bullets, "
+                        "and cite only reviewed recap evidence.",
+                    )
                 parts = section.bullets
             else:
                 if section.text is None or section.bullets:
-                    raise BriefValidationError
+                    raise BriefValidationError(
+                        "invalid_section_format",
+                        "Outside last_session, use text and empty bullets.",
+                    )
                 parts = [section.text]
-            if (
-                None in cited
-                or len(section.evidence_ids) != len(set(section.evidence_ids))
-                or section.key in seen
-                or len({part.strip().casefold() for part in parts}) != len(parts)
-                or any(
-                    not part.strip()
-                    or any(char.isdigit() for char in part)
-                    or any(identifier in part for identifier in section.evidence_ids)
-                    for part in parts
-                )
+            if len({part.strip().casefold() for part in parts}) != len(parts) or any(
+                not part.strip()
+                or any(char.isdigit() for char in part)
+                or any(identifier in part for identifier in section.evidence_ids)
+                for part in parts
             ):
-                raise BriefValidationError
+                raise BriefValidationError(
+                    "invalid_prose",
+                    "Write non-empty prose and distinct recap bullets. "
+                    "Omit digits and evidence IDs from all visible prose.",
+                )
             if section.key == "since_last_session" and not cited & {
                 "check_in",
                 "activity",
                 "practice",
             }:
-                raise BriefValidationError
+                raise BriefValidationError(
+                    "missing_interval_evidence",
+                    "Cite at least one check-in, activity, or practice in since_last_session, "
+                    "or omit that section.",
+                )
             if section.key == "mood" and not cited & {
                 "check_in",
                 "activity",
                 "practice",
                 "calculated_mood",
             }:
-                raise BriefValidationError
+                raise BriefValidationError(
+                    "missing_mood_evidence",
+                    "Cite a check-in, activity, practice, or calculated mood in mood, "
+                    "or omit that section.",
+                )
             seen.add(section.key)
         if "reviewed_recap" in kinds.values() and "last_session" not in seen:
-            raise BriefValidationError
+            raise BriefValidationError(
+                "missing_recap", "Include last_session when reviewed recap evidence is supplied."
+            )
 
     @staticmethod
     def _public(

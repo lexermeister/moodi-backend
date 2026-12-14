@@ -16,7 +16,9 @@ class BriefClient(FakeOpenAIClient):
     def __init__(self):
         super().__init__(record_mood_candidate=True)
         self.calls = []
+        self.prompts = []
         self.invalid = False
+        self.omit_recap = False
         self.on_generate = None
         original = self.responses.parse
 
@@ -26,11 +28,12 @@ class BriefClient(FakeOpenAIClient):
             assert kwargs["store"] is False
             evidence = json.loads(kwargs["input"][1]["content"])["evidence"]
             self.calls.append(evidence)
+            self.prompts.append(kwargs["input"][0]["content"])
             if self.on_generate:
                 self.on_generate()
             sections = []
             recap = next((item for item in evidence if item["kind"] == "reviewed_recap"), None)
-            if recap:
+            if recap and not self.omit_recap:
                 sections.append(
                     {
                         "key": "last_session",
@@ -146,6 +149,7 @@ def test_uses_current_review_and_full_interval_and_reuses_saved_brief(recordings
             )
 
         fake.on_generate = remove_review
+        fake.invalid = True
         amended_url = f"/actions/{mood_action['id']}/entries/{uuid4()}/confirm"
         assert (
             client.post(
@@ -161,10 +165,11 @@ def test_uses_current_review_and_full_interval_and_reuses_saved_brief(recordings
             == 200
         )
         assert client.post("/pre-session-insights", json=payload).status_code == 409
+        assert len(fake.calls) == 2
         fake.on_generate = None
-        fake.invalid = True
         rejected = client.post("/pre-session-insights", json=payload)
         assert rejected.status_code == 502
+        assert len(fake.calls) == 4
         assert edited not in rejected.text
         fake.invalid = False
         replacement = client.post("/pre-session-insights", json=payload)
@@ -192,6 +197,33 @@ def test_uses_current_review_and_full_interval_and_reuses_saved_brief(recordings
                 "bullets": [],
             },
         ]
+
+
+def test_retries_with_feedback_if_the_required_recap_is_missing(recordings_dir):
+    fake = BriefClient()
+
+    def omit_first_recap():
+        fake.omit_recap = len(fake.calls) == 1
+
+    fake.on_generate = omit_first_recap
+    with configured_client(recordings_dir, fake) as client:
+        recording, insights = generate_candidate(client)
+        recap_text = "You discussed a way to make walks easier to start."
+        review = client.put(
+            f"/recordings/{recording['id']}/insights/review",
+            json=review_payload(insights, disposition="edited", displayed_text=recap_text),
+        )
+        assert review.status_code == 200
+
+        payload = {"recording_id": recording["id"], "time_zone": "UTC"}
+        response = client.post("/pre-session-insights", json=payload)
+        assert response.status_code == 200, response.text
+        assert response.json()["sections"][0]["bullets"] == [recap_text]
+        assert fake.calls[0] == fake.calls[1]
+        assert "Include last_session when reviewed recap evidence is supplied." in fake.prompts[1]
+        assert recap_text not in fake.prompts[1]
+        assert client.post("/pre-session-insights", json=payload).json() == response.json()
+        assert len(fake.calls) == 2
 
 
 def test_activity_occurrence_date_and_legacy_reporting(recordings_dir):
