@@ -1,8 +1,9 @@
-from datetime import date
+from datetime import date, timedelta
 
 from fastapi import APIRouter, HTTPException, Request, status
 from pydantic import BaseModel, ConfigDict
 
+from app.api.workspace_sessions import workspace_services
 from app.core.logging import get_logger
 from app.schemas.transcriptions import TranscriptionLanguage, TranscriptionResponse, TranscriptTurn
 from app.services.demo_transcripts import DEMO_SESSION_DATE, DemoCase, save_demo_transcript
@@ -31,7 +32,7 @@ def create_demo_transcript(
     payload: DemoTranscriptRequest, request: Request
 ) -> DemoTranscriptResponse:
     try:
-        completed = save_demo_transcript(request.app.state.settings.recordings_path, payload.case)
+        completed = save_demo_transcript(workspace_services(request).directory, payload.case)
     except (OSError, RecordingStorageError, TranscriptStorageError) as error:
         logger.error("demo_transcript_save_failed error_type=%s", type(error).__name__)
         raise HTTPException(
@@ -48,5 +49,9 @@ def create_demo_transcript(
         role_prompt_version=None,
         status="completed",
         completed_at=completed.completed_at,
-        session_date=DEMO_SESSION_DATE,
+        session_date=(
+            completed.completed_at.date() - timedelta(days=2)
+            if request.app.state.settings.workspace_origin
+            else DEMO_SESSION_DATE
+        ),
     )

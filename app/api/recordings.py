@@ -2,6 +2,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, File, HTTPException, Request, UploadFile, status
 
+from app.api.workspace_sessions import workspace_services
 from app.core.logging import get_logger
 from app.schemas.recordings import RecordingResponse
 from app.services.recording_storage import (
@@ -17,7 +18,7 @@ logger = get_logger("api.recordings")
 
 
 def get_recording_storage(request: Request) -> RecordingStorage:
-    return request.app.state.recording_storage
+    return workspace_services(request).recording_storage
 
 
 @router.post("", response_model=RecordingResponse, status_code=status.HTTP_201_CREATED)

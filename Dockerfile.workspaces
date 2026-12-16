@@ -1,0 +1,6 @@
+ARG BACKEND_IMAGE=moodi-backend:latest
+FROM ${BACKEND_IMAGE}
+
+# Use the mobile repository's exported workspace demo as this build's context.
+COPY . /app/workspace-web/
+ENV WORKSPACE_WEB_DIR=/app/workspace-web

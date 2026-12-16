@@ -26,6 +26,22 @@ from app.services.transcription import MoodPreparationProviderError, OpenAIMoodP
 logger = get_logger("services.mood_preparation")
 DATE_TOKEN = re.compile(r"\{\{[dD]ate:(\d{4}-\d{2}-\d{2})\}\}")
 
+REFLECTION_SUPPORT = {
+    "self_harm": (
+        "I'm glad you told me. Please contact a trusted friend or family member. "
+        "If nobody is available, seek urgent mental health care. If you might hurt yourself, "
+        "call emergency services now (UAE ambulance: 998)."
+    ),
+    "urgent_self_harm": (
+        "I'm glad you told me. Call emergency services now (UAE ambulance: 998). "
+        "Please also ask a trusted friend or family member to stay with you."
+    ),
+    "medication_change": (
+        "Please speak with your prescriber or a pharmacist before making any changes to "
+        "your medication."
+    ),
+}
+
 
 # Match whole replies so a brief opening like "Fine, but I barely slept" is still heard.
 CLOSING_REPLIES = {
@@ -266,7 +282,7 @@ class MoodPreparationService:
                 except (MoodPreparationProviderError, ReflectionValidationError) as error:
                     if isinstance(error, MoodPreparationProviderError):
                         reason = error.reason
-                        correction = "Return one complete structured question, note, or finish."
+                        correction = "Return one complete structured response, including support."
                         if reason != "invalid_response":
                             raise
                     else:
@@ -347,6 +363,11 @@ class MoodPreparationService:
         current_local_date: str,
         allowed_dates: list[str],
     ) -> MoodReflectionReply:
+        if reply.support is not None:
+            # Use the existing visible reply on clients, including at the normal question limit.
+            return MoodReflectionReply(
+                kind="question", text=REFLECTION_SUPPORT[reply.support], source_ids=[current_id]
+            )
         ids = set(reply.source_ids)
         if len(ids) != len(reply.source_ids) or not ids <= {ref.id for ref in references}:
             raise ReflectionValidationError(

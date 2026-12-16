@@ -3,6 +3,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Request, status
 
+from app.api.workspace_sessions import workspace_services
 from app.core.logging import get_logger
 from app.schemas.practice_attempts import (
     PracticeAttempt,
@@ -29,7 +30,7 @@ _PRACTICE_OPERATIONS = {
 
 
 def _service(request: Request) -> PracticeAttemptService:
-    return request.app.state.practice_attempt_service
+    return workspace_services(request).practice_attempt_service
 
 
 def _raise(error: Exception, event: str) -> Never:

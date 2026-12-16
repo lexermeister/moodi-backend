@@ -804,6 +804,28 @@ the tracked example file.
 To restore normal transcription, remove or empty `TRANSCRIPTION_FIXTURE_PATH` and
 restart the backend. Tests disable the local override unless explicitly configured.
 
+## Use the fixture in the web demo
+
+The browser uses the same recording upload and transcription endpoints as the mobile app. For
+the local web app, allow `http://localhost:8082` in the fixture backend's `CORS_ALLOWED_ORIGINS`
+and point the app's `EXPO_PUBLIC_API_URL` to that backend. The local editable file works when
+running the backend directly.
+
+The Docker image includes the fictional `examples/dev-transcript.json`. To use it with Compose
+for the local web app, run:
+
+```bash
+CORS_ALLOWED_ORIGINS='["http://localhost:8082"]' \
+  TRANSCRIPTION_FIXTURE_PATH=/app/examples/dev-transcript.json \
+  docker compose up --build
+```
+
+For a hosted Vercel demo, use a dedicated backend service and recordings volume for the demo.
+Set `APP_ENV=development`, `TRANSCRIPTION_FIXTURE_PATH=/app/examples/dev-transcript.json`, and
+`CORS_ALLOWED_ORIGINS` to a JSON array containing the demo's exact Vercel origin. Set that Vercel
+deployment's `EXPO_PUBLIC_API_URL` to the demo backend URL. Keep the insights API key in the backend
+environment.
+
 
 ## Evaluate action-extraction prompts
 
@@ -813,3 +835,41 @@ before application recovery or filtering, including mood versus breathing classi
 independent agreements, declined/in-session practice, duplicates, and transcript references.
 This explicit evaluation makes paid API calls with synthetic data only and does not read or
 write saved sessions. Automated pytest coverage continues to use provider mocks.
+
+## Anonymous demo workspaces
+
+Anyone with the demo link can try Moodi in their own workspace. Opening the site
+creates a guest session, and the same browser profile can resume it for seven
+days by default. Visitors can record a session or try a bundled fictional
+transcript. Recording uploads and transcripts are stored in the visitor's workspace.
+
+From the mobile repository's `apps/mobile` directory, export the site:
+
+```bash
+EXPO_NO_DOTENV=1 EXPO_PUBLIC_WORKSPACES=1 npm run build:web
+```
+
+From the backend repository, build the combined image (adjust the path to the mobile export):
+
+```bash
+docker build -t moodi-backend:latest .
+docker build -f Dockerfile.workspaces -t moodi-workspaces:latest ../moodi-mobile/apps/mobile/dist
+```
+
+Deploy the combined image with one process. Mount a persistent volume and set
+`RECORDINGS_DIR` to a directory on it. Set `WORKSPACE_ORIGIN` to the public HTTPS
+origin and `OPENAI_API_KEY` to the demo's server-side API key. Configure session
+expiration with `WORKSPACE_SESSION_DAYS`. The image sets `WORKSPACE_WEB_DIR`.
+Use `/health` for the service health check.
+
+For a Railway CLI source upload, package the Expo export as a tar archive first.
+The CLI skips directories named `node_modules`, which also appear inside Expo's
+exported assets and contain the icon font and navigation images. From the upload
+directory, run `tar -czf workspace-web.tar.gz -C /path/to/dist .`. In the upload
+Dockerfile, unpack it with `ADD workspace-web.tar.gz /app/workspace-web/` and set
+`WORKSPACE_WEB_DIR=/app/workspace-web`.
+
+For a local run without Docker, use `WORKSPACE_ORIGIN=http://localhost:8000`,
+set `WORKSPACE_WEB_DIR` to the absolute path to the mobile export, and set
+`RECORDINGS_DIR` to a new local data directory. Start the backend and open
+the same localhost URL as the configured origin.

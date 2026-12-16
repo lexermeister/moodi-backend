@@ -1,0 +1,6 @@
+Therapist: What would you like to understand a little better before we next meet?
+Maya: My mood shifts during the week, and I usually forget what the days were like by the time we talk.
+Therapist: Would you like to keep a brief record so we can look at it together next time?
+Maya: Yes. I'll record how my whole day felt on a scale of zero to ten every evening.
+Therapist: Would you prefer to do that for a set number of days or keep going until we review it together?
+Maya: I'd like to keep going until we review it together.

@@ -10,5 +10,6 @@
 .pytest_cache
 .ruff_cache
 data/recordings
+data/dev-transcript.json
 tests
 

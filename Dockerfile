@@ -16,6 +16,7 @@ COPY pyproject.toml uv.lock ./
 RUN uv sync --locked --no-dev --no-install-project
 
 COPY app ./app
+COPY examples/dev-transcript.json ./examples/dev-transcript.json
 RUN mkdir -p /app/data/recordings
 
 EXPOSE 8000

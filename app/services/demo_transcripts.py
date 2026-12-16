@@ -11,13 +11,14 @@ from app.services.transcript_store import (
     TranscriptTurn,
 )
 
-type DemoCase = Literal["low-mood", "social-anxiety", "perfectionism"]
+type DemoCase = Literal["low-mood", "social-anxiety", "perfectionism", "mood-check-in"]
 
 _FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "demo_transcripts"
 _CASES: dict[DemoCase, tuple[str, str]] = {
     "low-mood": ("low-mood.txt", "Maya"),
     "social-anxiety": ("social-anxiety.txt", "Ravi"),
     "perfectionism": ("perfectionism.txt", "Leila"),
+    "mood-check-in": ("mood-check-in.txt", "Maya"),
 }
 DEMO_SESSION_DATE = date(2027, 5, 10)
 

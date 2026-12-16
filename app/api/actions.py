@@ -4,6 +4,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response, status
 
+from app.api.workspace_sessions import workspace_services
 from app.core.logging import get_logger
 from app.schemas.actions import (
     Action,
@@ -66,12 +67,12 @@ _ACTION_OPERATIONS = {
 
 
 def get_action_service(request: Request) -> ActionService:
-    return request.app.state.action_service
+    return workspace_services(request).action_service
 
 
 def _require_action_recording(request: Request, recording_id: UUID) -> None:
-    request.app.state.recording_storage.find(
-        recording_id, include_demo=request.app.state.settings.demo_transcripts_enabled
+    workspace_services(request).recording_storage.find(
+        recording_id, include_demo=request.app.state.settings.demo_sources_enabled
     )
 
 
@@ -336,7 +337,7 @@ def prepare_mood_entry(
     action_id: UUID, entry_id: UUID, request: Request, payload: PrepareMoodRequest | None = None
 ) -> MoodEntry:
     try:
-        return request.app.state.mood_preparation_service.prepare(
+        return workspace_services(request).mood_preparation_service.prepare(
             action_id, entry_id, retry=payload.retry if payload is not None else False
         )
     except (
@@ -353,7 +354,7 @@ def prepare_mood_reflection(
     action_id: UUID, entry_id: UUID, payload: PrepareMoodReflectionRequest, request: Request
 ) -> MoodEntry:
     try:
-        return request.app.state.mood_preparation_service.reflect(
+        return workspace_services(request).mood_preparation_service.reflect(
             action_id, entry_id, payload.expected_revision, retry=payload.retry
         )
     except (
@@ -370,7 +371,7 @@ def summarize_mood_entry(
     action_id: UUID, entry_id: UUID, payload: PrepareMoodSummaryRequest, request: Request
 ) -> MoodEntry:
     try:
-        return request.app.state.mood_preparation_service.summarize(
+        return workspace_services(request).mood_preparation_service.summarize(
             action_id, entry_id, payload.expected_revision, retry=payload.retry
         )
     except (

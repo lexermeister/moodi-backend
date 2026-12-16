@@ -5,6 +5,7 @@ from typing import Annotated
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import ValidationError
 
+from app.api.workspace_sessions import workspace_services
 from app.core.logging import get_logger
 from app.schemas.pre_session_insights import (
     PreSessionBrief,
@@ -56,7 +57,7 @@ def load_brief(
     payload: Annotated[PreSessionRequest, Query()], request: Request, response: Response
 ) -> PreSessionBrief | None:
     with _handle_record_errors(payload):
-        brief = request.app.state.pre_session_insights_service.load(payload)
+        brief = workspace_services(request).pre_session_insights_service.load(payload)
     response.headers["Cache-Control"] = "no-store"
     return brief
 
@@ -66,7 +67,7 @@ def save_brief_review(
     payload: PreSessionReviewRequest, request: Request, response: Response
 ) -> PreSessionBrief:
     with _handle_record_errors(payload):
-        brief = request.app.state.pre_session_insights_service.save_review(payload)
+        brief = workspace_services(request).pre_session_insights_service.save_review(payload)
     response.headers["Cache-Control"] = "no-store"
     return brief
 
@@ -78,7 +79,7 @@ def generate_brief(
     started_at = monotonic()
     try:
         with _handle_record_errors(payload):
-            brief = request.app.state.pre_session_insights_service.generate(payload)
+            brief = workspace_services(request).pre_session_insights_service.generate(payload)
     except InsightsNotConfiguredError as error:
         raise HTTPException(503, "Pre-session insights are unavailable right now.") from error
     except InsightsProviderError as error:

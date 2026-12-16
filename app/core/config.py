@@ -2,7 +2,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, SecretStr, field_validator
+from pydantic import AnyHttpUrl, Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
@@ -18,6 +18,24 @@ class Settings(BaseSettings):
     app_env: str = "development"
     cors_allowed_origins: list[str] = Field(default_factory=list)
     demo_transcripts_enabled: bool = True
+    workspace_origin: AnyHttpUrl | None = None
+    workspace_web_dir: Path | None = None
+    workspace_session_days: int = Field(default=7, ge=1, le=30)
+
+    @field_validator("workspace_origin")
+    @classmethod
+    def valid_workspace_origin(cls, value: AnyHttpUrl | None) -> AnyHttpUrl | None:
+        if value is not None and (
+            value.path not in (None, "/")
+            or value.query
+            or value.fragment
+            or value.username
+            or value.password
+            or (value.scheme != "https" and value.host not in {"localhost", "127.0.0.1", "[::1]"})
+        ):
+            raise ValueError("Use an HTTPS origin or a loopback URL for the workspace demo")
+        return value
+
     transcription_fixture_path: Path | None = None
 
     @field_validator("transcription_fixture_path", mode="before")
@@ -52,6 +70,10 @@ class Settings(BaseSettings):
         if self.recordings_dir.is_absolute():
             return self.recordings_dir.resolve()
         return (REPOSITORY_ROOT / self.recordings_dir).resolve()
+
+    @property
+    def demo_sources_enabled(self) -> bool:
+        return self.demo_transcripts_enabled or self.workspace_origin is not None
 
     @property
     def max_upload_bytes(self) -> int:

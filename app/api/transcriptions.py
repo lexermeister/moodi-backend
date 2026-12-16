@@ -3,6 +3,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Request, status
 
+from app.api.workspace_sessions import workspace_services
 from app.core.logging import get_logger
 from app.schemas.transcriptions import TranscriptionLanguage, TranscriptionResponse, TranscriptTurn
 from app.services.recording_storage import RecordingNotFoundError, RecordingStorage
@@ -25,11 +26,11 @@ logger = get_logger("api.transcriptions")
 
 
 def get_recording_storage(request: Request) -> RecordingStorage:
-    return request.app.state.recording_storage
+    return workspace_services(request).recording_storage
 
 
 def get_transcription_service(request: Request) -> TranscriptionService:
-    return request.app.state.transcription_service
+    return workspace_services(request).transcription_service
 
 
 @router.post("/{recording_id}/transcription", response_model=TranscriptionResponse)

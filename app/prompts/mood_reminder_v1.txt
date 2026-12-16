@@ -35,3 +35,10 @@ required_brief_source_ids in the opening and cite any other details used.
 If you mention a date, use {{date:YYYY-MM-DD}} from allowed_dates. Never write relative
 date words yourself. Prefer leaving dates out of the card. Avoid referring to earlier
 openings or form fields in user-facing text.
+
+This scheduled prompt is not a live conversation. Never include self-harm or suicide disclosures,
+medication-change requests, or tailored crisis guidance in the reminder card or its saved opening.
+Never suggest starting, stopping, skipping, switching, or changing the dose of a medication.
+If unfinished_answers contains a current self-harm or suicide disclosure, return skip rather than
+sending a routine reminder. Historical or resolved disclosures and low scores alone do not justify
+skipping. If sending, use neutral, nonsensitive context and preserve required source citations.

@@ -21,6 +21,7 @@ class ReflectionClient(MoodClient):
         self.waiting = Event()
         self.release_reflection = None
         self.reply_kind = None
+        self.support = None
         self.first_question = None
         self.follow_up_excerpt = None
         self.follow_up_question = None
@@ -54,6 +55,12 @@ class ReflectionClient(MoodClient):
             current = context["current_entry"]
             answers = current["data"]["reflection_answers"]
             count = len(answers)
+            if self.support:
+                return SimpleNamespace(
+                    output_parsed=GeneratedMoodReflection(
+                        kind="finish", text=None, source_ids=[], support=self.support
+                    )
+                )
             kind = self.reply_kind or ("note" if count == 2 else "question")
             text = {
                 "finish": None,
@@ -433,7 +440,7 @@ def test_invalid_provider_format_is_retried_with_the_same_full_reply(recordings_
         assert len(fake.reflection_calls) == 3
         assert fake.context[2] == fake.context[1] | {
             "format_retry": True,
-            "validation_feedback": "Return one complete structured question, note, or finish.",
+            "validation_feedback": "Return one complete structured response, including support.",
         }
         assert fake.reflection_calls[2]["timeout"] == 15.0
 
@@ -642,6 +649,57 @@ def test_full_conversation_can_reach_five_questions_and_never_offer_a_sixth(reco
             },
         )
         assert invalid.status_code == 422
+
+
+@pytest.mark.parametrize(
+    ("support", "disclosure", "guidance"),
+    [
+        (
+            "self_harm",
+            "I've been thinking about hurting myself.",
+            ("trusted friend or family member", "urgent mental health care", "998"),
+        ),
+        (
+            "medication_change",
+            "Can I stop taking my medication?",
+            ("prescriber or a pharmacist",),
+        ),
+    ],
+)
+def test_support_displays_before_the_first_reflection_question(
+    recordings_dir, support, disclosure, guidance
+):
+    fake = ReflectionClient()
+    fake.support = support
+    with configured_client(recordings_dir, fake) as client:
+        path, entry = open_adaptive(client, action := setup(client))
+        entry = ratings(client, path, entry, action)
+        entry = save(client, path, entry, context=disclosure)
+        reply = reflect(client, path, entry)["ai_reflection"]["reply"]
+
+    assert fake.context[-1]["current_entry"]["data"]["context"] == disclosure
+    assert reply["kind"] == "question"  # The existing client displays this reply.
+    assert all(expected in reply["text"] for expected in guidance)
+    assert disclosure not in reply["text"]
+
+
+def test_urgent_support_still_displays_at_the_reflection_question_limit(recordings_dir):
+    fake = ReflectionClient()
+    fake.reply_kind = "question"
+    with configured_client(recordings_dir, fake) as client:
+        path, entry = open_adaptive(client, action := setup(client))
+        entry = ratings(client, path, entry, action)
+        for index in range(4):
+            entry = answer(client, path, reflect(client, path, entry), f"I noticed detail {index}.")
+        last_question = reflect(client, path, entry)
+        entry = answer(client, path, last_question, "I think I might hurt myself soon.")
+        fake.support = "urgent_self_harm"
+        reply = reflect(client, path, entry)["ai_reflection"]["reply"]
+
+    assert fake.context[-1]["remaining_questions"] == 0
+    assert reply["kind"] == "question"
+    assert "Call emergency services now (UAE ambulance: 998)" in reply["text"]
+    assert "trusted friend or family member" in reply["text"]
 
 
 def test_label_check_in_uses_persons_own_words_with_no_numeric_score(recordings_dir):

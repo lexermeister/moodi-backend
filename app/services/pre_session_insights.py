@@ -81,6 +81,8 @@ class PreSessionInsightsService:
         activities: ActivityAttemptService,
         practices: PracticeAttemptService,
         generator: BriefGenerator,
+        *,
+        include_demo: bool = False,
     ) -> None:
         self.storage = storage
         self.reviews = reviews
@@ -88,6 +90,7 @@ class PreSessionInsightsService:
         self.activities = activities
         self.practices = practices
         self.generator = generator
+        self.include_demo = include_demo
         # A fixed number of locks also bounds memory for requests with different recordings.
         self.locks = [Lock() for _ in range(16)]
         self.prompt = (
@@ -202,7 +205,7 @@ class PreSessionInsightsService:
         evidence: list[dict[str, object]] = []
         agreement_ids: dict[str, list[str]] = defaultdict(list)
         if request.recording_id:
-            self.storage.find(request.recording_id)
+            self.storage.find(request.recording_id, include_demo=self.include_demo)
             draft = self.reviews.insights_service.load_completed(request.recording_id)
             if draft and draft.session_date:
                 if draft.session_date != session_day:

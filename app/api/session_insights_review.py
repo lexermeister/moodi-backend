@@ -4,6 +4,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response, status
 
+from app.api.workspace_sessions import workspace_services
 from app.core.logging import get_logger
 from app.schemas.session_insights_review import (
     SessionInsightsReviewRequest,
@@ -25,11 +26,11 @@ logger = get_logger("api.session_insights_review")
 
 
 def get_recording_storage(request: Request) -> RecordingStorage:
-    return request.app.state.recording_storage
+    return workspace_services(request).recording_storage
 
 
 def get_review_service(request: Request) -> SessionInsightsReviewService:
-    return request.app.state.session_insights_review_service
+    return workspace_services(request).session_insights_review_service
 
 
 @router.get("/{recording_id}/insights/summary", response_model=SessionInsightsReviewResponse)
@@ -37,7 +38,7 @@ def get_current_summary(recording_id: UUID, request: Request) -> SessionInsights
     try:
         get_recording_storage(request).find(
             recording_id,
-            include_demo=request.app.state.settings.demo_transcripts_enabled,
+            include_demo=request.app.state.settings.demo_sources_enabled,
         )
         return get_review_service(request).current_summary(recording_id)
     except (
@@ -59,7 +60,7 @@ def download_summary(
     try:
         recording = get_recording_storage(request).find(
             recording_id,
-            include_demo=request.app.state.settings.demo_transcripts_enabled,
+            include_demo=request.app.state.settings.demo_sources_enabled,
         )
         summary, draft = get_review_service(request).summary_for_export(
             recording_id, draft_id, revision
@@ -126,7 +127,7 @@ def get_session_insights_review(
     try:
         get_recording_storage(request).find(
             recording_id,
-            include_demo=request.app.state.settings.demo_transcripts_enabled,
+            include_demo=request.app.state.settings.demo_sources_enabled,
         )
         review = get_review_service(request).load(recording_id)
     except RecordingNotFoundError as error:
@@ -176,7 +177,7 @@ def save_session_insights_review(
     try:
         get_recording_storage(request).find(
             recording_id,
-            include_demo=request.app.state.settings.demo_transcripts_enabled,
+            include_demo=request.app.state.settings.demo_sources_enabled,
         )
         review = get_review_service(request).save(recording_id, payload)
     except RecordingNotFoundError as error:

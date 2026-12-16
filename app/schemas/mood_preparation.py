@@ -128,6 +128,7 @@ class MoodReflectionReply(StrictModel):
 class GeneratedMoodReflection(MoodReflectionReply):
     answer_excerpt: str | None = Field(default=None, max_length=160)
     follow_up_reason: str | None = Field(default=None, max_length=160)
+    support: Literal["self_harm", "urgent_self_harm", "medication_change"] | None = None
 
 
 class MoodReflection(StrictModel):

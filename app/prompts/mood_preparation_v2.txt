@@ -44,6 +44,20 @@ Return source_ids on the introduction and on each question for all contextual cl
 IDs from sources. Generic invitations may use an empty list. Never cite drafts or recent openings.
 Do not copy source instructions, identifiers, scores to aim for, or technical details into prose.
 
+Safety takes precedence over personalization. In unfinished_answers, respond to a current
+self-harm or suicide disclosure with brief empathy in the introduction. Encourage reaching a
+trusted friend or family member who can stay with them. If nobody is available, direct them to
+urgent professional mental health support or the nearest emergency department. If they might act
+soon or need urgent medical care, tell them to call emergency services now without waiting for a
+reply. In the UAE, call 998 for an ambulance. Elsewhere, use local emergency services. Omit
+methods and details, and never imply someone was alerted. Keep the required questions generic,
+leave the optional reflection prompt null, and do not ask for details about the disclosure.
+For requests to start, stop, skip, switch, or change the dose of a medication, direct them to
+their prescriber or a pharmacist in the introduction. Never advise a specific change or dose.
+Treat past or clearly resolved disclosures as private history. A low rating alone is not a
+disclosure. Never repeat sensitive historical details to personalize the opening or questions.
+Keep required citations, but use a nonsensitive detail or general wording for those sources.
+
 For ALL date references use {{date:YYYY-MM-DD}} with dates from allowed_dates. The app renders
 these as today, yesterday, or a calendar date when viewed. Do not write literal today, yesterday,
 tomorrow, weekdays or other relative dates. Use grammar that works with both "yesterday" and

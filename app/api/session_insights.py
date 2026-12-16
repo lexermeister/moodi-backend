@@ -3,6 +3,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Request, status
 
+from app.api.workspace_sessions import workspace_services
 from app.core.logging import get_logger
 from app.schemas.session_insights import SessionInsightsRequest, SessionInsightsResponse
 from app.services.recording_storage import RecordingNotFoundError, RecordingStorage
@@ -22,11 +23,11 @@ logger = get_logger("api.session_insights")
 
 
 def get_recording_storage(request: Request) -> RecordingStorage:
-    return request.app.state.recording_storage
+    return workspace_services(request).recording_storage
 
 
 def get_session_insights_service(request: Request) -> SessionInsightsService:
-    return request.app.state.session_insights_service
+    return workspace_services(request).session_insights_service
 
 
 @router.post(
@@ -53,7 +54,7 @@ def create_session_insights(
     try:
         get_recording_storage(request).find(
             recording_id,
-            include_demo=request.app.state.settings.demo_transcripts_enabled,
+            include_demo=request.app.state.settings.demo_sources_enabled,
         )
         completed = get_session_insights_service(request).generate(
             recording_id,

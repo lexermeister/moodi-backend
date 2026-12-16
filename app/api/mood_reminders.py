@@ -3,6 +3,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Request, Response
 
+from app.api.workspace_sessions import workspace_services
 from app.core.logging import get_logger
 from app.schemas.actions import MoodAction, MoodEntry
 from app.schemas.mood_reminders import MoodReminderFeed, MoodReminderPreference, MoodReminderRun
@@ -14,7 +15,7 @@ logger = get_logger("api.mood_reminders")
 
 
 def service(request: Request) -> MoodReminderService:
-    return request.app.state.mood_reminder_service
+    return workspace_services(request).mood_reminder_service
 
 
 def storage_error(error: ActionStorageError) -> HTTPException:
@@ -64,6 +65,8 @@ def open_reminder(action_id: UUID, reminder_id: UUID, request: Request) -> MoodE
     include_in_schema=False,
 )
 def run_reminder_now(action_id: UUID, request: Request) -> MoodReminderRun:
+    if request.app.state.settings.workspace_origin:
+        raise HTTPException(status_code=404)
     token = request.app.state.settings.mood_reminder_test_token
     authorization = request.headers.get("authorization", "")
     if (
