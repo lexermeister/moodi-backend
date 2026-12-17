@@ -8,8 +8,10 @@ session insights from the saved transcript.
 Upload, transcription, and insight requests are synchronous: their responses are returned only
 after the requested artifact has been saved locally.
 
-This service currently supports one private installation with local filesystem storage. User
-authentication, a shared database, and clinical-record integration are still deferred.
+Default installations still serve one unauthenticated subject. For multi-user web testing see
+[Invite-only web and the guest demo](docs/private-web.md). A single web export can use two
+isolated deployments of this code. Supabase Auth handles sign-in for invited users. FastAPI
+keeps the application data. Use fictional information only.
 
 ## What is implemented
 
@@ -125,7 +127,7 @@ requirements have been decided.
 
 ## Browser access
 
-The Expo web app uses the same API as mobile. Set explicit allowed frontend origins
+For the original single-user setup, the Expo web app uses the same API as mobile. Set explicit allowed frontend origins
 in the backend environment, then restart the service:
 
 ```dotenv
@@ -164,7 +166,7 @@ The API is available at `http://127.0.0.1:8000`.
 - ReDoc: `http://127.0.0.1:8000/redoc`
 - OpenAPI JSON: `http://127.0.0.1:8000/openapi.json`
 
-Swagger UI includes a **Try it out** control for API requests. This milestone has no authentication,
+Swagger UI includes a **Try it out** control for API requests. The default setup has no authentication,
 so use only local or disposable test data when invoking destructive endpoints from the browser.
 
 Stop the server with `Ctrl+C`.
@@ -426,9 +428,8 @@ entries, and history are not changed. If the candidate's clinical tracking confi
 resolution returns `conflict` and activation returns HTTP `409` rather than creating or modifying an
 Action. Fixed-duration Actions do not trigger this restriction.
 
-This milestone has no user identity or authentication, so the uniqueness scope is the complete
-backend installation. A shared multi-user deployment must add an owner identifier and scope the
-constraint by owner before using this behavior for different people.
+The uniqueness scope is the installation in default mode, one session directory per guest
+in workspace mode, and one verified user directory in private mode.
 
 Record mood entries support draft, confirmation, correction history, deletion, and selected-entry
 export under `/actions/{action_id}/entries`. Entries before the Action start date, or after a fixed
@@ -762,8 +763,8 @@ Before committing, confirm that:
 This repository currently provides durable local recording, transcription, role attribution, and
 session insight generation. These features are deliberately deferred:
 
-- User authentication and authorization.
-- Database metadata and recording ownership.
+- Native sign-in, public registration and self-service account deletion.
+- Database-backed record metadata and ownership.
 - Supabase or other object storage.
 - Audio-content validation beyond extension and MIME screening.
 - External queues and distributed workers.

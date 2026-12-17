@@ -65,7 +65,7 @@ def open_reminder(action_id: UUID, reminder_id: UUID, request: Request) -> MoodE
     include_in_schema=False,
 )
 def run_reminder_now(action_id: UUID, request: Request) -> MoodReminderRun:
-    if request.app.state.settings.workspace_origin:
+    if request.app.state.settings.workspace_origin or request.app.state.settings.private_mode:
         raise HTTPException(status_code=404)
     token = request.app.state.settings.mood_reminder_test_token
     authorization = request.headers.get("authorization", "")

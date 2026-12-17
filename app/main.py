@@ -3,8 +3,11 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, FastAPI, Request
+import httpx
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import State
 
 from app.api import (
@@ -16,6 +19,7 @@ from app.api import (
     mood_reminders,
     practice_attempts,
     pre_session_insights,
+    private_history,
     recordings,
     session_insights,
     session_insights_review,
@@ -30,6 +34,8 @@ from app.services.mood_preparation import MoodPreparationService
 from app.services.mood_reminders import MoodReminderService
 from app.services.practice_attempts import PracticeAttemptService
 from app.services.pre_session_insights import PreSessionInsightsService
+from app.services.private_accounts import MARKER, PrivateAccounts, reject_private_storage
+from app.services.private_history import PrivateHistory
 from app.services.recording_storage import RecordingStorage
 from app.services.session_insights import SessionInsightsService
 from app.services.session_insights_review import SessionInsightsReviewService
@@ -60,6 +66,8 @@ def configure_workspace_services(
     )
     storage.prepare()
     state.directory = directory
+    if settings.private_mode:
+        state.history = PrivateHistory(storage)
     state.recording_storage = storage
     transcript_store = TranscriptStore(directory)
     state.transcription_service = TranscriptionService(
@@ -138,6 +146,8 @@ def configure_workspace_services(
 def create_app(
     settings: Settings | None = None,
     transcription_client: TranscriptionClient | None = None,
+    *,
+    auth_transport: httpx.AsyncBaseTransport | None = None,
 ) -> FastAPI:
     application_settings = settings or get_settings()
     configure_logging(application_settings.log_level)
@@ -145,6 +155,25 @@ def create_app(
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         application.state.settings = application_settings
+        if application_settings.private_mode:
+            async with httpx.AsyncClient(
+                base_url=str(application_settings.supabase_url),
+                headers={"apikey": str(application_settings.supabase_publishable_key)},
+                timeout=5,
+                trust_env=False,
+                transport=auth_transport,
+            ) as auth:
+                application.state.accounts = PrivateAccounts(
+                    application_settings,
+                    auth,
+                    lambda state, directory: configure_workspace_services(
+                        state, application_settings, directory, transcription_client
+                    ),
+                )
+                yield
+            return
+
+        reject_private_storage(application_settings.recordings_path)
         if application_settings.workspace_origin:
             registry = WorkspaceRegistry(
                 application_settings.recordings_path,
@@ -200,7 +229,11 @@ def create_app(
                 await reminder_worker
             logger.info("Moodi backend shut down. | event=application_stopped")
 
-    application = FastAPI(title="Moodi API", lifespan=lifespan)
+    application = FastAPI(
+        title="Moodi API",
+        lifespan=lifespan,
+        openapi_url=None if application_settings.private_mode else "/openapi.json",
+    )
     workspace_mode = application_settings.workspace_origin is not None
     if application_settings.cors_allowed_origins and not workspace_mode:
         application.add_middleware(
@@ -211,8 +244,9 @@ def create_app(
         )
     application.include_router(health.router)
     routes = APIRouter()
+    if not application_settings.private_mode:
+        routes.include_router(recordings.router)
     for router in (
-        recordings.router,
         transcriptions.router,
         session_insights.router,
         session_insights_review.router,
@@ -223,7 +257,29 @@ def create_app(
         pre_session_insights.router,
     ):
         routes.include_router(router)
-    if workspace_mode:
+    if application_settings.private_mode:
+
+        @application.middleware("http")
+        async def require_private_account(request: Request, call_next):
+            if request.url.path == "/health":
+                return await call_next(request)
+            accounts = request.app.state.accounts
+            try:
+                owner = await accounts.verify(request)
+            except HTTPException as error:
+                response = JSONResponse({"detail": error.detail}, status_code=error.status_code)
+            else:
+                request.state.owner = owner
+                request.state.workspace_services = await run_in_threadpool(
+                    accounts.for_owner, owner
+                )
+                response = await call_next(request)
+            response.headers["Cache-Control"] = "no-store"
+            return response
+
+        routes.include_router(private_history.router)
+        application.include_router(routes, prefix="/private-api")
+    elif workspace_mode:
 
         @application.middleware("http")
         async def prevent_workspace_response_caching(request: Request, call_next):
@@ -239,6 +295,9 @@ def create_app(
         )
         if application_settings.workspace_web_dir:
             web_dir = application_settings.workspace_web_dir.resolve()
+            reject_private_storage(web_dir)
+            if any(web_dir.rglob(MARKER)):
+                raise ValueError("Web assets must not include private storage")
             data_dir = application_settings.recordings_path
             if data_dir.is_relative_to(web_dir) or web_dir.is_relative_to(data_dir):
                 raise ValueError(
@@ -253,6 +312,14 @@ def create_app(
         if application_settings.demo_transcripts_enabled:
             application.include_router(demo_transcripts.router)
     return application
+
+
+def create_private_app() -> FastAPI:
+    """Deployment entry point that cannot fall back to an unauthenticated target."""
+    settings = get_settings()
+    if not settings.private_mode:
+        raise ValueError("Private service requires PRIVATE_MODE=true")
+    return create_app(settings)
 
 
 app = create_app()

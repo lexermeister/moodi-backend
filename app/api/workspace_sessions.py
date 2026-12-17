@@ -19,7 +19,7 @@ class WorkspaceSessionResponse(BaseModel):
 
 
 def workspace_services(request: Request) -> State:
-    if request.app.state.settings.workspace_origin:
+    if request.app.state.settings.workspace_origin or request.app.state.settings.private_mode:
         return request.state.workspace_services
     return request.app.state
 

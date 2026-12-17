@@ -1,8 +1,9 @@
 from functools import lru_cache
 from pathlib import Path
-from typing import Literal
+from typing import Literal, Self
+from uuid import UUID
 
-from pydantic import AnyHttpUrl, Field, SecretStr, field_validator
+from pydantic import AnyHttpUrl, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
@@ -13,6 +14,7 @@ class Settings(BaseSettings):
         env_file=REPOSITORY_ROOT / ".env",
         env_file_encoding="utf-8",
         extra="ignore",
+        hide_input_in_errors=True,
     )
 
     app_env: str = "development"
@@ -21,6 +23,55 @@ class Settings(BaseSettings):
     workspace_origin: AnyHttpUrl | None = None
     workspace_web_dir: Path | None = None
     workspace_session_days: int = Field(default=7, ge=1, le=30)
+
+    private_mode: bool = False
+    private_data_dir: Path | None = None
+    private_user_ids: frozenset[UUID] = frozenset()
+    supabase_url: AnyHttpUrl | None = None
+    supabase_publishable_key: str | None = None
+
+    @model_validator(mode="after")
+    def validate_private_target(self) -> Self:
+        if not self.private_mode:
+            if any(
+                (
+                    self.private_data_dir,
+                    self.private_user_ids,
+                    self.supabase_url,
+                    self.supabase_publishable_key,
+                )
+            ):
+                raise ValueError("Private account settings require PRIVATE_MODE=true")
+            return self
+        url = self.supabase_url
+        if (
+            not self.private_data_dir
+            or not self.private_data_dir.is_absolute()
+            or not self.private_user_ids
+            or not url
+            or url.scheme != "https"
+            or url.path not in (None, "/")
+            or url.query
+            or url.fragment
+            or url.username
+            or url.password
+            or not (self.supabase_publishable_key or "").startswith("sb_publishable_")
+        ):
+            raise ValueError(
+                "Configure private storage, invited UUIDs and a Supabase HTTPS project"
+            )
+        if (
+            self.workspace_origin
+            or self.workspace_web_dir
+            or self.transcription_fixture_path
+            or self.cors_allowed_origins
+            or self.mood_reminders_enabled
+            or self.mood_reminder_test_token
+        ):
+            raise ValueError(
+                "Private mode cannot use guest, fixture, CORS or reminder test settings"
+            )
+        return self
 
     @field_validator("workspace_origin")
     @classmethod
@@ -73,7 +124,9 @@ class Settings(BaseSettings):
 
     @property
     def demo_sources_enabled(self) -> bool:
-        return self.demo_transcripts_enabled or self.workspace_origin is not None
+        return not self.private_mode and (
+            self.demo_transcripts_enabled or self.workspace_origin is not None
+        )
 
     @property
     def max_upload_bytes(self) -> int:
