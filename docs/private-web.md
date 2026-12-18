@@ -142,8 +142,9 @@ uvicorn app.main:create_private_app --factory --workers 1 --host 0.0.0.0 --port 
 ### Railway upload contexts
 
 Deploy the private service first. Attach its dedicated volume at `/app/private-data`, set
-`PRIVATE_DATA_DIR=/app/private-data/moodi`, and use the base `Dockerfile` with
-`deploy/railway/private.railway.toml` copied to the upload root as `railway.toml`.
+`PRIVATE_DATA_DIR=/app/private-data/moodi`, and use `deploy/railway/Dockerfile.private` and
+`deploy/railway/private.railway.toml` as the upload root's `Dockerfile` and `railway.toml`.
+Include `start-private.sh` beside them so the container prepares the mounted account directory.
 The private service needs no public domain.
 
 The existing guest service uses `deploy/railway/Dockerfile.workspaces` and
@@ -163,6 +164,8 @@ for target in private public; do
     | tar -x -C "$RELEASE_DIR/$target"
 done
 cp deploy/railway/private.railway.toml "$RELEASE_DIR/private/railway.toml"
+cp deploy/railway/Dockerfile.private "$RELEASE_DIR/private/Dockerfile"
+cp deploy/railway/start-private.sh "$RELEASE_DIR/private/"
 cp deploy/railway/workspaces.railway.toml "$RELEASE_DIR/public/railway.toml"
 cp deploy/railway/Dockerfile.workspaces "$RELEASE_DIR/public/Dockerfile"
 cp deploy/railway/Caddyfile deploy/railway/start-workspaces.sh "$RELEASE_DIR/public/"
