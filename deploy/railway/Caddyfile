@@ -1,0 +1,32 @@
+{
+	auto_https off
+	admin off
+	persist_config off
+}
+
+:{$PORT:8000} {
+	request_body {
+		max_size 110MB
+	}
+
+	@private path /private-api /private-api/*
+	handle @private {
+		header Cache-Control "no-store"
+		reverse_proxy {$PRIVATE_API_UPSTREAM} {
+			header_up -Cookie
+			transport http {
+				dial_timeout 5s
+				response_header_timeout 5m
+			}
+		}
+	}
+
+	handle {
+		reverse_proxy 127.0.0.1:8001 {
+			header_up -Authorization
+			transport http {
+				response_header_timeout 5m
+			}
+		}
+	}
+}

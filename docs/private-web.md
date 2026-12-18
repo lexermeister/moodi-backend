@@ -1,6 +1,7 @@
 # One Moodi link for guests and invited users
 
-**Review build for fictional data only.** Keep the current live deployments unchanged.
+**Guest and invited-user preview for fictional data only.** Enable private access only after
+validating the dedicated Auth project, private service, and storage volume.
 The existing Vercel `/moodi` export inspected on 17 December 2026 had guest workspaces
 compiled off and pointed at Railway. It does not give each visitor an isolated account.
 This change makes no attempt to assign ownership of any previous data.
@@ -137,6 +138,40 @@ uvicorn app.main:create_private_app --factory --workers 1 --host 0.0.0.0 --port 
    and sensitive URL/header logging. Configure upload size, timeouts for synchronous processing,
    TLS to upstreams where applicable, rate limits, and a restrictive content security policy.
    Never fall back to a shared backend on error. Block direct external access to upstreams.
+
+### Railway upload contexts
+
+Deploy the private service first. Attach its dedicated volume at `/app/private-data`, set
+`PRIVATE_DATA_DIR=/app/private-data/moodi`, and use the base `Dockerfile` with
+`deploy/railway/private.railway.toml` copied to the upload root as `railway.toml`.
+The private service needs no public domain.
+
+The existing guest service uses `deploy/railway/Dockerfile.workspaces` and
+`deploy/railway/workspaces.railway.toml` as its upload root's `Dockerfile` and `railway.toml`.
+It also needs the adjacent `Caddyfile`, `start-workspaces.sh` and an archive of the combined
+Expo export named `workspace-web.tar.gz`. Set `PRIVATE_API_UPSTREAM` to the private service's
+internal HTTP address and port. Keep the existing guest volume and `WORKSPACE_ORIGIN`.
+
+From the backend repository, package the two upload directories without local data or secrets:
+
+```sh
+RELEASE_DIR=$(mktemp -d)
+WEB_DIST=/absolute/path/to/the/combined/expo/export
+mkdir -p "$RELEASE_DIR/private" "$RELEASE_DIR/public"
+for target in private public; do
+  git archive HEAD app examples/dev-transcript.json pyproject.toml uv.lock Dockerfile \
+    | tar -x -C "$RELEASE_DIR/$target"
+done
+cp deploy/railway/private.railway.toml "$RELEASE_DIR/private/railway.toml"
+cp deploy/railway/workspaces.railway.toml "$RELEASE_DIR/public/railway.toml"
+cp deploy/railway/Dockerfile.workspaces "$RELEASE_DIR/public/Dockerfile"
+cp deploy/railway/Caddyfile deploy/railway/start-workspaces.sh "$RELEASE_DIR/public/"
+tar -czf "$RELEASE_DIR/public/workspace-web.tar.gz" -C "$WEB_DIST" .
+```
+
+Upload each directory with `railway up <directory> --path-as-root`, targeting the corresponding
+existing project, environment and service. Check the private deployment's health before deploying
+the public service. Recheck the original public URL and an existing guest cookie after cutover.
 
 ## Data and the pre-pilot gate
 
