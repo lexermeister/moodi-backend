@@ -22,6 +22,7 @@ from tests.test_workspaces import WorkspaceTestClient, open_workspace
 from tests.therapist_review_fixture import (
     ACTIVITY,
     SECOND_POINT,
+    SUMMARY,
     TODO,
     fictional_review_provider,
 )
@@ -187,6 +188,11 @@ def test_requires_both_reviews_and_shares_only_exact_allowed_snapshot(tmp_path, 
         assert page.headers["referrer-policy"] == "no-referrer"
         assert "frame-ancestors 'none'" in page.headers["content-security-policy"]
         assert token not in page.text and not reviewer.cookies
+        assert 'property="og:title" content="Moodi · Therapist review"' in page.text
+        assert (
+            'property="og:description" content="Review the fictional session summary' in page.text
+        )
+        assert all(text not in page.text for text in (SUMMARY, SECOND_POINT, ACTIVITY, TODO))
         result = reviewer_post(reviewer, "snapshot", token)
         assert result.headers["cache-control"] == "no-store"
         snapshot = read(result)["snapshot"]

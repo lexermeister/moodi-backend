@@ -26,8 +26,9 @@ the current version, and share a new link.
 ## Design roles
 
 The patient panel uses Moodi's shared typography, card and button components.
-**Share with therapist** and **Copy review link** use the primary treatment.
-**Replace review link** is secondary, **Revoke link** is destructive, and
+**Share with therapist** and **Share review link** use the primary treatment. **Copy review link**
+is primary when the device has no share sheet. **Replace review link** is secondary,
+**Revoke link** is destructive, and
 **Refresh review status** is tertiary. Decisions use a text label as well as a status color.
 
 The backend-served page uses the same reading palette and scale as
@@ -99,10 +100,20 @@ MOODI_REVIEW_THERAPIST=1 MOODI_REVIEW_SERVE=1 MOODI_REVIEW_PORT=4187 \
 1. Open [the patient web entry](http://127.0.0.1:4187/moodi) and choose **Try the demo**.
 2. Select **Start with Moodi**, **Use a sample transcript**, and **Low mood**.
 3. Open **Review summary draft**, mark the summary reviewed, and add the two proposed actions.
-4. Click **Share with therapist**, copy the link, and open it in a private window or separate
-   browser profile. The review page is [on the same local backend](http://127.0.0.1:4187/therapist-review).
+4. Click **Share with therapist** to create the link and open the device share sheet where
+   supported. **Share review link** can reopen it if the browser needs a fresh tap. Use
+   **Copy review link** to paste into a private window or separate browser profile. The
+   review page is [on the same local backend](http://127.0.0.1:4187/therapist-review).
 5. Confirm a decision and return to the session or select **Refresh review status**.
    To try a new decision, remove a summary point, save and mark it reviewed, then share again.
+
+The share sheet offers the apps installed on the device. The patient chooses the app
+and recipient and sends the message there. Messaging apps that render a text link
+preview can read the generic Moodi title and description in the review page's HTML.
+The preview includes no snapshot text or token. Remote recipients and preview fetchers
+need a reachable HTTPS demo origin. The local fixture verifies the share API call,
+retry, cancellation, and preview metadata. It uses a simulated share sheet and does not
+send a WhatsApp message or email.
 
 Stop the fixture with Ctrl+C. The local port is reachable only on the test machine.
 For a normal development server with configured AI, export with
