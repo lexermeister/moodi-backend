@@ -1,43 +1,66 @@
 import asyncio
-from collections.abc import Callable
-from datetime import UTC, date, datetime, time, timedelta
+from collections.abc import Callable, Iterable
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from threading import Lock
-from uuid import UUID
+from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
 from app.core.logging import get_logger
 from app.schemas.actions import MoodAction, MoodEntry
+from app.schemas.mood_preparation import MoodPreparation
 from app.schemas.mood_reminders import (
+    MAX_REMINDER_ATTEMPTS,
+    LegacyMoodReminderOccurrence,
     MoodReminderCard,
     MoodReminderDecision,
     MoodReminderFeed,
     MoodReminderOccurrence,
+    MoodReminderReason,
     MoodReminderRun,
+    MoodReminderStatus,
+    MoodSchedulePreview,
+    StoredMoodReminder,
     mood_reminder_id,
 )
 from app.services.actions import ActionConflictError, ActionNotFoundError, ActionService
 from app.services.mood_preparation import MoodPreparationService
+from app.services.mood_schedule import (
+    eligible_schedule_date,
+    has_mood_schedule,
+    local_day_expiry,
+    schedule_dates,
+    scheduled_instant,
+)
 from app.services.transcription import MoodPreparationProviderError
 
 logger = get_logger("services.mood_reminders")
 DELIVERY_WINDOW = timedelta(minutes=15)
+CLAIM_LEASE = timedelta(seconds=90)
+
+
+async def run_owner_reminders[T](
+    owners: Iterable[T], run: Callable[[T], None], stop: asyncio.Event
+) -> None:
+    """Allow independent owners to progress while bounding provider concurrency."""
+    slots = asyncio.Semaphore(4)
+
+    async def tick(owner: T) -> None:
+        async with slots:
+            if stop.is_set():
+                return
+            try:
+                await asyncio.to_thread(run, owner)
+            except Exception as error:
+                logger.warning(
+                    "event=mood_reminder_owner_failed error_type=%s", type(error).__name__
+                )
+
+    await asyncio.gather(*(tick(owner) for owner in owners))
 
 
 class MoodReminderExpiredError(Exception):
     """The check-in associated with the reminder can no longer be opened."""
-
-
-def scheduled_instant(day: date, clock_time: str, zone: ZoneInfo) -> datetime | None:
-    # Use the first occurrence at the fall change. At the spring change, start at
-    # the first valid wall-clock minute after the chosen time in the same day.
-    local = datetime.combine(day, time.fromisoformat(clock_time))
-    while local.date() == day:
-        candidate = local.replace(tzinfo=zone, fold=0).astimezone(UTC)
-        if candidate.astimezone(zone).replace(tzinfo=None) == local:
-            return candidate
-        local += timedelta(minutes=1)
-    return None
 
 
 class MoodReminderService:
@@ -57,6 +80,7 @@ class MoodReminderService:
             Path(__file__).resolve().parents[1] / "prompts" / "mood_reminder_v1.txt"
         ).read_text(encoding="utf-8")
         self.run_lock = Lock()
+        self._swept: dict[UUID, tuple[int, date]] = {}
 
     @staticmethod
     def scheduled_day(action: MoodAction, now: datetime) -> date | None:
@@ -65,28 +89,101 @@ class MoodReminderService:
             action.state != "active"
             or not action.reminders_enabled
             or settings.configuration.input_kind != "numeric_0_10"
-            or not settings.cadence
-            or not settings.preferred_check_in_time
-            or not settings.preferred_time_zone
+            or not has_mood_schedule(action)
         ):
             return None
+        assert settings.preferred_time_zone
         day = now.astimezone(ZoneInfo(settings.preferred_time_zone)).date()
-        if (
-            (settings.start_date and day < settings.start_date)
-            or (settings.end_date and day > settings.end_date)
-            or (settings.cadence == "weekdays" and day.weekday() >= 5)
-            or (settings.cadence == "weekly" and day.weekday() != settings.weekly_weekday)
-        ):
-            return None
-        return day
+        return day if eligible_schedule_date(action, day) else None
 
-    def _due(self, action: MoodAction, day: date, now: datetime) -> bool:
-        settings = action.settings
-        assert settings.preferred_check_in_time and settings.preferred_time_zone
-        threshold = scheduled_instant(
-            day, settings.preferred_check_in_time, ZoneInfo(settings.preferred_time_zone)
+    @staticmethod
+    def _can_reclaim(occurrence: StoredMoodReminder | None, action: MoodAction) -> bool:
+        if occurrence is None:
+            return True
+        if isinstance(occurrence, LegacyMoodReminderOccurrence):
+            return False
+        return occurrence.status == "pending" or (
+            occurrence.status == "cancelled"
+            and occurrence.reason in ("schedule_changed", "window_ended")
+            and occurrence.action_revision != action.revision
+            and occurrence.provider_attempts < MAX_REMINDER_ATTEMPTS
         )
-        return threshold is not None and threshold <= now < threshold + DELIVERY_WINDOW
+
+    @staticmethod
+    def _window(action: MoodAction, day: date) -> tuple[datetime, datetime] | None:
+        settings = action.settings
+        assert settings.preferred_time_zone and settings.preferred_check_in_time
+        zone = ZoneInfo(settings.preferred_time_zone)
+        instant = scheduled_instant(day, settings.preferred_check_in_time, zone)
+        return (instant, local_day_expiry(day, zone)) if instant is not None else None
+
+    def schedule_preview(self, action: MoodAction) -> MoodSchedulePreview:
+        settings = action.settings
+        result = MoodSchedulePreview(
+            action=action,
+            reminder_service_available=self.enabled,
+            next_reminder_state="no_future_occurrence",
+        )
+        if action.state != "active":
+            return result
+        if settings.configuration.input_kind != "numeric_0_10":
+            return result.model_copy(update={"next_reminder_state": "unsupported"})
+        if not has_mood_schedule(action):
+            return result.model_copy(update={"next_reminder_state": "needs_schedule"})
+        if not action.reminders_enabled:
+            return result.model_copy(update={"next_reminder_state": "off"})
+        if not self.enabled:
+            return result.model_copy(update={"next_reminder_state": "unavailable"})
+
+        assert settings.preferred_time_zone and settings.preferred_check_in_time
+        now = self.now()
+        today = now.astimezone(ZoneInfo(settings.preferred_time_zone)).date()
+        start, end = schedule_dates(action)
+        day = max(today, start) if start else today
+        confirmed_days = {
+            entry.values.relevant_date
+            for entry in self.actions.list_entries(action.id)
+            if entry.status == "confirmed"
+        }
+        while end is None or day <= end:
+            if eligible_schedule_date(action, day) and day not in confirmed_days:
+                occurrence = self.actions.load_mood_reminder(
+                    action.id, mood_reminder_id(action.id, day)
+                )
+                window = self._window(action, day)
+                if window and self._can_reclaim(occurrence, action):
+                    instant, expiry = window
+                    deadline = min(instant + DELIVERY_WINDOW, expiry)
+                    forced = False
+                    if (
+                        isinstance(occurrence, MoodReminderOccurrence)
+                        and occurrence.status == "pending"
+                    ):
+                        if occurrence.action_revision == action.revision:
+                            deadline = occurrence.generation_deadline
+                            forced = occurrence.forced and day == today
+                            if day == today and self._invalid_reason(action, occurrence, now):
+                                deadline = now
+                            if occurrence.provider_attempts >= MAX_REMINDER_ATTEMPTS and (
+                                occurrence.claimed_at is None
+                                or now - occurrence.claimed_at >= CLAIM_LEASE
+                            ):
+                                deadline = now
+                        elif occurrence.provider_attempts >= MAX_REMINDER_ATTEMPTS:
+                            deadline = now
+                    if now < deadline:
+                        return result.model_copy(
+                            update={
+                                "next_reminder_state": "due"
+                                if forced or instant <= now
+                                else "scheduled",
+                                "next_reminder_at": instant,
+                            }
+                        )
+            if day == date.max:
+                break
+            day += timedelta(days=1)
+        return result
 
     async def watch(self, stop: asyncio.Event) -> None:
         while not stop.is_set():
@@ -98,14 +195,21 @@ class MoodReminderService:
 
     def tick(self) -> None:
         try:
-            for action in self.actions.list_actions():
-                if isinstance(action, MoodAction) and action.reminders_enabled:
-                    try:
-                        self.run(action.id)
-                    except (ActionNotFoundError, ActionConflictError):
-                        continue
+            actions = self.actions.reminder_actions()
         except Exception as error:
             logger.warning("event=mood_reminder_tick_failed error_type=%s", type(error).__name__)
+            return
+        for action in actions:
+            try:
+                self.run(action.id)
+            except (ActionNotFoundError, ActionConflictError):
+                continue
+            except Exception as error:
+                logger.warning(
+                    "event=mood_reminder_run_failed recording_id=%s error_type=%s",
+                    action.recording_id,
+                    type(error).__name__,
+                )
 
     def run(self, action_id: UUID, *, force: bool = False) -> MoodReminderRun:
         if not self.enabled:
@@ -119,72 +223,281 @@ class MoodReminderService:
 
     def _run(self, action_id: UUID, *, force: bool) -> MoodReminderRun:
         action = self.actions.load_action(action_id)
+        if not isinstance(action, MoodAction):
+            return MoodReminderRun(status="ineligible")
         now = self.now()
-        day = self.scheduled_day(action, now) if isinstance(action, MoodAction) else None
+        self._sweep(action, now)
+        day = self.scheduled_day(action, now)
         if day is None:
             return MoodReminderRun(status="ineligible")
-        assert isinstance(action, MoodAction)
         reminder_id = mood_reminder_id(action.id, day)
-        previous_occurrence = self.actions.load_mood_reminder(action.id, reminder_id)
-        if previous_occurrence is not None:
-            card = self._available(action, reminder_id, now)
-            return (
-                MoodReminderRun(status="ready", reminder_id=card.id)
-                if card
-                else MoodReminderRun(status="skipped")
-            )
-        if not force and not self._due(action, day, now):
-            return MoodReminderRun(status="ineligible")
-        zone = action.settings.preferred_time_zone
-        assert zone is not None
-        entry = self.actions.open_daily(action.id, zone, adaptive=True, at=now, prepare_only=True)
-        if entry.status != "draft" or not entry.adaptive or entry.values.relevant_date != day:
+        previous = self.actions.load_mood_reminder(action.id, reminder_id)
+        if isinstance(previous, MoodReminderOccurrence) and previous.status == "pending":
+            reason = self._invalid_reason(action, previous, now)
+            if reason:
+                self._cancel(previous, reason, now)
+                previous = self.actions.load_mood_reminder(action.id, reminder_id)
+        if not self._can_reclaim(previous, action):
+            assert previous is not None
+            return self._result(action, previous, reminder_id, now)
+        if self.actions.mood_day_complete(action.id, day):
             return MoodReminderRun(status="ineligible")
 
-        prior = entry.ai_preparation
-        needs_opening = not (prior and prior.status == "ready" and prior.opening)
-        claimed = False
-        if needs_opening:
-            entry, claimed = self.actions.claim_preparation(
-                action.id, entry.id, self.preparation.generator.model, retry=True
-            )
-            current = entry.ai_preparation
-            if entry.status != "draft":
+        if isinstance(previous, MoodReminderOccurrence) and previous.status == "pending":
+            if not force and not previous.forced and now < previous.scheduled_at:
                 return MoodReminderRun(status="ineligible")
-            if not claimed and not (current and current.status == "ready" and current.opening):
-                return MoodReminderRun(status="pending")
-
-        try:
-            card = self._prepare(action, entry, reminder_id, day, generate_opening=claimed)
-        finally:
-            if claimed and entry.ai_preparation:
-                self.actions.release_preparation(
-                    action.id, entry.id, entry.ai_preparation.generation_id, prior
-                )
-        publish_time = self.now()
-        if self.scheduled_day(action, publish_time) != day or (
-            not force and not self._due(action, day, publish_time)
-        ):
-            return MoodReminderRun(status="skipped")
-        if card:
-            card = card.model_copy(update={"published_at": publish_time})
-        saved = self.actions.save_mood_reminder(
-            action, entry.id, reminder_id, MoodReminderOccurrence(card=card)
+            if previous.claimed_at and now - previous.claimed_at < CLAIM_LEASE:
+                return MoodReminderRun(status="pending", reminder_id=reminder_id)
+            if previous.provider_attempts >= MAX_REMINDER_ATTEMPTS:
+                result = self._finish(action, previous, "failed", "attempts_exhausted")
+                self._release(previous)
+                return result
+            claim = previous.model_copy(
+                update={"claim_id": uuid4(), "claimed_at": now, "preparation_generation_id": None}
+            )
+        else:
+            window = self._window(action, day)
+            if window is None:
+                return MoodReminderRun(status="ineligible")
+            instant, expiry = window
+            deadline = min((now if force else instant) + DELIVERY_WINDOW, expiry)
+            if not force and not instant <= now < deadline:
+                return MoodReminderRun(status="ineligible")
+            claim = MoodReminderOccurrence(
+                id=reminder_id,
+                action_id=action.id,
+                local_date=day,
+                time_zone=action.settings.preferred_time_zone,
+                action_revision=action.revision,
+                scheduled_at=instant,
+                generation_deadline=deadline,
+                expires_at=expiry,
+                forced=force,
+                status="pending",
+                claim_id=uuid4(),
+                claimed_at=now,
+                provider_attempts=previous.provider_attempts
+                if isinstance(previous, MoodReminderOccurrence)
+                else 0,
+            )
+        if not self.actions.save_mood_reminder(previous, claim, action=action, at=now):
+            return MoodReminderRun(status="ineligible")
+        if isinstance(previous, MoodReminderOccurrence):
+            self._release(previous)
+        logger.info(
+            "event=mood_reminder_claimed recording_id=%s reminder_id=%s attempts=%s",
+            action.recording_id,
+            claim.id,
+            claim.provider_attempts,
         )
-        if saved and card:
-            logger.info("event=mood_reminder_published recording_id=%s", action.recording_id)
-            return MoodReminderRun(status="ready", reminder_id=card.id)
-        return MoodReminderRun(status="skipped")
+        return self._prepare_claim(action, claim)
+
+    def _result(
+        self, action: MoodAction, occurrence: StoredMoodReminder, reminder_id: UUID, now: datetime
+    ) -> MoodReminderRun:
+        if occurrence.card:
+            if self._available(action, reminder_id, now):
+                return MoodReminderRun(status="ready", reminder_id=reminder_id)
+            return MoodReminderRun(status="skipped", reminder_id=reminder_id)
+        if isinstance(occurrence, LegacyMoodReminderOccurrence):
+            return MoodReminderRun(
+                status="skipped", reminder_id=reminder_id, reason="legacy_unknown"
+            )
+        return MoodReminderRun(
+            status=occurrence.status, reminder_id=reminder_id, reason=occurrence.reason
+        )
+
+    def _invalid_reason(
+        self, action: MoodAction, occurrence: MoodReminderOccurrence, now: datetime
+    ) -> MoodReminderReason | None:
+        if (
+            occurrence.action_revision != action.revision
+            or not action.reminders_enabled
+            or action.state != "active"
+            or action.settings.preferred_time_zone != occurrence.time_zone
+        ):
+            return "schedule_changed"
+        if (
+            now >= occurrence.generation_deadline
+            or self.scheduled_day(action, now) != occurrence.local_date
+        ):
+            return "window_ended"
+        if self.actions.mood_day_complete(action.id, occurrence.local_date):
+            return "completed"
+        if occurrence.entry_id is not None:
+            try:
+                entry = self.actions.load_entry(action.id, occurrence.entry_id)
+            except ActionNotFoundError:
+                return "entry_changed"
+            if (
+                entry.status != "draft"
+                or not entry.adaptive
+                or entry.values.relevant_date != occurrence.local_date
+            ):
+                return "entry_changed"
+        return None
+
+    def _sweep(self, action: MoodAction, now: datetime) -> None:
+        day = now.astimezone(ZoneInfo(action.settings.preferred_time_zone or "UTC")).date()
+        key = (action.revision, day)
+        if self._swept.get(action.id) == key:
+            return
+        for occurrence in self.actions.pending_mood_reminders(action.id):
+            if reason := self._invalid_reason(action, occurrence, now):
+                self._cancel(occurrence, reason, now)
+        self._swept[action.id] = key
+
+    def _release(
+        self, occurrence: MoodReminderOccurrence, previous: MoodPreparation | None = None
+    ) -> None:
+        if occurrence.entry_id and occurrence.preparation_generation_id:
+            self.actions.release_preparation(
+                occurrence.action_id,
+                occurrence.entry_id,
+                occurrence.preparation_generation_id,
+                previous,
+            )
+
+    def _completed_occurrence(
+        self,
+        occurrence: MoodReminderOccurrence,
+        status: MoodReminderStatus,
+        reason: MoodReminderReason | None,
+        now: datetime,
+        card: MoodReminderCard | None = None,
+    ) -> MoodReminderOccurrence:
+        return occurrence.model_copy(
+            update={
+                "status": status,
+                "reason": reason,
+                "finished_at": now,
+                "card": card,
+                "claim_id": None,
+                "claimed_at": None,
+                "preparation_generation_id": None,
+            }
+        )
+
+    def _cancel(
+        self, occurrence: MoodReminderOccurrence, reason: MoodReminderReason, now: datetime
+    ) -> bool:
+        cancelled = self._completed_occurrence(occurrence, "cancelled", reason, now)
+        if not self.actions.save_mood_reminder(occurrence, cancelled, action=None, at=now):
+            return False
+        logger.info("event=mood_reminder_cancelled reminder_id=%s reason=%s", occurrence.id, reason)
+        return True
+
+    def _changed(self, action: MoodAction, occurrence: MoodReminderOccurrence) -> MoodReminderRun:
+        now = self.now()
+        try:
+            actual = self.actions.load_mood_action(action.id)
+            current = self.actions.load_mood_reminder(action.id, occurrence.id)
+            if isinstance(current, MoodReminderOccurrence):
+                if current.status != "pending" or current.claim_id != occurrence.claim_id:
+                    return self._result(actual, current, current.id, now)
+                reason = self._invalid_reason(actual, current, now) or "entry_changed"
+                if self._cancel(current, reason, now):
+                    return MoodReminderRun(
+                        status="cancelled", reminder_id=current.id, reason=reason
+                    )
+        except ActionNotFoundError:
+            pass
+        return MoodReminderRun(
+            status="cancelled", reminder_id=occurrence.id, reason="entry_changed"
+        )
+
+    def _finish(
+        self,
+        action: MoodAction,
+        occurrence: MoodReminderOccurrence,
+        status: MoodReminderStatus,
+        reason: MoodReminderReason | None = None,
+        *,
+        card: MoodReminderCard | None = None,
+        preparation: MoodPreparation | None = None,
+        previous_preparation: MoodPreparation | None = None,
+    ) -> MoodReminderRun:
+        now = self.now()
+        if card:
+            card = card.model_copy(update={"published_at": now})
+        finished = self._completed_occurrence(occurrence, status, reason, now, card)
+        if not self.actions.save_mood_reminder(
+            occurrence,
+            finished,
+            action=action,
+            at=now,
+            preparation=preparation,
+            previous_preparation=previous_preparation,
+        ):
+            return self._changed(action, occurrence)
+        logger.info(
+            "event=%s recording_id=%s reminder_id=%s status=%s reason=%s attempts=%s",
+            "mood_reminder_published" if status == "ready" else "mood_reminder_finished",
+            action.recording_id,
+            occurrence.id,
+            status,
+            reason,
+            occurrence.provider_attempts,
+        )
+        return MoodReminderRun(status=status, reminder_id=occurrence.id, reason=reason)
+
+    def _prepare_claim(self, action: MoodAction, claim: MoodReminderOccurrence) -> MoodReminderRun:
+        reserved = self.actions.reserve_mood_reminder_entry(action, claim, self.now())
+        if reserved is None:
+            return self._changed(action, claim)
+        occurrence, entry = reserved
+        prior = entry.ai_preparation
+        claimed = False
+        try:
+            if not (prior and prior.status == "ready" and prior.opening):
+                owned = occurrence.model_copy(
+                    update={"preparation_generation_id": occurrence.claim_id}
+                )
+                if not self.actions.save_mood_reminder(
+                    occurrence, owned, action=action, at=self.now()
+                ):
+                    return self._changed(action, occurrence)
+                occurrence = owned
+                entry, claimed = self.actions.claim_preparation(
+                    action.id,
+                    entry.id,
+                    self.preparation.generator.model,
+                    retry=True,
+                    generation_id=occurrence.preparation_generation_id,
+                    at=self.now(),
+                )
+                if not claimed:
+                    current = entry.ai_preparation
+                    if not (current and current.status == "ready" and current.opening):
+                        waiting = occurrence.model_copy(
+                            update={
+                                "claim_id": None,
+                                "claimed_at": None,
+                                "preparation_generation_id": None,
+                            }
+                        )
+                        if not self.actions.save_mood_reminder(
+                            occurrence, waiting, action=action, at=self.now()
+                        ):
+                            return self._changed(action, occurrence)
+                        return MoodReminderRun(status="pending", reminder_id=occurrence.id)
+            return self._prepare(
+                action, entry, occurrence, generate_opening=claimed, previous_preparation=prior
+            )
+        except (ActionNotFoundError, ActionConflictError):
+            return self._changed(action, occurrence)
+        finally:
+            self._release(occurrence, prior)
 
     def _prepare(
         self,
         action: MoodAction,
         entry: MoodEntry,
-        reminder_id: UUID,
-        day: date,
+        occurrence: MoodReminderOccurrence,
         *,
         generate_opening: bool,
-    ) -> MoodReminderCard | None:
+        previous_preparation: MoodPreparation | None,
+    ) -> MoodReminderRun:
         try:
             context, references = self.preparation.context(action, entry, at=self.now())
         except Exception as error:
@@ -193,18 +506,39 @@ class MoodReminderService:
                 action.recording_id,
                 type(error).__name__,
             )
-            return None
+            return self._finish(
+                action,
+                occurrence,
+                "failed",
+                "context_error",
+                previous_preparation=previous_preparation,
+            )
         context["opening_already_saved"] = not generate_opening
         known = {source.id for source in references}
-        anchor = day.isoformat()
+        anchor = occurrence.local_date.isoformat()
         decision: MoodReminderDecision
-        for attempt in range(1, 3):
+        previous_attempts = occurrence.provider_attempts
+        while occurrence.provider_attempts < MAX_REMINDER_ATTEMPTS:
+            attempted = occurrence.model_copy(
+                update={"provider_attempts": occurrence.provider_attempts + 1}
+            )
+            if not self.actions.save_mood_reminder(
+                occurrence, attempted, action=action, at=self.now()
+            ):
+                return self._changed(action, occurrence)
+            occurrence = attempted
             try:
                 decision = self.preparation.generator.generate_reminder(
                     action.recording_id, self.prompt, context
                 )
                 if decision.decision == "skip":
-                    return None
+                    return self._finish(
+                        action,
+                        occurrence,
+                        "skipped",
+                        "luna_skip",
+                        previous_preparation=previous_preparation,
+                    )
                 if not decision.card_text or not decision.card_text.strip():
                     raise ValueError("Missing reminder text")
                 text = self.preparation.normalize_date_text(decision.card_text.strip(), anchor)
@@ -225,51 +559,65 @@ class MoodReminderService:
                     )
                 break
             except (ValueError, MoodPreparationProviderError) as error:
-                reason = error.reason if isinstance(error, MoodPreparationProviderError) else None
-                logger.warning(
-                    "event=mood_reminder_generation_failed recording_id=%s attempt=%s reason=%s",
-                    action.recording_id,
-                    attempt,
-                    reason or "invalid_response",
+                reason = (
+                    error.reason
+                    if isinstance(error, MoodPreparationProviderError)
+                    else "invalid_response"
                 )
-                if attempt == 2 or reason == "not_configured":
-                    return None
+                logger.warning(
+                    "event=mood_reminder_generation_failed recording_id=%s reminder_id=%s "
+                    "attempt=%s reason=%s",
+                    action.recording_id,
+                    occurrence.id,
+                    occurrence.provider_attempts,
+                    reason,
+                )
+                if (
+                    occurrence.provider_attempts >= MAX_REMINDER_ATTEMPTS
+                    or reason == "not_configured"
+                ):
+                    return self._finish(
+                        action,
+                        occurrence,
+                        "failed",
+                        reason,
+                        previous_preparation=previous_preparation,
+                    )
                 context["validation_feedback"] = "Check the card, opening, source IDs and dates."
+        else:
+            return self._finish(
+                action,
+                occurrence,
+                "failed",
+                "attempts_exhausted",
+                previous_preparation=previous_preparation,
+            )
 
+        prepared = None
         if generate_opening:
             pending = entry.ai_preparation
             assert pending is not None and opening is not None
-            saved = self.actions.finish_preparation(
-                action.id,
-                entry.id,
-                pending.model_copy(
-                    update={
-                        "status": "ready",
-                        "opening": opening,
-                        "sources": [
-                            source for source in references if source.id in opening.source_ids
-                        ],
-                        "generated_at": self.now(),
-                        "provider_attempts": pending.provider_attempts + attempt,
-                    }
-                ),
+            prepared = pending.model_copy(
+                update={
+                    "status": "ready",
+                    "opening": opening,
+                    "sources": [source for source in references if source.id in opening.source_ids],
+                    "generated_at": self.now(),
+                    "provider_attempts": pending.provider_attempts
+                    + occurrence.provider_attempts
+                    - previous_attempts,
+                }
             )
-            if (
-                not saved.ai_preparation
-                or saved.ai_preparation.status != "ready"
-                or saved.ai_preparation.generation_id != pending.generation_id
-            ):
-                return None
-        assert action.settings.preferred_time_zone
-        return MoodReminderCard(
-            id=reminder_id,
+        card = MoodReminderCard(
+            id=occurrence.id,
             action_id=action.id,
             entry_id=entry.id,
-            local_date=day,
+            local_date=occurrence.local_date,
             text=text,
-            time_zone=action.settings.preferred_time_zone,
+            time_zone=occurrence.time_zone,
             published_at=self.now(),
         )
+        return self._finish(action, occurrence, "ready", card=card, preparation=prepared)
 
     def _available(
         self, action: MoodAction, reminder_id: UUID, now: datetime
@@ -278,6 +626,10 @@ class MoodReminderService:
         if day is None or mood_reminder_id(action.id, day) != reminder_id:
             return None
         occurrence = self.actions.load_mood_reminder(action.id, reminder_id)
+        if isinstance(occurrence, MoodReminderOccurrence) and (
+            occurrence.status != "ready" or now >= occurrence.expires_at
+        ):
+            return None
         card = occurrence.card if occurrence else None
         if card is None or card.time_zone != action.settings.preferred_time_zone:
             return None
@@ -317,7 +669,10 @@ class MoodReminderService:
                 card = self._available(action, reminder_id, now)
                 if card:
                     return self.actions.open_prepared_entry(
-                        action, card.entry_id, now.astimezone(ZoneInfo(card.time_zone))
+                        action,
+                        card.entry_id,
+                        now.astimezone(ZoneInfo(card.time_zone)),
+                        expected_day=card.local_date,
                     )
         except (ActionNotFoundError, ActionConflictError):
             pass

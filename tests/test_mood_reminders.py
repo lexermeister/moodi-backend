@@ -12,9 +12,15 @@ from fastapi.testclient import TestClient
 from app.core.config import Settings
 from app.main import create_app
 from app.schemas.mood_preparation import MoodOpening
-from app.schemas.mood_reminders import MoodReminderDecision
+from app.schemas.mood_reminders import (
+    MoodReminderDecision,
+    MoodReminderOccurrence,
+    mood_reminder_id,
+)
 from app.services import actions as actions_module
-from app.services.mood_reminders import scheduled_instant
+from app.services.actions import ActionService, ActionStorageError
+from app.services.mood_preparation import MoodPreparationService
+from app.services.mood_reminders import MoodReminderService, scheduled_instant
 from tests.test_actions import generate_candidate
 from tests.test_mood_preparation import MoodClient
 from tests.test_mood_setup import setup_request
@@ -130,6 +136,20 @@ def run_endpoint(action):
     return f"/internal/reminders/mood/{action['id']}/run"
 
 
+def occurrence_for(service, action, day=date(2026, 11, 30)):
+    action_id = UUID(action["id"])
+    return service.actions.load_mood_reminder(action_id, mood_reminder_id(action_id, day))
+
+
+def restarted(service):
+    actions = ActionService(service.actions.root.parent, service.actions.insights_service)
+    previous = service.preparation
+    preparation = MoodPreparationService(
+        actions, previous.reviews, previous.activities, previous.practices, previous.generator
+    )
+    return MoodReminderService(actions, preparation, enabled=True, now=service.now)
+
+
 def confirm(client, action, entry):
     values = entry["values"] | {
         "mood_value": 5,
@@ -157,6 +177,13 @@ def test_scheduled_context_and_opening_are_saved_once_and_expire(demo):
     feed = client.get("/reminders/mood")
     assert feed.headers["cache-control"] == "no-store"
     [reminder] = feed.json()["reminders"]
+    occurrence = occurrence_for(service, action)
+    assert isinstance(occurrence, MoodReminderOccurrence)
+    assert occurrence.status == "ready" and occurrence.provider_attempts == 1
+    assert occurrence.scheduled_at == datetime(2026, 11, 30, 19, tzinfo=UTC)
+    assert occurrence.generation_deadline == datetime(2026, 11, 30, 19, 15, tzinfo=UTC)
+    assert occurrence.expires_at == datetime(2026, 11, 30, 23, tzinfo=UTC)
+    assert str(occurrence.entry_id) == reminder["entry_id"]
     assert reminder["local_date"] == "2026-11-30"
     assert reminder["text"] == "Take a moment to notice how {{date:2026-11-30}} went."
     assert client.get(f"/actions/{action_id}/entries").json() == {"entries": []}
@@ -214,13 +241,19 @@ def test_private_test_trigger_and_completion(demo):
 
 @pytest.mark.parametrize(("mode", "attempts"), [("skip", 1), ("failure", 2)])
 def test_skip_and_bounded_failure_leave_manual_check_in_available(demo, mode, attempts):
-    client, _, fake, _ = demo
+    client, service, fake, _ = demo
     action = setup_action(client)
     fake.mode = mode
     path = run_endpoint(action)
     response = client.post(path, headers=HEADERS)
     assert response.json() == client.post(path, headers=HEADERS).json()
-    assert response.json()["status"] == "skipped"
+    expected = "skipped" if mode == "skip" else "failed"
+    reason = "luna_skip" if mode == "skip" else "timeout"
+    assert response.json()["status"] == expected
+    assert response.json()["reason"] == reason
+    occurrence = occurrence_for(service, action)
+    assert occurrence.status == expected and occurrence.reason == reason
+    assert occurrence.provider_attempts == attempts
     assert "PRIVATE" not in response.text and len(fake.reminder_calls) == attempts
     assert client.get("/reminders/mood").json()["reminders"] == []
 
@@ -248,13 +281,16 @@ def test_reminder_for_existing_manual_opening_keeps_it(demo):
 
 
 def test_confirmation_during_generation_does_not_publish(demo):
-    client, _, fake, _ = demo
+    client, service, fake, _ = demo
     action = setup_action(client)
     fake.release_reminder = Event()
     with ThreadPoolExecutor(max_workers=1) as pool:
         run = pool.submit(client.post, run_endpoint(action), headers=HEADERS)
         try:
             assert fake.reminder_started.wait(5)
+            assert client.post(run_endpoint(action), headers=HEADERS).json()["status"] == "pending"
+            pending = occurrence_for(service, action)
+            assert pending.status == "pending" and pending.provider_attempts == 1
             base = f"/actions/{action['id']}/entries"
             entry = client.post(f"{base}/today", json={"time_zone": "UTC", "adaptive": True}).json()
             assert (
@@ -267,7 +303,8 @@ def test_confirmation_during_generation_does_not_publish(demo):
             confirm(client, action, entry)
         finally:
             fake.release_reminder.set()
-        assert run.result(timeout=5).json()["status"] == "skipped"
+        assert run.result(timeout=5).json()["status"] == "cancelled"
+    assert occurrence_for(service, action).reason == "completed"
     assert not client.get("/reminders/mood").json()["reminders"]
 
 
@@ -286,3 +323,328 @@ def test_cadence_and_daylight_saving(demo):
         2026, 10, 25, 0, 30, tzinfo=UTC
     )
     assert client.post(f"/reminders/mood/{action['id']}/{uuid4()}/open").status_code == 410
+
+
+def test_schedule_preview_update_revision_and_completion(demo):
+    client, service, fake, clock = demo
+    action = setup_action(client, enable=False)
+    path = f"/actions/{action['id']}/schedule"
+    preview = client.get(path).json()
+    assert preview["next_reminder_state"] == "off"
+    assert preview["reminder_service_available"]
+    payload = {
+        "cadence": "weekly",
+        "weekly_weekday": 0,
+        "preferred_check_in_time": "21:00",
+        "preferred_time_zone": "Europe/Belgrade",
+        "reminders_enabled": True,
+        "expected_revision": action["revision"],
+    }
+    response = client.put(path, json=payload)
+    assert response.status_code == 200, response.text
+    updated = response.json()
+    assert updated["action"]["revision"] == action["revision"] + 1
+    assert updated["next_reminder_at"] == "2026-11-30T20:00:00Z"
+    assert client.put(path, json=payload).json() == updated
+    assert client.put(path, json=payload | {"preferred_check_in_time": "22:00"}).status_code == 409
+    for invalid in (
+        {"weekly_weekday": None},
+        {"preferred_time_zone": "Invalid/Zone"},
+        {"preferred_check_in_time": "25:00"},
+    ):
+        assert (
+            client.put(
+                path, json=payload | invalid | {"expected_revision": updated["action"]["revision"]}
+            ).status_code
+            == 422
+        )
+    assert client.get(path).json() == updated
+    assert not fake.reminder_calls
+    assert client.get(f"/actions/{action['id']}/entries").json()["entries"] == []
+    clock.instant = datetime(2026, 11, 30, 20, 5, tzinfo=UTC)
+    assert client.get(path).json()["next_reminder_state"] == "due"
+    assert service.run(UUID(action["id"])).status == "ready"
+    assert client.get(path).json()["next_reminder_at"] == "2026-12-07T20:00:00Z"
+    preference = f"/actions/{action['id']}/reminders"
+    turned_off = client.put(
+        preference, json={"enabled": False, "expected_revision": updated["action"]["revision"]}
+    ).json()
+    assert turned_off["revision"] == updated["action"]["revision"] + 1
+    assert turned_off["settings"] == updated["action"]["settings"]
+    assert (
+        client.put(
+            preference, json={"enabled": True, "expected_revision": updated["action"]["revision"]}
+        ).status_code
+        == 409
+    )
+    assert client.get(path).json()["next_reminder_state"] == "off"
+
+
+def test_schedule_legacy_edit_and_feature_disabled(demo):
+    client, service, _, _ = demo
+    recording, insights = generate_candidate(client)
+    raw = client.put(
+        f"/recordings/{recording['id']}/action-candidates/C1/review",
+        json=setup_request(insights, ["mood"]),
+    )
+    assert raw.status_code == 200
+    action = raw.json()["action"]
+    path = f"/actions/{action['id']}/schedule"
+    assert client.get(path).json()["next_reminder_state"] == "needs_schedule"
+    service.enabled = False
+    payload = {
+        "cadence": "daily",
+        "weekly_weekday": None,
+        "preferred_check_in_time": "20:00",
+        "preferred_time_zone": "Europe/Belgrade",
+        "expected_revision": action["revision"],
+    }
+    assert client.put(path, json=payload | {"reminders_enabled": True}).status_code == 409
+    assert client.get(path).json()["action"] == action
+    saved = client.put(path, json=payload).json()
+    assert saved["action"]["settings"]["duration_kind"] == "ongoing"
+    assert saved["action"]["settings"]["start_date"] is None
+    assert saved["action"]["id"] == action["id"]
+    assert saved["next_reminder_state"] == "off"
+    assert not saved["reminder_service_available"]
+
+
+def test_schedule_preview_skips_early_completion(demo):
+    client, service, fake, clock = demo
+    action = setup_action(client)
+    path = f"/actions/{action['id']}/schedule"
+    entry = client.post(
+        f"/actions/{action['id']}/entries/today", json={"time_zone": "UTC", "adaptive": True}
+    ).json()
+    confirm(client, action, entry)
+    assert client.get(path).json()["next_reminder_at"] == "2026-12-01T19:00:00Z"
+    clock.instant += timedelta(minutes=30)
+    assert service.run(UUID(action["id"])).status == "ineligible"
+    assert not fake.reminder_calls
+
+
+def test_schedule_edit_cancels_in_flight_reminder(demo):
+    client, service, fake, clock = demo
+    action = setup_action(client)
+    path = f"/actions/{action['id']}/schedule"
+    clock.instant += timedelta(minutes=30)
+    fake.release_reminder = Event()
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        run = pool.submit(service.run, UUID(action["id"]))
+        try:
+            assert fake.reminder_started.wait(5)
+            current = client.get(path).json()["action"]
+            changed = client.put(
+                path,
+                json={
+                    "cadence": "daily",
+                    "weekly_weekday": None,
+                    "preferred_check_in_time": "21:00",
+                    "preferred_time_zone": "Europe/Belgrade",
+                    "expected_revision": current["revision"],
+                },
+            )
+            assert changed.status_code == 200
+        finally:
+            fake.release_reminder.set()
+        assert run.result(timeout=5).status == "cancelled"
+    assert client.get("/reminders/mood").json()["reminders"] == []
+    assert client.get(path).json()["next_reminder_at"] == "2026-11-30T20:00:00Z"
+    cancelled = occurrence_for(service, action)
+    assert cancelled.status == "cancelled" and cancelled.reason == "schedule_changed"
+    clock.instant += timedelta(hours=1)
+    assert service.run(UUID(action["id"])).status == "ready"
+    ready = occurrence_for(service, action)
+    assert ready.id == cancelled.id and ready.provider_attempts == 2
+    assert ready.action_revision > cancelled.action_revision
+
+
+def test_recovery_after_opening_saved_before_occurrence(demo, monkeypatch):
+    client, service, fake, clock = demo
+    action = setup_action(client)
+    action_id = UUID(action["id"])
+    clock.instant += timedelta(minutes=30)
+    original = service.actions._atomic_write
+
+    def fail_ready(path, payload):
+        if (
+            path.parent.parent == service.actions.reminders_directory
+            and payload.get("status") == "ready"
+        ):
+            raise ActionStorageError("fictional interrupted publication")
+        original(path, payload)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(service.actions, "_atomic_write", fail_ready)
+        with pytest.raises(ActionStorageError):
+            service.run(action_id)
+    pending = occurrence_for(service, action)
+    assert pending.status == "pending" and pending.provider_attempts == 1
+    saved = service.actions.load_entry(action_id, pending.entry_id)
+    assert saved.ai_preparation.status == "ready"
+    assert client.get("/reminders/mood").json()["reminders"] == []
+    recovered = restarted(service)
+    assert recovered.run(action_id).status == "pending"
+    clock.instant += timedelta(seconds=91)
+    assert recovered.run(action_id).status == "ready"
+    ready = occurrence_for(recovered, action)
+    assert ready.provider_attempts == 2 and ready.entry_id == pending.entry_id
+    assert fake.reminder_calls[-1][1]["opening_already_saved"]
+    assert (
+        recovered.actions.load_entry(action_id, ready.entry_id).ai_preparation
+        == saved.ai_preparation
+    )
+    assert restarted(recovered).run(action_id).status == "ready"
+    assert len(fake.reminder_calls) == 2
+
+
+@pytest.mark.parametrize(
+    ("expired", "attempts", "expected"),
+    [(False, 1, "ready"), (True, 1, "cancelled"), (False, 2, "failed")],
+)
+def test_restart_claim_before_entry_attachment(demo, expired, attempts, expected):
+    client, service, fake, clock = demo
+    action = setup_action(client)
+    action_id = UUID(action["id"])
+    active = service.actions.load_mood_action(action_id)
+    clock.instant += timedelta(minutes=30)
+    claim = MoodReminderOccurrence(
+        id=mood_reminder_id(action_id, date(2026, 11, 30)),
+        action_id=action_id,
+        local_date=date(2026, 11, 30),
+        time_zone="Europe/Belgrade",
+        action_revision=active.revision,
+        scheduled_at=clock.instant,
+        generation_deadline=clock.instant + timedelta(minutes=15),
+        expires_at=datetime(2026, 11, 30, 23, tzinfo=UTC),
+        status="pending",
+        claim_id=uuid4(),
+        claimed_at=clock.instant,
+        provider_attempts=attempts,
+    )
+    assert service.actions.save_mood_reminder(None, claim, action=active, at=clock.instant)
+    recovered = restarted(service)
+    clock.instant += timedelta(minutes=20 if expired else 2)
+    result = recovered.run(action_id)
+    occurrence = occurrence_for(recovered, action)
+    assert result.status == expected and occurrence.status == expected
+    if expired:
+        assert occurrence.reason == "window_ended"
+        assert not fake.reminder_calls
+    elif attempts == 2:
+        assert occurrence.reason == "attempts_exhausted" and occurrence.provider_attempts == 2
+        assert not fake.reminder_calls
+    else:
+        assert result.status == "ready" and occurrence.entry_id is not None
+        assert occurrence.provider_attempts == 2 and len(fake.reminder_calls) == 1
+
+
+def test_legacy_occurrences_consume_day_without_regeneration(demo):
+    client, service, fake, clock = demo
+    action = setup_action(client)
+    action_id = UUID(action["id"])
+    assert client.post(run_endpoint(action), headers=HEADERS).json()["status"] == "ready"
+    first = occurrence_for(service, action)
+    service.actions._atomic_write(
+        service.actions._reminder_path(action_id, first.id),
+        {"card": first.card.model_dump(mode="json")},
+    )
+    assert client.get("/reminders/mood").json()["reminders"][0]["id"] == str(first.id)
+    assert client.post(run_endpoint(action), headers=HEADERS).json()["status"] == "ready"
+    clock.instant += timedelta(days=1)
+    next_id = mood_reminder_id(action_id, date(2026, 12, 1))
+    service.actions._atomic_write(
+        service.actions._reminder_path(action_id, next_id), {"card": None}
+    )
+    assert client.post(run_endpoint(action), headers=HEADERS).json()["reason"] == "legacy_unknown"
+    assert len(fake.reminder_calls) == 1
+
+
+def test_reminder_waits_for_manual_preparation_without_spending_attempt(demo):
+    client, service, fake, _ = demo
+    action = setup_action(client)
+    path = f"/actions/{action['id']}/entries"
+    entry = client.post(f"{path}/today", json={"time_zone": "UTC", "adaptive": True}).json()
+    fake.release = Event()
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        manual = pool.submit(client.post, f"{path}/{entry['id']}/prepare", json={})
+        try:
+            assert fake.started.wait(5)
+            assert client.post(run_endpoint(action), headers=HEADERS).json()["status"] == "pending"
+            pending = occurrence_for(service, action)
+            assert pending.status == "pending" and pending.claim_id is None
+            assert pending.provider_attempts == 0 and not fake.reminder_calls
+        finally:
+            fake.release.set()
+        prepared = manual.result(timeout=5).json()
+    assert prepared["ai_preparation"]["status"] == "ready"
+    assert client.post(run_endpoint(action), headers=HEADERS).json()["status"] == "ready"
+    assert fake.reminder_calls[0][1]["opening_already_saved"]
+    assert occurrence_for(service, action).entry_id == UUID(entry["id"])
+
+
+@pytest.mark.parametrize("remove_action", [False, True])
+def test_reminder_does_not_recreate_deleted_data(demo, remove_action):
+    client, service, fake, _ = demo
+    action = setup_action(client)
+    action_id = UUID(action["id"])
+    fake.release_reminder = Event()
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        run = pool.submit(client.post, run_endpoint(action), headers=HEADERS)
+        try:
+            assert fake.reminder_started.wait(5)
+            pending = occurrence_for(service, action)
+            path = f"/actions/{action_id}"
+            if not remove_action:
+                path += f"/entries/{pending.entry_id}"
+            assert client.delete(path).status_code == 204
+        finally:
+            fake.release_reminder.set()
+        assert run.result(timeout=5).json()["status"] == "cancelled"
+    assert client.get("/reminders/mood").json()["reminders"] == []
+    if remove_action:
+        assert not (service.actions.reminders_directory / str(action_id)).exists()
+        assert not service.actions._entry_directory(action_id).exists()
+    else:
+        cancelled = occurrence_for(service, action)
+        assert cancelled.status == "cancelled" and cancelled.reason == "entry_deleted"
+        assert client.get(f"/actions/{action_id}/entries").json()["entries"] == []
+
+
+def test_local_midnight_caps_generation_window(demo):
+    client, service, fake, clock = demo
+    action = setup_action(client)
+    action_id = UUID(action["id"])
+    path = f"/actions/{action_id}/schedule"
+    active = client.get(path).json()["action"]
+    assert (
+        client.put(
+            path,
+            json={
+                "cadence": "daily",
+                "weekly_weekday": None,
+                "preferred_check_in_time": "23:59",
+                "preferred_time_zone": "Europe/Belgrade",
+                "expected_revision": active["revision"],
+            },
+        ).status_code
+        == 200
+    )
+    clock.instant = datetime(2026, 11, 30, 22, 59, tzinfo=UTC)
+    fake.release_reminder = Event()
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        run = pool.submit(service.run, action_id)
+        try:
+            assert fake.reminder_started.wait(5)
+            pending = occurrence_for(service, action)
+            assert (
+                pending.generation_deadline
+                == pending.expires_at
+                == datetime(2026, 11, 30, 23, tzinfo=UTC)
+            )
+            clock.instant += timedelta(minutes=1)
+        finally:
+            fake.release_reminder.set()
+        assert run.result(timeout=5).status == "cancelled"
+    assert occurrence_for(service, action).reason == "window_ended"
+    assert client.get("/reminders/mood").json()["reminders"] == []

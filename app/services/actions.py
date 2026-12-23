@@ -10,6 +10,9 @@ from threading import RLock
 from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 from zoneinfo import ZoneInfo
 
+from pydantic import ValidationError
+
+from app.core.logging import get_logger
 from app.schemas.actions import (
     Action,
     ActionReviewConfirmationRequest,
@@ -34,7 +37,14 @@ from app.schemas.actions import (
     TodoDueDateRequest,
 )
 from app.schemas.mood_preparation import MoodPreparation, MoodReflection, MoodSummary
-from app.schemas.mood_reminders import MoodReminderOccurrence, mood_reminder_id
+from app.schemas.mood_reminders import (
+    LegacyMoodReminderOccurrence,
+    MoodReminderOccurrence,
+    MoodScheduleUpdate,
+    StoredMoodReminder,
+    StoredMoodReminderRecord,
+    mood_reminder_id,
+)
 from app.schemas.session_insights import (
     ActionCandidate,
     EnjoyableActivityCandidate,
@@ -42,7 +52,10 @@ from app.schemas.session_insights import (
     RecordMoodCandidate,
     TodoCandidate,
 )
+from app.services.mood_schedule import eligible_schedule_date, has_mood_schedule, schedule_dates
 from app.services.session_insights import CompletedSessionInsights, SessionInsightsService
+
+logger = get_logger("services.actions")
 
 
 class ActionError(Exception):
@@ -152,17 +165,21 @@ class ActionService:
                 and (
                     set(request.settings.what_to_record)
                     != set(existing.action.settings.what_to_record)
-                    or request.settings.cadence != existing.action.settings.cadence
-                    or request.settings.weekly_weekday != existing.action.settings.weekly_weekday
-                    or request.settings.preferred_check_in_time
-                    != existing.action.settings.preferred_check_in_time
-                    or request.settings.preferred_time_zone
-                    != existing.action.settings.preferred_time_zone
+                    or (
+                        existing.disposition == "activated"
+                        and (
+                            request.settings.cadence != existing.action.settings.cadence
+                            or request.settings.weekly_weekday
+                            != existing.action.settings.weekly_weekday
+                            or request.settings.preferred_check_in_time
+                            != existing.action.settings.preferred_check_in_time
+                            or request.settings.preferred_time_zone
+                            != existing.action.settings.preferred_time_zone
+                        )
+                    )
                 )
             ):
-                raise ActionConflictError(
-                    "This candidate was activated with different measurements"
-                )
+                raise ActionConflictError("This candidate was activated with different settings")
             return self._review_with_current_action(existing)
 
         reviewed_at = datetime.now(UTC)
@@ -210,8 +227,19 @@ class ActionService:
                     raise ActionConflictError(
                         "An active Record mood Action uses a different mood scale"
                     )
+                schedule_fields = {
+                    "start_date",
+                    "end_date",
+                    "duration_kind",
+                    "duration_days",
+                    "preferred_check_in_time",
+                    "preferred_time_zone",
+                    "schedule_origin",
+                    "cadence",
+                    "weekly_weekday",
+                }
                 settings = settings.model_copy(
-                    update={"start_date": ongoing_action.settings.start_date or settings.start_date}
+                    update=ongoing_action.settings.model_dump(include=schedule_fields)
                 )
                 settings = RecordMoodActionSettings.model_validate(settings.model_dump())
                 action = ongoing_action
@@ -784,64 +812,271 @@ class ActionService:
             raise ActionNotFoundError("Mood entry was not found")
         return entry
 
-    def set_mood_reminders(self, action_id: UUID, enabled: bool) -> MoodAction:
-        with self._mutation_lock:
-            action = self.load_action(action_id)
-            if not isinstance(action, MoodAction):
-                raise ActionNotFoundError("Record mood action was not found")
-            settings = action.settings
-            if enabled and (
-                action.state != "active"
-                or settings.configuration.input_kind != "numeric_0_10"
-                or not settings.cadence
-                or not settings.preferred_check_in_time
-                or not settings.preferred_time_zone
-            ):
-                raise ActionConflictError(
-                    "Choose a schedule for Record mood before enabling reminders"
-                )
-            if action.reminders_enabled != enabled:
-                action = action.model_copy(update={"reminders_enabled": enabled})
-                self._atomic_write(self._action_path(action_id), action.model_dump(mode="json"))
-            return action
+    def load_mood_action(self, action_id: UUID) -> MoodAction:
+        action = self.load_action(action_id)
+        if not isinstance(action, MoodAction):
+            raise ActionNotFoundError("Record mood action was not found")
+        return action
 
-    def load_mood_reminder(
-        self, action_id: UUID, reminder_id: UUID
-    ) -> MoodReminderOccurrence | None:
+    def reminder_actions(self) -> list[MoodAction]:
+        self._recover_pending_deletions()
+        actions = []
+        for path in self.actions_directory.glob("*.json"):
+            try:
+                action = self._load_stored_action(path)
+            except ActionStorageError as error:
+                logger.warning(
+                    "event=mood_reminder_action_read_failed error_type=%s", type(error).__name__
+                )
+                continue
+            if isinstance(action, MoodAction):
+                actions.append(action)
+        return sorted(actions, key=lambda item: item.created_at)
+
+    @staticmethod
+    def _schedule_is_editable(action: MoodAction, now: datetime) -> bool:
+        zone = ZoneInfo(action.settings.preferred_time_zone or "UTC")
+        _, end = schedule_dates(action)
+        return action.state == "active" and (end is None or now.astimezone(zone).date() <= end)
+
+    def _validate_reminder_enable(self, action: MoodAction, available: bool, now: datetime) -> None:
+        if not available:
+            raise ActionConflictError("Reminders are currently unavailable.")
+        if (
+            not self._schedule_is_editable(action, now)
+            or action.settings.configuration.input_kind != "numeric_0_10"
+            or not has_mood_schedule(action)
+        ):
+            raise ActionConflictError(
+                "Choose an active schedule for Record mood before enabling reminders"
+            )
+
+    def update_mood_schedule(
+        self, action_id: UUID, request: MoodScheduleUpdate, *, available: bool, now: datetime
+    ) -> MoodAction:
+        with self._mutation_lock:
+            action = self.load_mood_action(action_id)
+            changes = request.model_dump(exclude={"expected_revision", "reminders_enabled"})
+            if action.settings.duration_kind == "unscheduled":
+                changes["duration_kind"] = "ongoing"
+            if any(getattr(action.settings, key) != value for key, value in changes.items()):
+                changes["schedule_origin"] = "user_selected"
+            try:
+                settings = RecordMoodActionSettings.model_validate(
+                    action.settings.model_dump() | changes
+                )
+            except ValidationError as error:
+                raise ActionValidationError(
+                    "Choose a valid check-in schedule", reason="invalid_schedule"
+                ) from error
+            enabled = (
+                action.reminders_enabled
+                if request.reminders_enabled is None
+                else request.reminders_enabled
+            )
+            if settings == action.settings and enabled == action.reminders_enabled:
+                return action
+            if action.revision != request.expected_revision:
+                raise ActionConflictError("The action changed. Reload its schedule before saving.")
+            if not self._schedule_is_editable(action, now):
+                raise ActionConflictError("This action is no longer active.")
+            updated = action.model_copy(
+                update={
+                    "settings": settings,
+                    "reminders_enabled": enabled,
+                    "revision": action.revision + 1,
+                }
+            )
+            if enabled and not action.reminders_enabled:
+                self._validate_reminder_enable(updated, available, now)
+            self._atomic_write(self._action_path(action_id), updated.model_dump(mode="json"))
+            return updated
+
+    def set_mood_reminders(
+        self,
+        action_id: UUID,
+        enabled: bool,
+        expected_revision: int | None = None,
+        *,
+        available: bool = True,
+        now: datetime | None = None,
+    ) -> MoodAction:
+        with self._mutation_lock:
+            action = self.load_mood_action(action_id)
+            if action.reminders_enabled == enabled:
+                return action
+            if expected_revision is not None and action.revision != expected_revision:
+                raise ActionConflictError("The action changed. Reload its schedule before saving.")
+            if enabled:
+                self._validate_reminder_enable(action, available, now or datetime.now(UTC))
+            updated = action.model_copy(
+                update={"reminders_enabled": enabled, "revision": action.revision + 1}
+            )
+            self._atomic_write(self._action_path(action_id), updated.model_dump(mode="json"))
+            return updated
+
+    def load_mood_reminder(self, action_id: UUID, reminder_id: UUID) -> StoredMoodReminder | None:
         path = self._reminder_path(action_id, reminder_id)
         if not path.is_file():
             return None
-        return self._load_model(path, MoodReminderOccurrence, "Failed to load mood reminder")
+        occurrence = self._load_model(
+            path, StoredMoodReminderRecord, "Failed to load mood reminder"
+        ).root
+        identity = occurrence if isinstance(occurrence, MoodReminderOccurrence) else occurrence.card
+        if identity is not None and (identity.id != reminder_id or identity.action_id != action_id):
+            raise ActionStorageError("Mood reminder identity does not match its storage path")
+        return occurrence
+
+    def pending_mood_reminders(self, action_id: UUID) -> list[MoodReminderOccurrence]:
+        directory = self.reminders_directory / str(action_id)
+        pending = []
+        for path in directory.glob("*.json"):
+            try:
+                reminder_id = UUID(path.stem)
+            except ValueError as error:
+                raise ActionStorageError("Invalid stored mood reminder identity") from error
+            occurrence = self.load_mood_reminder(action_id, reminder_id)
+            if isinstance(occurrence, MoodReminderOccurrence) and occurrence.status == "pending":
+                pending.append(occurrence)
+        return pending
+
+    def mood_day_complete(self, action_id: UUID, day: date) -> bool:
+        return any(entry.status == "confirmed" for entry in self.list_entries(action_id, day, day))
+
+    @staticmethod
+    def _reminder_action_matches(
+        action: MoodAction, occurrence: MoodReminderOccurrence, at: datetime
+    ) -> bool:
+        return (
+            action.state == "active"
+            and action.reminders_enabled
+            and action.revision == occurrence.action_revision
+            and action.settings.configuration.input_kind == "numeric_0_10"
+            and has_mood_schedule(action)
+            and action.settings.preferred_time_zone == occurrence.time_zone
+            and at < occurrence.generation_deadline
+            and at.astimezone(ZoneInfo(occurrence.time_zone)).date() == occurrence.local_date
+            and eligible_schedule_date(action, occurrence.local_date)
+        )
 
     def save_mood_reminder(
         self,
-        action: MoodAction,
-        entry_id: UUID,
-        reminder_id: UUID,
+        previous: StoredMoodReminder | None,
         occurrence: MoodReminderOccurrence,
+        *,
+        action: MoodAction | None,
+        at: datetime,
+        preparation: MoodPreparation | None = None,
+        previous_preparation: MoodPreparation | None = None,
     ) -> bool:
+        """Compare-and-save a claim or outcome without overwriting a newer worker."""
         with self._mutation_lock:
-            if self._load_action_if_present(action.id) != action:
+            actual = self._load_action_if_present(occurrence.action_id)
+            if not isinstance(actual, MoodAction):
                 return False
-            entry = self._load_entry_if_present(action.id, entry_id)
-            if entry is None or entry.status != "draft" or self.mood_entry_day_complete(entry):
+            if self.load_mood_reminder(actual.id, occurrence.id) != previous:
                 return False
-            path = self._reminder_path(action.id, reminder_id)
-            self._atomic_write(path, occurrence.model_dump(mode="json"))
+            if action is None:
+                if occurrence.status != "cancelled":
+                    raise ValueError("Only cancellation may ignore the action snapshot")
+            elif (
+                actual != action
+                or not self._reminder_action_matches(actual, occurrence, at)
+                or self.mood_day_complete(actual.id, occurrence.local_date)
+            ):
+                return False
+            occurrence = MoodReminderOccurrence.model_validate(occurrence.model_dump())
+            if action is not None and occurrence.entry_id is not None:
+                entry = self._load_entry_if_present(actual.id, occurrence.entry_id)
+                if (
+                    entry is None
+                    or entry.status != "draft"
+                    or not entry.adaptive
+                    or entry.values.relevant_date != occurrence.local_date
+                ):
+                    return False
+                if occurrence.status == "ready":
+                    current = entry.ai_preparation
+                    if preparation is not None:
+                        if (
+                            not current
+                            or current.status != "pending"
+                            or current.generation_id != preparation.generation_id
+                            or not isinstance(previous, MoodReminderOccurrence)
+                            or previous.preparation_generation_id != preparation.generation_id
+                            or preparation.status != "ready"
+                            or not preparation.opening
+                        ):
+                            return False
+                        entry = entry.model_copy(update={"ai_preparation": preparation})
+                        self._save_entry(entry)
+                    elif not current or current.status != "ready" or not current.opening:
+                        return False
+            if (
+                occurrence.status not in ("pending", "ready")
+                and isinstance(previous, MoodReminderOccurrence)
+                and previous.entry_id
+                and previous.preparation_generation_id
+            ):
+                self.release_preparation(
+                    actual.id,
+                    previous.entry_id,
+                    previous.preparation_generation_id,
+                    previous_preparation,
+                )
+            if previous != occurrence:
+                self._atomic_write(
+                    self._reminder_path(actual.id, occurrence.id),
+                    occurrence.model_dump(mode="json"),
+                )
             return True
 
-    def mood_entry_day_complete(self, entry: MoodEntry) -> bool:
-        return any(
-            other.status == "confirmed" and other.values.relevant_date == entry.values.relevant_date
-            for other in self.list_entries(entry.action_id)
-        )
+    def reserve_mood_reminder_entry(
+        self, action: MoodAction, occurrence: MoodReminderOccurrence, at: datetime
+    ) -> tuple[MoodReminderOccurrence, MoodEntry] | None:
+        with self._mutation_lock:
+            if (
+                self._load_action_if_present(action.id) != action
+                or not self._reminder_action_matches(action, occurrence, at)
+                or self.load_mood_reminder(action.id, occurrence.id) != occurrence
+            ):
+                return None
+            if occurrence.entry_id is not None:
+                entry = self._load_entry_if_present(action.id, occurrence.entry_id)
+                if entry is None:
+                    return None
+            else:
+                entry = self.open_daily(
+                    action.id, occurrence.time_zone, adaptive=True, at=at, prepare_only=True
+                )
+            updated = occurrence.model_copy(update={"entry_id": entry.id})
+            if not self.save_mood_reminder(occurrence, updated, action=action, at=at):
+                return None
+            return updated, entry
 
-    def open_prepared_entry(self, action: MoodAction, entry_id: UUID, at: datetime) -> MoodEntry:
+    def mood_entry_day_complete(self, entry: MoodEntry) -> bool:
+        return self.mood_day_complete(entry.action_id, entry.values.relevant_date)
+
+    def open_prepared_entry(
+        self, action: MoodAction, entry_id: UUID, at: datetime, *, expected_day: date | None = None
+    ) -> MoodEntry:
         with self._mutation_lock:
             if self.load_action(action.id) != action:
                 raise ActionConflictError("This reminder is no longer active")
             entry = self.load_entry(action.id, entry_id)
-            if entry.status != "draft" or self.mood_entry_day_complete(entry):
+            if (
+                entry.status != "draft"
+                or (
+                    expected_day is not None
+                    and (
+                        entry.values.relevant_date != expected_day
+                        or not entry.ai_preparation
+                        or entry.ai_preparation.status != "ready"
+                        or not entry.ai_preparation.opening
+                    )
+                )
+                or self.mood_entry_day_complete(entry)
+            ):
                 raise ActionConflictError("This check-in is complete")
             return self._start_prepared_entry(entry, at) if entry.prepared_only else entry
 
@@ -859,12 +1094,19 @@ class ActionService:
         return opened
 
     def claim_preparation(
-        self, action_id: UUID, entry_id: UUID, model: str, *, retry: bool = False
+        self,
+        action_id: UUID,
+        entry_id: UUID,
+        model: str,
+        *,
+        retry: bool = False,
+        generation_id: UUID | None = None,
+        at: datetime | None = None,
     ) -> tuple[MoodEntry, bool]:
         with self._mutation_lock:
             entry = self.load_entry(action_id, entry_id)
             preparation = entry.ai_preparation
-            now = datetime.now(UTC)
+            now = at or datetime.now(UTC)
             extend_questions = (
                 preparation is not None
                 and preparation.status == "ready"
@@ -886,7 +1128,7 @@ class ActionService:
                 raise ActionConflictError("This Action is not active")
             preparation = MoodPreparation(
                 status="pending",
-                generation_id=uuid4(),
+                generation_id=generation_id or uuid4(),
                 started_at=now,
                 model=model,
                 prompt_version="v4" if entry.adaptive else "v2",
@@ -940,12 +1182,19 @@ class ActionService:
         previous: MoodPreparation | None,
     ) -> None:
         with self._mutation_lock:
-            entry = self.load_entry(action_id, entry_id)
+            try:
+                entry = self.load_entry(action_id, entry_id)
+            except ActionNotFoundError:
+                return
             current = entry.ai_preparation
             if current and current.status == "pending" and current.generation_id == generation_id:
                 # A reclaimed lease cannot be restored as another in-flight request.
                 if previous and previous.status == "pending":
                     previous = None
+                if previous is None and current.opening is not None:
+                    previous = current.model_copy(
+                        update={"status": "ready", "failure_reason": None}
+                    )
                 self._save_entry(entry.model_copy(update={"ai_preparation": previous}))
 
     def claim_reflection(
@@ -1186,9 +1435,33 @@ class ActionService:
             raise ActionNotFoundError("Mood entry was not found")
         reminder_id = mood_reminder_id(action_id, entry.values.relevant_date)
         occurrence = self.load_mood_reminder(action_id, reminder_id)
-        if occurrence and occurrence.card and occurrence.card.entry_id == entry_id:
+        if (
+            isinstance(occurrence, MoodReminderOccurrence)
+            and occurrence.entry_id == entry_id
+            and occurrence.status in ("pending", "ready")
+        ):
+            cancelled = occurrence.model_copy(
+                update={
+                    "status": "cancelled",
+                    "reason": "entry_deleted",
+                    "finished_at": datetime.now(UTC),
+                    "card": None,
+                    "claim_id": None,
+                    "claimed_at": None,
+                    "preparation_generation_id": None,
+                }
+            )
             self._atomic_write(
-                self._reminder_path(action_id, reminder_id), MoodReminderOccurrence().model_dump()
+                self._reminder_path(action_id, reminder_id), cancelled.model_dump(mode="json")
+            )
+        elif (
+            isinstance(occurrence, LegacyMoodReminderOccurrence)
+            and occurrence.card
+            and occurrence.card.entry_id == entry_id
+        ):
+            self._atomic_write(
+                self._reminder_path(action_id, reminder_id),
+                LegacyMoodReminderOccurrence().model_dump(),
             )
         try:
             path.unlink()
@@ -1669,6 +1942,9 @@ class ActionService:
         destination.parent.mkdir(parents=True, exist_ok=True)
         temporary = destination.with_name(f".{destination.name}.tmp")
         try:
+            # Each action service serializes writes. A leftover temporary file from
+            # a stopped process must not prevent the next committed write.
+            temporary.unlink(missing_ok=True)
             with temporary.open("x", encoding="utf-8") as output:
                 json.dump(payload, output, ensure_ascii=False, indent=2)
                 output.write("\n")

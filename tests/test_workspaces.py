@@ -1,7 +1,11 @@
+import asyncio
 import json
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
+from threading import Event
+from types import SimpleNamespace
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
@@ -10,6 +14,8 @@ from app.api.workspace_sessions import COOKIE
 from app.core.config import Settings
 from app.main import create_app
 from app.schemas.session_insights import SessionInsightsResult
+from app.services.mood_reminders import run_owner_reminders
+from app.services.workspaces import WorkspaceRegistry
 from tests.test_actions import entry_values, reviewed_settings
 from tests.test_pre_session_insights import BriefClient
 from tests.test_transcriptions import FakeOpenAIClient
@@ -151,6 +157,20 @@ def test_visitors_resume_separate_progress_after_restart(tmp_path: Path):
         first_recording, first_action = save_progress(first, 3, "First guest check-in")
         second_recording, second_action = save_progress(second, 8, "Second guest check-in")
         assert first.get(f"/api/actions/{second_action}").status_code == 404
+        first_schedule = f"/api/actions/{first_action}/schedule"
+        second_schedule = f"/api/actions/{second_action}/schedule"
+        schedule = first.get(first_schedule).json()
+        update = {
+            "cadence": "weekly",
+            "weekly_weekday": 1,
+            "preferred_check_in_time": "21:00",
+            "preferred_time_zone": "Europe/Belgrade",
+            "expected_revision": schedule["action"]["revision"],
+        }
+        assert second.get(first_schedule).status_code == 404
+        assert second.put(first_schedule, json=update).status_code == 404
+        assert first.put(first_schedule, json=update).status_code == 200
+        assert second.get(second_schedule).json()["next_reminder_state"] == "needs_schedule"
         assert (
             second.post(f"/api/recordings/{first_recording}/insights", json={}).status_code == 404
         )
@@ -187,8 +207,60 @@ def test_visitors_resume_separate_progress_after_restart(tmp_path: Path):
             ]
             entries = browser.get(f"/api/actions/{action_id}/entries").json()["entries"]
             assert [entry["values"]["mood_value"] for entry in entries] == [rating]
+            saved_schedule = browser.get(f"/api/actions/{action_id}/schedule").json()["action"][
+                "settings"
+            ]
+            assert saved_schedule["preferred_check_in_time"] == (
+                "21:00" if action_id == first_action else None
+            )
         assert first.delete("/api/demo/data").status_code == 204
         assert first.get("/api/actions").status_code == 409  # Old tab using the replaced workspace.
         assert open_workspace(first) != first_workspace
         assert first.get("/api/actions").json()["actions"] == []
         assert second.get(f"/api/actions/{second_action}").status_code == 200
+
+
+def test_workspace_reminder_workers_are_concurrent_and_reset_waits_for_active_owner(tmp_path):
+    started = Event()
+    release = Event()
+    second_finished = Event()
+
+    def configure(state, directory):
+        (directory / "actions").mkdir(parents=True)
+
+        def tick():
+            if directory.name == first.workspace_id:
+                started.set()
+                assert release.wait(5)
+                (directory / "actions" / "fictional").write_text("work")
+                raise RuntimeError("fictional owner failure")
+            second_finished.set()
+
+        state.mood_reminder_service = SimpleNamespace(tick=tick)
+
+    registry = WorkspaceRegistry(tmp_path, 3600, configure)
+    first, first_token = registry.resume(None)
+    second, second_token = registry.resume(None)
+    for session, token in ((first, first_token), (second, second_token)):
+        with registry.use(token, session.workspace_id) as (services, active):
+            assert services is not None and active
+
+    def run():
+        asyncio.run(
+            run_owner_reminders(registry._maintain(True), registry._tick_workspace, asyncio.Event())
+        )
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        worker = pool.submit(run)
+        try:
+            assert started.wait(5)
+            assert second_finished.wait(5), "A slow workspace blocked another owner's reminders"
+            assert registry.reset(first_token, first.workspace_id) is not None
+            registry._maintain(False)
+            assert (registry.directory / first.workspace_id).is_dir()
+        finally:
+            release.set()
+        worker.result(timeout=5)
+    registry._maintain(False)
+    assert not (registry.directory / first.workspace_id).exists()
+    assert (registry.directory / second.workspace_id).is_dir()

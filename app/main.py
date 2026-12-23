@@ -163,14 +163,26 @@ def create_app(
                 trust_env=False,
                 transport=auth_transport,
             ) as auth:
-                application.state.accounts = PrivateAccounts(
+                accounts = PrivateAccounts(
                     application_settings,
                     auth,
                     lambda state, directory: configure_workspace_services(
                         state, application_settings, directory, transcription_client
                     ),
                 )
-                yield
+                application.state.accounts = accounts
+                stop_reminders = asyncio.Event()
+                worker = (
+                    asyncio.create_task(accounts.watch_reminders(stop_reminders))
+                    if application_settings.mood_reminders_enabled
+                    else None
+                )
+                try:
+                    yield
+                finally:
+                    if worker is not None:
+                        stop_reminders.set()
+                        await worker
             return
 
         reject_private_storage(application_settings.recordings_path)

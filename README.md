@@ -106,7 +106,7 @@ cp .env.example .env
 | `OPENAI_INSIGHTS_MODEL` | `gpt-6-luna` | Model that produces structured session insights. |
 | `OPENAI_MOOD_PREPARATION_MODEL` | `gpt-6-luna` | Model that prepares saved contextual Record Mood openings. |
 | `MOOD_REMINDERS_ENABLED` | `false` | Runs the Record mood scheduler and enables the Today reminder feed. |
-| `MOOD_REMINDER_TEST_TOKEN` | none | Server-only bearer token for the optional private Run reminder now endpoint. |
+| `MOOD_REMINDER_TEST_TOKEN` | none | Server-only bearer token for the optional standalone backend's Run reminder now endpoint. |
 | `OPENAI_INSIGHTS_REASONING_EFFORT` | `none` | Reasoning effort for session insights; `none` favors low latency. |
 | `PORT` | `8000` in Docker | HTTP port used by the container. Hosting platforms can override it. |
 
@@ -412,7 +412,7 @@ An activation request carries the reviewed Action settings. The task, cadence, r
 and mood configuration must still match the generated candidate, while the patient may choose an
 exact local check-in time and timezone plus either a fixed 1–365 day duration or an `ongoing`
 schedule with no end date. The exact time is a stored logistical preference; this service does not
-schedule notifications. Fixed schedules receive an inclusive end date, while ongoing Actions stay
+schedule in-app reminders. Fixed schedules receive an inclusive end date, while ongoing Actions stay
 active until a later explicit state change.
 
 Before setup, the mobile app resolves a candidate with:
@@ -437,18 +437,47 @@ Action's end date, are rejected.
 
 ### Try Record mood reminders
 
-For the live single-user flow, set `MOOD_REMINDERS_ENABLED=true` in the private backend.
-Use one backend process with persistent storage. In Moodi, agree to a numeric Record mood action
-with a schedule, then select **Remind me at …** on Today. Time is interpreted in the action’s
-selected timezone. The scheduler checks every 15 seconds and accepts a scheduled time up to
-15 minutes late.
+Users can edit their existing Record mood schedule by selecting the active Record mood skill under Me → Skills.
+Both platforms use the following endpoints.
+
+```http
+GET /actions/{action_id}/schedule
+PUT /actions/{action_id}/schedule
+```
+
+The read response includes the current action, `reminder_service_available`,
+`next_reminder_state` and `next_reminder_at` (a UTC timestamp or null). Saving a schedule requires
+`cadence`, `weekly_weekday` (null except for weekly cadence), `preferred_check_in_time` (HH:MM),
+`preferred_time_zone` (IANA timezone) and `expected_revision`. An optional `reminders_enabled`
+updates the opt-in in the same atomic save. The existing `PUT /actions/{action_id}/reminders`
+accepts `enabled` and an optional `expected_revision`; new clients send the revision. Changed
+preferences advance the action revision, and a stale conflicting save returns `409`. Linking
+another reviewed session preserves the active action's schedule. Existing manual actions can
+be configured without recreating them or losing entry history.
+
+For a fictional reminder test, set `MOOD_REMINDERS_ENABLED=true` on the standalone backend or
+the guest/private service being tested. It defaults to false in all modes. Each enabled process
+runs its scheduler against its own persistent volume. Private scheduling visits existing allowed
+account directories even when users have signed out. See [private web](docs/private-web.md) for
+the background authorization boundary. Use one backend process per volume.
+
+In Moodi, agree to a numeric Record mood action with a schedule, select the active Record mood
+skill under Me → Skills, and turn on Reminders. The action's saved timezone determines the schedule.
+The scheduler checks approximately every 15 seconds and allows publication up to 15 minutes after
+the scheduled time, capped at the local calendar day's end.
 
 At the selected time, Luna uses the latest reviewed session and confirmed actions and entries
 since that session to decide whether to show a card. Moodi saves the opening on the daily entry
 before publishing the card. Tapping the card opens that exact entry. Manual opens reuse the
 same entry, and the card expires when the entry is completed or the local date changes.
+Each action/date occurrence is persisted before generation and records a pending, ready, skipped,
+failed or cancelled outcome. A restarted worker can reclaim stale pending work within its deadline
+and the two-request generation budget. A ready or deliberately skipped occurrence consumes that
+day's slot. An unpublished occurrence cancelled by a schedule change can be reclaimed under the
+new revision while it remains eligible and has attempts left. Older card-only records remain readable.
 
-To exercise the same path immediately, put a private `MOOD_REMINDER_TEST_TOKEN` in the backend
+To exercise the same path immediately in the standalone backend, put a server-only
+`MOOD_REMINDER_TEST_TOKEN` in the backend
 environment and restart. With the token also set in your local shell, run:
 
 ```bash
@@ -458,9 +487,19 @@ curl --fail-with-body -X POST \
 ```
 
 The endpoint bypasses the scheduled clock time while honoring opt-in, cadence, local date,
-completion, and one reminder per day. A successful test run consumes that day’s reminder.
+completion, and the persisted occurrence for that action and date. The result contains a status,
+the occurrence ID when available, and a bounded reason for skips, failures or cancellation. A
+successful test run consumes that day’s reminder. This endpoint remains disabled in guest and private modes.
 The standalone browser replay lives in the mobile repository and needs no connection to this
-backend. Native push delivery is a separate milestone.
+backend.
+
+### In-app notifications
+
+The existing scheduler prepares contextual check-ins and exposes ready cards in
+`GET /reminders/mood`. The web and native apps present ready cards in a shared in-app banner across
+Today, Journey and Me. A small **Test reminder** button in Me shows the same
+banner after two seconds and opens today’s eligible check-in, using saved
+context when available. See [the reminder implementation plan](docs/reminder-implementation-plan.md).
 
 ### Permanently delete a Record mood Action
 
@@ -768,7 +807,7 @@ session insight generation. These features are deliberately deferred:
 - Supabase or other object storage.
 - Audio-content validation beyond extension and MIME screening.
 - External queues and distributed workers.
-- Native push delivery, broader action scheduling, and writes to clinical records.
+- Broader action scheduling and writes to clinical records.
 - Horizontal scaling across multiple application replicas.
 
 The next storage milestone should replace the local volume with object storage before introducing
@@ -874,3 +913,9 @@ For a local run without Docker, use `WORKSPACE_ORIGIN=http://localhost:8000`,
 set `WORKSPACE_WEB_DIR` to the absolute path to the mobile export, and set
 `RECORDINGS_DIR` to a new local data directory. Start the backend and open
 the same localhost URL as the configured origin.
+
+For full session-insights and reminder testing, use this regular workspace backend
+with the configured `OPENAI_API_KEY` and `MOOD_REMINDERS_ENABLED=true`. The automated
+web review fixture uses fixed responses and temporary fictional data.
+
+The in-app notification design is described in the [reminder implementation plan](docs/reminder-implementation-plan.md).

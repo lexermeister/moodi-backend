@@ -65,7 +65,6 @@ class Settings(BaseSettings):
             or self.workspace_web_dir
             or self.transcription_fixture_path
             or self.cors_allowed_origins
-            or self.mood_reminders_enabled
             or self.mood_reminder_test_token
         ):
             raise ValueError(

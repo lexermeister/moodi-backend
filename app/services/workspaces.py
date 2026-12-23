@@ -15,6 +15,7 @@ from uuid import uuid4
 from starlette.datastructures import State
 
 from app.core.logging import get_logger
+from app.services.mood_reminders import run_owner_reminders
 
 logger = get_logger("services.workspaces")
 
@@ -125,7 +126,7 @@ class WorkspaceRegistry:
             if not self.in_use[workspace_id]:
                 del self.in_use[workspace_id]
 
-    def _maintain(self, reminders_enabled: bool) -> None:
+    def _maintain(self, reminders_enabled: bool) -> list[str]:
         with self.lock, closing(sqlite3.connect(self.database)) as connection, connection:
             now = int(time())
             for (workspace_id,) in connection.execute(
@@ -139,30 +140,45 @@ class WorkspaceRegistry:
                 self.services.pop(workspace_id, None)
                 connection.execute("DELETE FROM sessions WHERE workspace_id = ?", (workspace_id,))
             if not reminders_enabled:
-                return
+                return []
             active = connection.execute(
                 "SELECT workspace_id FROM sessions WHERE expires_at > ?", (now,)
             ).fetchall()
-        for (workspace_id,) in active:
-            with self.lock, closing(sqlite3.connect(self.database)) as connection:
-                if (
-                    not connection.execute(
-                        "SELECT 1 FROM sessions WHERE workspace_id = ? AND expires_at > ?",
-                        (workspace_id, int(time())),
-                    ).fetchone()
-                    or not (self.directory / workspace_id / "actions").is_dir()
-                ):
-                    continue
-                services = self._acquire(workspace_id)
-            try:
+        return [workspace_id for (workspace_id,) in active]
+
+    def _tick_workspace(self, workspace_id: str) -> None:
+        with self.background_services(workspace_id) as services:
+            if services is not None:
                 services.mood_reminder_service.tick()
-            finally:
+
+    @contextmanager
+    def background_services(self, workspace_id: str) -> Iterator[State | None]:
+        with self.lock, closing(sqlite3.connect(self.database)) as connection:
+            directory = self.directory / workspace_id
+            if (
+                not connection.execute(
+                    "SELECT 1 FROM sessions WHERE workspace_id = ? AND expires_at > ?",
+                    (workspace_id, int(time())),
+                ).fetchone()
+                or directory.is_symlink()
+                or (directory / "actions").is_symlink()
+                or (directory / "actions" / "records").is_symlink()
+                or not (directory / "actions").is_dir()
+            ):
+                services = None
+            else:
+                services = self._acquire(workspace_id)
+        try:
+            yield services
+        finally:
+            if services is not None:
                 self._release(workspace_id)
 
     async def watch(self, stop: asyncio.Event, reminders_enabled: bool) -> None:
         while not stop.is_set():
             try:
-                await asyncio.to_thread(self._maintain, reminders_enabled)
+                active = await asyncio.to_thread(self._maintain, reminders_enabled)
+                await run_owner_reminders(active, self._tick_workspace, stop)
             except (OSError, sqlite3.Error) as error:
                 logger.warning(
                     "event=workspace_maintenance_failed error_type=%s", type(error).__name__

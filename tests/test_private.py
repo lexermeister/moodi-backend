@@ -1,5 +1,6 @@
 """Private API contracts use fictional identities and an offline Auth transport."""
 
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -9,7 +10,12 @@ from fastapi.testclient import TestClient
 
 from app.core.config import Settings
 from app.main import create_app
+from app.schemas.mood_reminders import mood_reminder_id
+from app.services import actions as actions_module
+from app.services import mood_reminders as reminders_module
 from tests.test_actions import reviewed_settings
+from tests.test_mood_reminders import ReminderClient
+from tests.test_mood_setup import setup_request
 from tests.test_session_insights import FakeOpenAIClient
 from tests.test_session_insights_review import review_payload
 from tests.test_workspaces import ORIGIN, open_workspace
@@ -89,7 +95,7 @@ def bearer(token="A"):
         {"workspace_web_dir": Path("/web")},
         {"private_mode": False},
         {"transcription_fixture_path": "fictional"},
-        {"mood_reminders_enabled": True},
+        {"mood_reminder_test_token": "private-test-token"},
     ],
 )
 def test_incomplete_or_mixed_settings_fail_closed(tmp_path, override):
@@ -212,11 +218,29 @@ def test_recording_history_audio_actions_and_mutations_are_owner_scoped(tmp_path
             "draft_id": draft["draft_id"],
             "source_version": draft["source_version"],
             "disposition": "activate",
-            "settings": reviewed_settings(candidate),
+            "settings": reviewed_settings(candidate)
+            | {"duration_kind": "ongoing", "duration_days": None, "end_date": None},
         }
         response = client.put(review_path, json=review)
         assert response.status_code == 200, response.text
         action_path = API + "/actions/" + response.json()["action"]["id"]
+        own_schedule = client.get(action_path + "/schedule").json()
+        schedule_update = {
+            "cadence": "weekdays",
+            "weekly_weekday": None,
+            "preferred_check_in_time": "21:00",
+            "preferred_time_zone": "Europe/Belgrade",
+            "expected_revision": own_schedule["action"]["revision"],
+        }
+        assert not own_schedule["reminder_service_available"]
+        assert client.put(action_path + "/schedule", json=schedule_update).status_code == 200
+        assert client.get(action_path + "/schedule", headers=bearer("B")).status_code == 404
+        assert (
+            client.put(
+                action_path + "/schedule", json=schedule_update, headers=bearer("B")
+            ).status_code
+            == 404
+        )
         saved = review_payload(draft, disposition="edited", displayed_text="A fictional summary.")
         review_url = path + "/insights/review"
         reviewed = client.put(review_url, json=saved)
@@ -247,6 +271,12 @@ def test_recording_history_audio_actions_and_mutations_are_owner_scoped(tmp_path
         assert client.delete(API + "/library/" + rid, headers=other).status_code == 404
     with TestClient(app_for(tmp_path), headers=bearer("new-A")) as client:
         assert client.get(action_path).status_code == 200
+        assert (
+            client.get(action_path + "/schedule").json()["action"]["settings"][
+                "preferred_check_in_time"
+            ]
+            == "21:00"
+        )
         (item,) = client.get(API + "/library").json()
         assert item["backendRecordingId"] == rid == item["id"]
         assert item["sessionInsightsReview"] == reviewed.json()
@@ -324,6 +354,92 @@ def test_access_is_rechecked_after_revocation(tmp_path):
         assert client.put(API + "/note", json=NOTE | {"note": "changed"}).status_code == 401
         permitted = True
         assert client.get(API + "/note").json() == NOTE
+
+
+def test_private_reminders_run_after_restart_for_allowlisted_accounts_only(tmp_path, monkeypatch):
+    class Clock(datetime):
+        instant = datetime(2026, 11, 30, 18, 30, tzinfo=UTC)
+
+        @classmethod
+        def now(cls, tz=None):
+            return cls.instant.astimezone(tz or UTC)
+
+    monkeypatch.setattr(actions_module, "datetime", Clock)
+    monkeypatch.setattr(reminders_module, "datetime", Clock)
+    fake = ReminderClient()
+    settings = private_settings(tmp_path, mood_reminders_enabled=True)
+    action_ids = {}
+    with TestClient(
+        create_app(settings, fake, auth_transport=httpx.MockTransport(auth_response))
+    ) as client:
+        for owner, token in ((A, "A"), (B, "B")):
+            headers = bearer(token)
+            uploaded = client.post(
+                API + "/recordings",
+                headers=headers,
+                data={"duration_ms": "1800", "session_date": "2026-11-29"},
+                files={"file": ("sample.wav", b"fictional", "audio/wav")},
+            )
+            assert uploaded.status_code == 201
+            path = f"{API}/recordings/{uploaded.json()['id']}"
+            assert client.post(path + "/transcription", headers=headers).status_code == 200
+            insights = client.post(
+                path + "/insights", json={"session_date": "2026-11-29"}, headers=headers
+            ).json()
+            review = review_payload(
+                insights, disposition="edited", displayed_text="A fictional summary."
+            )
+            assert (
+                client.put(path + "/insights/review", headers=headers, json=review).status_code
+                == 200
+            )
+            payload = setup_request(insights, ["mood"])
+            payload["settings"].update(
+                duration_kind="ongoing",
+                cadence="daily",
+                preferred_check_in_time="20:00",
+                preferred_time_zone="Europe/Belgrade",
+            )
+            response = client.put(
+                path + "/action-candidates/C1/review", headers=headers, json=payload
+            )
+            assert response.status_code == 200, response.text
+            action_id = UUID(response.json()["action"]["id"])
+            action_ids[owner] = action_id
+            assert (
+                client.put(
+                    f"{API}/actions/{action_id}/reminders", headers=headers, json={"enabled": True}
+                ).status_code
+                == 200
+            )
+        assert not fake.reminder_calls
+
+    # B is revoked from the allowlist. Its data still exist, and an allowlisted
+    # symlink must not cause them to be processed under a different identity.
+    symlink_owner, unused_owner = UUID(int=3), UUID(int=4)
+    (tmp_path / str(symlink_owner)).symlink_to(tmp_path / str(B), target_is_directory=True)
+    Clock.instant += timedelta(minutes=30)
+    settings = private_settings(
+        tmp_path, mood_reminders_enabled=True, private_user_ids=[A, symlink_owner, unused_owner]
+    )
+    with TestClient(
+        create_app(settings, fake, auth_transport=httpx.MockTransport(auth_response))
+    ) as resumed:
+        assert fake.reminder_started.wait(5), (
+            "The scheduler did not run without an authenticated request"
+        )
+        assert (
+            resumed.post(
+                f"{API}/internal/reminders/mood/{action_ids[A]}/run", headers=bearer()
+            ).status_code
+            == 404
+        )
+    assert len(fake.reminder_calls) == 1
+    actions = resumed.app.state.accounts.for_owner(A).action_service
+    reminder_id = mood_reminder_id(action_ids[A], Clock.instant.date())
+    assert actions.load_mood_reminder(action_ids[A], reminder_id).status == "ready"
+    assert not list((tmp_path / str(B) / "actions" / "reminders").rglob("*.json"))
+    assert not (tmp_path / str(unused_owner)).exists()
 
 
 def test_failed_private_index_write_does_not_leave_new_audio(tmp_path, monkeypatch):

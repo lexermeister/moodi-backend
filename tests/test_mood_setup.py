@@ -81,7 +81,7 @@ def test_duplicate_review_updates_first_action_and_keeps_entries(recordings_dir:
         assert entry.status_code == 200
 
 
-def test_duplicate_review_updates_schedule_without_resetting_action(recordings_dir: Path):
+def test_link_preserves_schedule_and_explicit_edit_keeps_entries(recordings_dir: Path):
     with configured_client(recordings_dir, FakeOpenAIClient(record_mood_candidate=True)) as client:
         first_recording, first_insights = generate_candidate(client)
         first_payload = setup_request(first_insights, ["mood"])
@@ -125,12 +125,32 @@ def test_duplicate_review_updates_schedule_without_resetting_action(recordings_d
         assert updated["id"] == original["id"]
         assert updated["created_at"] == original["created_at"]
         assert updated["settings"]["start_date"] == original["settings"]["start_date"]
-        assert updated["settings"]["cadence"] == "weekdays"
-        assert updated["settings"]["preferred_check_in_time"] == "21:00"
+        assert updated["settings"]["cadence"] == "daily"
+        assert updated["settings"]["preferred_check_in_time"] == "20:00"
         assert updated["settings"]["what_to_record"] == ["mood", "energy"]
         assert updated["revision"] == original["revision"] + 1
         assert client.get(f"/actions/{original['id']}/entries").json()["entries"] == [entry.json()]
         assert client.put(f"{path}/review", json=second_payload).json()["action"] == updated
+        schedule_path = f"/actions/{original['id']}/schedule"
+        edited = client.put(
+            schedule_path,
+            json={
+                "cadence": "weekdays",
+                "weekly_weekday": None,
+                "preferred_check_in_time": "21:00",
+                "preferred_time_zone": "Europe/Belgrade",
+                "expected_revision": updated["revision"],
+            },
+        )
+        assert edited.status_code == 200
+        result = edited.json()["action"]
+        assert result["settings"]["cadence"] == "weekdays"
+        assert result["settings"]["preferred_check_in_time"] == "21:00"
+        assert result["revision"] == updated["revision"] + 1
+        assert client.get(f"/actions/{original['id']}/entries").json()["entries"] == [entry.json()]
+        assert client.put(f"{path}/review", json=second_payload).json()["action"] == result
+        first_path = f"/recordings/{first_recording['id']}/action-candidates/C1/review"
+        assert client.put(first_path, json=first_payload).json()["action"] == result
         assert len(client.get("/actions").json()["actions"]) == 1
 
 

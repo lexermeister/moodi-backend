@@ -6,8 +6,19 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from app.api.workspace_sessions import workspace_services
 from app.core.logging import get_logger
 from app.schemas.actions import MoodAction, MoodEntry
-from app.schemas.mood_reminders import MoodReminderFeed, MoodReminderPreference, MoodReminderRun
-from app.services.actions import ActionConflictError, ActionNotFoundError, ActionStorageError
+from app.schemas.mood_reminders import (
+    MoodReminderFeed,
+    MoodReminderPreference,
+    MoodReminderRun,
+    MoodSchedulePreview,
+    MoodScheduleUpdate,
+)
+from app.services.actions import (
+    ActionConflictError,
+    ActionNotFoundError,
+    ActionStorageError,
+    ActionValidationError,
+)
 from app.services.mood_reminders import MoodReminderExpiredError, MoodReminderService
 
 router = APIRouter(tags=["mood reminders"])
@@ -37,14 +48,53 @@ def update_preference(
     action_id: UUID, payload: MoodReminderPreference, request: Request
 ) -> MoodAction:
     reminders = service(request)
-    if payload.enabled and not reminders.enabled:
-        raise HTTPException(status_code=409, detail="Reminders are currently unavailable.")
     try:
-        return reminders.actions.set_mood_reminders(action_id, payload.enabled)
+        return reminders.actions.set_mood_reminders(
+            action_id,
+            payload.enabled,
+            payload.expected_revision,
+            available=reminders.enabled,
+            now=reminders.now(),
+        )
     except ActionNotFoundError as error:
         raise HTTPException(status_code=404, detail=str(error)) from error
     except ActionConflictError as error:
         raise HTTPException(status_code=409, detail=str(error)) from error
+    except ActionStorageError as error:
+        raise storage_error(error) from error
+
+
+@router.get("/actions/{action_id}/schedule", response_model=MoodSchedulePreview)
+def get_schedule(action_id: UUID, request: Request, response: Response) -> MoodSchedulePreview:
+    response.headers["Cache-Control"] = "no-store"
+    reminders = service(request)
+    try:
+        return reminders.schedule_preview(reminders.actions.load_mood_action(action_id))
+    except ActionNotFoundError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+    except ActionStorageError as error:
+        raise storage_error(error) from error
+
+
+@router.put("/actions/{action_id}/schedule", response_model=MoodSchedulePreview)
+def update_schedule(
+    action_id: UUID, payload: MoodScheduleUpdate, request: Request
+) -> MoodSchedulePreview:
+    reminders = service(request)
+    try:
+        action = reminders.actions.update_mood_schedule(
+            action_id,
+            payload,
+            available=reminders.enabled,
+            now=reminders.now(),
+        )
+        return reminders.schedule_preview(action)
+    except ActionNotFoundError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+    except ActionConflictError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    except ActionValidationError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
     except ActionStorageError as error:
         raise storage_error(error) from error
 

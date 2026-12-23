@@ -32,8 +32,8 @@ Tokens, email strings and editable profile metadata never become directory names
 The session endpoint confirms that the browser and backend agree on the UUID. A rejected
 token, absent invitation or provider outage fails closed. There is no automatic fallback to a
 guest. Private requests omit cookies and refuse redirects. No demo session, reset, transcript
-fixture or sample routes are mounted in private mode. Reminder generation and the internal
-test trigger are disabled there. Existing actions, reviews, entries, reminders, attempts,
+fixture or sample routes are mounted in private mode. Reminder generation defaults to disabled.
+The internal test trigger remains disabled there. Existing actions, reviews, entries, reminders, attempts,
 pre-session insights, PDF exports and recording processing all use the same owner-bound services.
 
 ## Reproduce locally without real keys
@@ -121,6 +121,14 @@ SUPABASE_PUBLISHABLE_KEY=sb_publishable_replace_me
 DEMO_TRANSCRIPTS_ENABLED=false
 MOOD_REMINDERS_ENABLED=false
 ```
+
+For a separate fictional reminder test, set `MOOD_REMINDERS_ENABLED=true` and restart the private
+service. The background worker enumerates existing action storage for `PRIVATE_USER_IDS` and
+uses each eligible user's explicitly enabled schedule. It requires no browser connection or saved
+access token. Removing a UUID from the allowlist and applying the configuration also stops that
+account's background processing. Supabase session revocation continues to block authenticated
+requests. Remove the invitation from the server allowlist as well when background access must end.
+Keep the internal test token unset and use a scheduled time shortly ahead for private-mode testing.
 
 ```sh
 uvicorn app.main:create_private_app --factory --workers 1 --host 0.0.0.0 --port "${PORT:-8000}" --no-access-log

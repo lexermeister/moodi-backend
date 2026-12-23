@@ -1,5 +1,6 @@
 """One trusted Supabase project and a new, dedicated volume per private target."""
 
+import asyncio
 from collections.abc import Callable
 from pathlib import Path
 from threading import Lock
@@ -11,6 +12,7 @@ from pydantic import AwareDatetime, BaseModel, StrictBool
 from starlette.datastructures import State
 
 from app.core.config import Settings
+from app.services.mood_reminders import run_owner_reminders
 
 MARKER = ".moodi-private-v1"
 
@@ -105,11 +107,40 @@ class PrivateAccounts:
     def for_owner(self, owner: UUID) -> State:
         # Keep service locks shared across concurrent requests, scoped to one owner.
         with self.lock:
+            if owner not in self.settings.private_user_ids:
+                raise ValueError("Account is not invited")
+            directory = self.directory / str(owner)
+            if directory.is_symlink():
+                raise ValueError("Account storage cannot be a symbolic link")
             if owner not in self.services:
-                directory = self.directory / str(owner)
-                if directory.is_symlink():
-                    raise ValueError("Account storage cannot be a symbolic link")
                 services = State()
                 self.configure(services, directory)
                 self.services[owner] = services
             return self.services[owner]
+
+    def _reminder_owners(self) -> list[UUID]:
+        return [
+            owner
+            for owner in sorted(self.settings.private_user_ids)
+            if self._has_action_storage(owner)
+        ]
+
+    def _has_action_storage(self, owner: UUID) -> bool:
+        directory = self.directory / str(owner)
+        paths = (directory, directory / "actions", directory / "actions" / "records")
+        return all(not path.is_symlink() and path.is_dir() for path in paths)
+
+    def _tick_owner(self, owner: UUID) -> None:
+        if owner in self.settings.private_user_ids and self._has_action_storage(owner):
+            self.for_owner(owner).mood_reminder_service.tick()
+
+    async def watch_reminders(self, stop: asyncio.Event) -> None:
+        if not self.settings.mood_reminders_enabled:
+            return
+        while not stop.is_set():
+            owners = await asyncio.to_thread(self._reminder_owners)
+            await run_owner_reminders(owners, self._tick_owner, stop)
+            try:
+                await asyncio.wait_for(stop.wait(), timeout=15)
+            except TimeoutError:
+                continue
