@@ -23,6 +23,30 @@ the current version, and share a new link.
   The existing PDF endpoint and download implementation remain available outside
   the enabled fictional sharing flow. The reviewer has no verified identity.
 
+## Design roles
+
+The patient panel uses Moodi's shared typography, card and button components.
+**Share with therapist** and **Copy review link** use the primary treatment.
+**Replace review link** is secondary, **Revoke link** is destructive, and
+**Refresh review status** is tertiary. Decisions use a text label as well as a status color.
+
+The backend-served page uses the same reading palette and scale as
+`moodi-mobile/apps/mobile/src/ui/theme.ts` and `apps/mobile/DESIGN.md`.
+Keep the grouped patient snapshot and the separate therapist decision area. Apply the page
+role to the title, section roles to panel headings, the card role to topics and action
+titles, body to shared text, secondary to the prompts, caption to schedule metadata,
+and label to controls. Approve and the dialog confirmation use lavender with dark text.
+Reject is secondary and Cancel is tertiary. The snapshot entrance follows the browser's
+reduced-motion setting.
+
+When a Moodi role changes, update the corresponding CSS in
+`app/assets/therapist_review/review.css`. The paired Chrome runner imports the mobile
+theme and checks the served CSS values and rendered text and controls. It also exercises
+both panels at 320, 400 and 1120 CSS pixels, larger text, 200% CSS zoom, keyboard focus,
+both confirmation decisions, and recovery from a failed status request. The check uses
+desktop Chrome with a resized viewport. Hardware keyboards and native device text
+scaling require device verification.
+
 ## Checkouts
 
 Both local branches are named `codex/therapist-approval-demo` and are in sibling
@@ -52,11 +76,12 @@ WEB=../moodi-mobile/apps/mobile
 
 BROWSER_TOOLS=$(mktemp -d)
 npm install --prefix "$BROWSER_TOOLS" --ignore-scripts --no-audit --no-fund playwright@1.66.0
-NODE_PATH="$BROWSER_TOOLS/node_modules" MOODI_REVIEW_THERAPIST=1 MOODI_REVIEW_PORT=4187 \
+NODE_PATH="$BROWSER_TOOLS/node_modules" MOODI_REVIEW_THERAPIST=1 MOODI_REVIEW_PORT=4188 \
   uv run --locked python -m tests.web_review "$WEB/dist"
 ```
 
-The runner uses a temporary data directory and the bundled **Low mood** transcript.
+The runner uses port 4188 alongside the port 4187 preview, a temporary data directory,
+and the bundled **Low mood** transcript.
 It substitutes a deterministic response for the AI provider. The Expo export, workspace
 authentication, reviewed artifacts, link routes and SQLite decisions run normally.
 The browser check covers both decisions, two confirmed actions, patient reload,
