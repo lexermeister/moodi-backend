@@ -17,18 +17,20 @@
     </header>
     <p id="status" class="status" role="status">Opening review…</p>
     <div id="snapshot" hidden>
-      <p>Please review your patient’s confirmed session summary and action plan. The wording is exactly as shown to the patient, so “you” refers to your patient.</p>
-      <section class="card" aria-labelledby="summary-title">
-        <h2 id="summary-title">Session summary</h2>
-        <div id="summary"></div>
+      <section class="patient-view" aria-labelledby="patient-view-title">
+        <h2 id="patient-view-title">Patient’s confirmed view</h2>
+        <section aria-labelledby="summary-title">
+          <h3 id="summary-title">Session summary</h3>
+          <div id="summary"></div>
+        </section>
+        <section aria-labelledby="plan-title">
+          <h3 id="plan-title">Action plan</h3>
+          <div id="plan"></div>
+        </section>
       </section>
-      <section class="card" aria-labelledby="plan-title">
-        <h2 id="plan-title">Confirmed action plan</h2>
-        <div id="plan"></div>
-      </section>
-      <section class="card" id="decision" aria-labelledby="decision-title" hidden>
-        <h2 id="decision-title">Your decision</h2>
-        <p>Does this accurately reflect the session and the next steps you agreed on with your patient?</p>
+      <section class="decision" id="decision" aria-labelledby="decision-title" hidden>
+        <h2 id="decision-title">Therapist decision</h2>
+        <p>Does this match the session and agreed next steps?</p>
         <div class="controls">
           <button class="primary" id="approve" type="button">Approve</button>
           <button id="reject" type="button">Reject</button>

@@ -24,15 +24,14 @@ main { max-width: 720px; margin: auto; padding: 32px 16px 48px; }
 .brand { color: var(--accent); font-weight: 700; margin-bottom: 8px; }
 h1 { margin: 0; font-size: 28px; line-height: 34px; letter-spacing: -.7px; }
 h2 { margin: 0 0 12px; font-size: 18px; line-height: 24px; }
-h3 { font-size: 16px; line-height: 22px; margin: 0 0 4px; }
+h4 { font-size: 16px; line-height: 22px; margin: 0 0 4px; }
 p { margin: 8px 0 0; }
-.page-header p, .secondary, dt { color: var(--muted); }
-.card, dialog {
+.page-header p, .decision p, dt { color: var(--muted); }
+dialog {
   padding: 20px;
   border: 1px solid var(--line);
   border-radius: 18px;
   background: var(--surface);
-  margin: 16px 0;
   overflow-wrap: anywhere;
 }
 .status {
@@ -46,6 +45,35 @@ p { margin: 8px 0 0; }
 .status[data-state="rejected"], .status[data-state="error"] {
   color: var(--error);
   background: var(--error-surface);
+}
+.patient-view {
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--surface);
+  margin: 0 0 24px;
+  overflow-wrap: anywhere;
+}
+.patient-view > h2 {
+  margin: 0;
+  padding: 12px 20px;
+  border-radius: 17px 17px 0 0;
+  border-bottom: 1px solid var(--line);
+  background: var(--soft);
+  color: var(--accent);
+  font-size: 15px;
+}
+.patient-view > section { padding: 16px 20px 20px; }
+.patient-view > section + section { border-top: 1px solid var(--line); }
+.patient-view h3 { margin: 0 0 12px; font-size: 18px; line-height: 24px; }
+.patient-view ul { margin-bottom: 0; }
+.decision { padding: 0 2px; }
+.decision h2 { margin-bottom: 4px; }
+@media (prefers-reduced-motion: no-preference) {
+  .patient-view { animation: reveal-patient-view 240ms ease-out; }
+}
+@keyframes reveal-patient-view {
+  from { opacity: .65; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 article + article { margin-top: 16px; border-top: 1px solid var(--line); padding-top: 16px; }
 ul { margin: 4px 0 12px; padding-left: 20px; }
@@ -68,5 +96,5 @@ dialog { margin: auto; max-width: min(420px, calc(100vw - 32px)); color: var(--i
 dialog::backdrop { background: rgba(30, 24, 47, .23); }
 @media (min-width: 600px) {
   main { padding: 48px 24px; }
-  .card { padding: 24px; }
+  .patient-view > h2, .patient-view > section { padding-inline: 24px; }
 }

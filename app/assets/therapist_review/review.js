@@ -30,7 +30,7 @@ function render({ status: state, snapshot: content }) {
     const article = node('article');
     const list = node('ul');
     section.points.forEach(point => list.append(node('li', point)));
-    article.append(node('h3', section.heading), list);
+    article.append(node('h4', section.heading), list);
     summary.append(article);
   }
 
@@ -39,7 +39,7 @@ function render({ status: state, snapshot: content }) {
   if (!content.actions.length) plan.append(node('p', 'No actions were added to this plan.'));
   for (const action of content.actions) {
     const article = node('article');
-    article.append(node('h3', action.title), node('p', action.instructions));
+    article.append(node('h4', action.title), node('p', action.instructions));
     const details = node('dl');
     for (const [label, value] of Object.entries(action.details)) {
       const pair = node('div');
