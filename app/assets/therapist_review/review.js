@@ -100,7 +100,7 @@ async function refresh() {
 function confirmDecision(decision) {
   selected = { decision, token: currentToken() };
   const label = decisions[decision];
-  byId('confirm-title').textContent = label + ' this plan?';
+  byId('confirm-title').textContent = label + ' this summary and action plan?';
   byId('confirm-text').textContent = 'Moodi will save this fictional decision for the shared version.';
   submit.textContent = 'Confirm ' + label.toLowerCase();
   dialog.showModal();
