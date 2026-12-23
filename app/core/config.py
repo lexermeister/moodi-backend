@@ -22,6 +22,7 @@ class Settings(BaseSettings):
     demo_transcripts_enabled: bool = True
     workspace_origin: AnyHttpUrl | None = None
     workspace_web_dir: Path | None = None
+    therapist_review_demo_enabled: bool = False
     workspace_session_days: int = Field(default=7, ge=1, le=30)
 
     private_mode: bool = False
@@ -120,6 +121,14 @@ class Settings(BaseSettings):
         if self.recordings_dir.is_absolute():
             return self.recordings_dir.resolve()
         return (REPOSITORY_ROOT / self.recordings_dir).resolve()
+
+    @property
+    def therapist_review_enabled(self) -> bool:
+        return (
+            self.therapist_review_demo_enabled
+            and self.workspace_origin is not None
+            and not self.private_mode
+        )
 
     @property
     def demo_sources_enabled(self) -> bool:

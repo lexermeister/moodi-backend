@@ -112,6 +112,21 @@ class WorkspaceRegistry:
             if services and session:
                 self._release(session.workspace_id)
 
+    @contextmanager
+    def use_active(self, workspace_id: str) -> Iterator[State | None]:
+        """Resolve a server-verified workspace ID and keep storage present for the request."""
+        with self.lock, closing(sqlite3.connect(self.database)) as connection:
+            active = connection.execute(
+                "SELECT 1 FROM sessions WHERE workspace_id = ? AND expires_at > ?",
+                (workspace_id, int(time())),
+            ).fetchone()
+            services = self._acquire(workspace_id) if active else None
+        try:
+            yield services
+        finally:
+            if services is not None:
+                self._release(workspace_id)
+
     def _acquire(self, workspace_id: str) -> State:
         if workspace_id not in self.services:
             services = State()
@@ -128,6 +143,7 @@ class WorkspaceRegistry:
 
     def _maintain(self, reminders_enabled: bool) -> list[str]:
         with self.lock, closing(sqlite3.connect(self.database)) as connection, connection:
+            connection.execute("PRAGMA foreign_keys = ON")
             now = int(time())
             for (workspace_id,) in connection.execute(
                 "SELECT workspace_id FROM sessions WHERE expires_at <= ?", (now,)

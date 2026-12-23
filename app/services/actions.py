@@ -2,7 +2,7 @@ import json
 import os
 import re
 import shutil
-from contextlib import suppress
+from contextlib import AbstractContextManager, suppress
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -83,7 +83,12 @@ class ActionStorageError(ActionError):
 
 
 class ActionService:
-    def __init__(self, directory: Path, insights_service: SessionInsightsService) -> None:
+    def __init__(
+        self,
+        directory: Path,
+        insights_service: SessionInsightsService,
+        content_lock: AbstractContextManager | None = None,
+    ) -> None:
         self.root = directory / "actions"
         self.actions_directory = self.root / "records"
         self.reviews_directory = self.root / "reviews"
@@ -92,7 +97,7 @@ class ActionService:
         self.reminders_directory = self.root / "reminders"
         self.deletions_directory = self.root / ".deleting"
         self.insights_service = insights_service
-        self._mutation_lock = RLock()
+        self._mutation_lock = content_lock or RLock()
 
     def prepare(self) -> None:
         self.actions_directory.mkdir(parents=True, exist_ok=True)
@@ -519,7 +524,7 @@ class ActionService:
                 raise ActionConflictError("Session insights changed; review the latest actions")
             candidates, path = self._confirmation_scope(recording_id, draft, include_todos)
             candidate_ids = [candidate.id for candidate in candidates]
-            if not candidate_ids:
+            if not candidate_ids and not request.confirm_empty:
                 raise ActionValidationError(
                     "There are no proposed actions to confirm", reason="no_action_candidates"
                 )
@@ -552,28 +557,47 @@ class ActionService:
         with self._mutation_lock:
             self.prepare()
             draft = self._load_current_draft(recording_id)
-            candidates, path = self._confirmation_scope(recording_id, draft, include_todos)
-            if not path.is_file():
-                raise ActionNotFoundError("Action review confirmation was not found")
-            confirmation = self._load_model(
-                path, ActionReviewConfirmationResponse, "Failed to load Action confirmation"
-            )
-            candidate_ids = [candidate.id for candidate in candidates]
-            if (
-                confirmation.draft_id != draft.draft_id
-                or confirmation.source_version != draft.source_version
-                or confirmation.candidate_ids != candidate_ids
-            ):
-                raise ActionConflictError("Session insights changed; review the latest actions")
-            try:
-                action_ids = self._reviewed_action_ids(recording_id, draft, candidates)
-            except ActionValidationError as error:
-                raise ActionNotFoundError(
-                    "Action review confirmation is no longer current"
-                ) from error
-            if confirmation.action_ids != action_ids:
-                raise ActionNotFoundError("Action review confirmation is no longer current")
-            return confirmation
+            return self._load_confirmation(recording_id, draft, include_todos=include_todos)
+
+    def _load_confirmation(
+        self, recording_id: UUID, draft: CompletedSessionInsights, *, include_todos: bool
+    ) -> ActionReviewConfirmationResponse:
+        candidates, path = self._confirmation_scope(recording_id, draft, include_todos)
+        if not path.is_file():
+            raise ActionNotFoundError("Action review confirmation was not found")
+        confirmation = self._load_model(
+            path, ActionReviewConfirmationResponse, "Failed to load Action confirmation"
+        )
+        candidate_ids = [candidate.id for candidate in candidates]
+        if (
+            confirmation.draft_id != draft.draft_id
+            or confirmation.source_version != draft.source_version
+            or confirmation.candidate_ids != candidate_ids
+        ):
+            raise ActionConflictError("Session insights changed; review the latest actions")
+        try:
+            action_ids = self._reviewed_action_ids(recording_id, draft, candidates)
+        except ActionValidationError as error:
+            raise ActionNotFoundError("Action review confirmation is no longer current") from error
+        if confirmation.action_ids != action_ids:
+            raise ActionNotFoundError("Action review confirmation is no longer current")
+        return confirmation
+
+    def load_confirmed_plan(
+        self, recording_id: UUID
+    ) -> tuple[ActionReviewConfirmationResponse, list[tuple[ActionCandidate, Action]]]:
+        with self._mutation_lock:
+            draft = self._load_current_draft(recording_id)
+            confirmation = self._load_confirmation(recording_id, draft, include_todos=True)
+            plan = []
+            for candidate in draft.result.action_candidates:
+                review = self._load_draft_candidate_review(recording_id, draft, candidate)
+                if review is not None and review.action is not None:
+                    action = self._load_action_if_present(review.action.id)
+                    if action is None:
+                        raise ActionNotFoundError("Action review confirmation is no longer current")
+                    plan.append((candidate, action))
+            return confirmation, plan
 
     def _confirmation_scope(
         self, recording_id: UUID, draft: CompletedSessionInsights, include_todos: bool

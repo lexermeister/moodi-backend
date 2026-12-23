@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Therapist review · Moodi demo</title>
+  <link rel="stylesheet" href="/therapist-review/review.css">
+  <script src="/therapist-review/review.js" defer></script>
+</head>
+<body>
+  <main>
+    <header class="page-header">
+      <div class="brand">Moodi</div>
+      <h1>Therapist review</h1>
+      <p>Fictional demo review. No therapist identity is verified.</p>
+    </header>
+    <p id="status" class="status" role="status">Opening review…</p>
+    <div id="snapshot" hidden>
+      <section class="card" aria-labelledby="summary-title">
+        <h2 id="summary-title">Session summary</h2>
+        <div id="summary"></div>
+      </section>
+      <section class="card" aria-labelledby="plan-title">
+        <h2 id="plan-title">Confirmed action plan</h2>
+        <div id="plan"></div>
+      </section>
+      <section class="card" id="decision" aria-labelledby="decision-title" hidden>
+        <h2 id="decision-title">Your decision</h2>
+        <p>Review the summary and action plan before choosing a decision.</p>
+        <div class="controls">
+          <button class="primary" id="approve" type="button">Approve</button>
+          <button id="reject" type="button">Reject</button>
+        </div>
+      </section>
+    </div>
+    <dialog id="confirm" aria-labelledby="confirm-title" aria-describedby="confirm-text">
+      <h2 id="confirm-title"></h2>
+      <p id="confirm-text"></p>
+      <div class="controls">
+        <button id="cancel" type="button" autofocus>Cancel</button>
+        <button class="primary" id="submit" type="button"></button>
+      </div>
+    </dialog>
+    <noscript><p>Enable JavaScript to open this fictional review.</p></noscript>
+  </main>
+</body>
+</html>

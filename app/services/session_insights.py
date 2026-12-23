@@ -3,7 +3,7 @@ import json
 import os
 import re
 import unicodedata
-from contextlib import suppress
+from contextlib import AbstractContextManager, nullcontext, suppress
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -189,6 +189,7 @@ class SessionInsightsService:
         prompt_path: Path,
         todo_wording_generator: TodoWordingGenerator,
         todo_wording_prompt_path: Path,
+        content_lock: AbstractContextManager | None = None,
     ) -> None:
         self.directory = directory
         self.transcript_store = transcript_store
@@ -198,6 +199,7 @@ class SessionInsightsService:
         self.todo_wording_prompt = todo_wording_prompt_path.read_text(encoding="utf-8")
         self._in_progress: set[UUID] = set()
         self._in_progress_lock = Lock()
+        self._content_lock = content_lock or nullcontext()
 
     def generate(
         self,
@@ -373,7 +375,8 @@ class SessionInsightsService:
             generated_at=datetime.now(UTC),
             result=result,
         )
-        self._save(completed)
+        with self._content_lock:
+            self._save(completed)
         logger.info(
             "Session insights passed validation and were saved to local storage. | "
             "event=insights_completed recording_id=%s source_version=%s model=%s fact_count=%s "

@@ -1,0 +1,72 @@
+/* Match the Moodi app roles in apps/mobile/src/ui/theme.ts. */
+:root {
+  color-scheme: light;
+  --background: #fcfbfe;
+  --surface: #fff;
+  --ink: #232129;
+  --muted: #666271;
+  --line: #e9e6ef;
+  --accent: #6045b7;
+  --soft: #f4f0fc;
+  --success: #23613a;
+  --success-surface: #e5f4ed;
+  --error: #a33747;
+  --error-surface: #fff3f5;
+  font: 16px/1.5 system-ui, sans-serif;
+  color: var(--ink);
+  background: var(--background);
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; }
+main { max-width: 720px; margin: auto; padding: 32px 16px 48px; }
+.page-header { margin: 0 0 24px; }
+.brand { color: var(--accent); font-weight: 700; margin-bottom: 8px; }
+h1 { margin: 0; font-size: 28px; line-height: 34px; letter-spacing: -.7px; }
+h2 { margin: 0 0 12px; font-size: 18px; line-height: 24px; }
+h3 { font-size: 16px; line-height: 22px; margin: 0 0 4px; }
+p { margin: 8px 0 0; }
+.page-header p, .secondary, dt { color: var(--muted); }
+.card, dialog {
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--surface);
+  margin: 16px 0;
+  overflow-wrap: anywhere;
+}
+.status {
+  padding: 12px 16px;
+  margin: 0 0 16px;
+  border-radius: 10px;
+  background: var(--soft);
+  font-weight: 600;
+}
+.status[data-state="approved"] { color: var(--success); background: var(--success-surface); }
+.status[data-state="rejected"], .status[data-state="error"] {
+  color: var(--error);
+  background: var(--error-surface);
+}
+article + article { margin-top: 16px; border-top: 1px solid var(--line); padding-top: 16px; }
+ul { margin: 4px 0 12px; padding-left: 20px; }
+li + li { margin-top: 8px; }
+dl { font-size: 14px; margin: 10px 0 0; }
+dl div { display: grid; grid-template-columns: minmax(72px, 1fr) minmax(0, 2fr); gap: 8px; }
+dl div + div { margin-top: 4px; }
+dd { margin: 0; white-space: pre-wrap; }
+li, article p, #summary > p { white-space: pre-wrap; }
+.controls { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+button {
+  min-height: 48px; flex: 1; padding: 8px 14px; font: inherit; font-weight: 600;
+  border-radius: 14px; border: 1px solid var(--line); background: var(--surface);
+  color: var(--accent); cursor: pointer;
+}
+button.primary { color: var(--surface); background: var(--accent); border-color: var(--accent); }
+button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+button:disabled { opacity: .6; cursor: default; }
+dialog { margin: auto; max-width: min(420px, calc(100vw - 32px)); color: var(--ink); }
+dialog::backdrop { background: rgba(30, 24, 47, .23); }
+@media (min-width: 600px) {
+  main { padding: 48px 24px; }
+  .card { padding: 24px; }
+}

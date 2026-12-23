@@ -46,6 +46,7 @@ def use_workspace(request: Request) -> Iterator[None]:
                 detail="Reopen the demo to continue in your current workspace.",
                 headers={CHANGED_HEADER: "1"},
             )
+        request.state.workspace_id = request.headers[WORKSPACE_HEADER]
         request.state.workspace_services = services
         yield
 
