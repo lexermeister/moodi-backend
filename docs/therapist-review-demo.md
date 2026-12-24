@@ -108,12 +108,13 @@ MOODI_REVIEW_THERAPIST=1 MOODI_REVIEW_SERVE=1 MOODI_REVIEW_PORT=4187 \
    To try a new decision, remove a summary point, save and mark it reviewed, then share again.
 
 The share sheet offers the apps installed on the device. The patient chooses the app
-and recipient and sends the message there. Messaging apps that render a text link
-preview can read the generic Moodi title and description in the review page's HTML.
-The preview includes no snapshot text or token. Remote recipients and preview fetchers
-need a reachable HTTPS demo origin. The local fixture verifies the share API call,
-retry, cancellation, and preview metadata. It uses a simulated share sheet and does not
-send a WhatsApp message or email.
+and recipient and sends the message there. The review page serves a generic Moodi title,
+description, and 1200 × 630 PNG as Open Graph metadata. The image is the same for all
+reviews. The metadata uses the configured guest origin, and the public image URL ends in
+`/therapist-review/preview.png`. The preview includes no snapshot text or token. Remote
+recipients and preview fetchers need a reachable HTTPS demo origin. The local fixture
+verifies the share API call, retry, cancellation, metadata, and image response. It uses
+a simulated share sheet and does not send a WhatsApp message or email.
 
 Stop the fixture with Ctrl+C. The local port is reachable only on the test machine.
 For a normal development server with configured AI, export with

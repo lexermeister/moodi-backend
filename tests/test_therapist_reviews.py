@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import UTC, datetime
 from hashlib import sha256
+from io import BytesIO
 from time import time
 from urllib.parse import urlsplit
 from uuid import uuid4
@@ -10,6 +11,7 @@ from uuid import uuid4
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from PIL import Image
 
 from app.core.config import Settings
 from app.main import create_app
@@ -193,6 +195,19 @@ def test_requires_both_reviews_and_shares_only_exact_allowed_snapshot(tmp_path, 
             'property="og:description" content="Review the fictional session summary' in page.text
         )
         assert all(text not in page.text for text in (SUMMARY, SECOND_POINT, ACTIVITY, TODO))
+        assert f'property="og:url" content="{ORIGIN}{PUBLIC}"' in page.text
+        assert f'property="og:image" content="{ORIGIN}{PUBLIC}/preview.png"' in page.text
+        assert reviewer.head(PUBLIC).status_code == 200
+        preview = reviewer.get(PUBLIC + "/preview.png")
+        assert preview.status_code == 200
+        assert preview.headers["content-type"] == "image/png"
+        assert preview.headers["cache-control"] == "no-store"
+        assert reviewer.head(PUBLIC + "/preview.png").headers["content-length"] == str(
+            len(preview.content)
+        )
+        with Image.open(BytesIO(preview.content)) as image:
+            assert image.size == (1200, 630)
+            assert image.format == "PNG"
         result = reviewer_post(reviewer, "snapshot", token)
         assert result.headers["cache-control"] == "no-store"
         snapshot = read(result)["snapshot"]
@@ -440,6 +455,7 @@ def test_disabled_for_upload_standalone_private_and_disabled_guest(tmp_path):
     for options in ({"therapist_review_demo_enabled": False}, {"workspace_origin": None}):
         with guest(guest_app(tmp_path / "disabled", **options)) as browser:
             assert browser.get(PUBLIC).status_code == 404
+            assert browser.get(PUBLIC + "/preview.png").status_code == 404
             assert reviewer_post(browser, "snapshot", "x" * 43).status_code == 404
 
     root = tmp_path / "private"
@@ -450,6 +466,7 @@ def test_disabled_for_upload_standalone_private_and_disabled_guest(tmp_path):
     )
     with TestClient(private, base_url=ORIGIN, headers=bearer()) as account:
         assert account.get(PUBLIC).status_code == 404
+        assert account.get(PUBLIC + "/preview.png").status_code == 404
         assert account.get(endpoint.replace("/api/", "/private-api/")).status_code == 404
         assert (
             account.post(

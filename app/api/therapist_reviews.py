@@ -1,9 +1,10 @@
 from contextlib import contextmanager
+from html import escape
 from pathlib import Path
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, HTMLResponse
 from pydantic import Field
 
 from app.api.workspace_sessions import require_same_origin, workspace_services
@@ -105,9 +106,22 @@ def revoke_link(recording_id: UUID, payload: RevokeLink, request: Request) -> Pa
         )
 
 
-@reviewer_router.get("")
-def page() -> FileResponse:
-    return FileResponse(assets / "index.html", media_type="text/html", headers=security_headers)
+@reviewer_router.api_route("", methods=["GET", "HEAD"], response_class=HTMLResponse)
+def page(request: Request) -> HTMLResponse:
+    origin = str(request.app.state.settings.workspace_origin).rstrip("/")
+    review_url = escape(f"{origin}/therapist-review")
+    metadata = (
+        f'<meta property="og:url" content="{review_url}">\n'
+        f'  <meta property="og:image" content="{review_url}/preview.png">'
+    )
+    html = (assets / "index.html").read_text(encoding="utf-8")
+    html = html.replace("<!-- review preview URLs -->", metadata, 1)
+    return HTMLResponse(html, headers=security_headers)
+
+
+@reviewer_router.api_route("/preview.png", methods=["GET", "HEAD"])
+def preview_image() -> FileResponse:
+    return FileResponse(assets / "preview.png", media_type="image/png", headers=security_headers)
 
 
 @reviewer_router.get("/review.css")
