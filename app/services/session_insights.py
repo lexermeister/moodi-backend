@@ -32,9 +32,10 @@ from app.schemas.session_insights import (
 )
 from app.services.transcript_store import TranscriptStore
 
-SESSION_INSIGHTS_PROMPT_VERSION = "v0.10.3"
+SESSION_INSIGHTS_PROMPT_VERSION = "v0.11.0"
 CACHE_COMPATIBLE_PROMPT_VERSIONS = {
     SESSION_INSIGHTS_PROMPT_VERSION,
+    "v0.10.3",
     "v0.10.2",
     "v0.10.1",
     "v0.10.0",
@@ -47,6 +48,12 @@ MAX_GENERATION_ATTEMPTS = 2
 _MOTIVATION_ONLY_TODO_TITLE = re.compile(
     r"^(?:try\s+(?:to\s+)?)?(?:start(?:ing)?|get(?:ting)?\s+started)\s+(?:before|without|even\s+if)\b"
     r"|^(?:try\s+)?tak(?:e|ing)\s+(?:a|the)\s+first\s+step\b",
+    re.IGNORECASE,
+)
+_CONDITIONAL_TODO = re.compile(r"\b(?:if|unless|provided that|only when)\b", re.IGNORECASE)
+_NEXT_SESSION_BOUNDARY = re.compile(
+    r"(?:if that happens )?before (?:we (?:next meet|meet next|meet again)"
+    r"|(?:the|our|your) next (?:session|appointment|meeting))",
     re.IGNORECASE,
 )
 logger = get_logger("services.session_insights")
@@ -182,7 +189,9 @@ def _default_mood_configuration() -> RecordMoodConfiguration:
 
 
 def _with_mood_suggestion(result: SessionInsightsResult) -> SessionInsightsResult:
-    if any(isinstance(candidate, RecordMoodCandidate) for candidate in result.action_candidates):
+    if result.mood_tracking_declined or any(
+        isinstance(candidate, RecordMoodCandidate) for candidate in result.action_candidates
+    ):
         return result
     suggestion = RecordMoodCandidate(
         id=_next_candidate_id(result),
@@ -385,6 +394,7 @@ class SessionInsightsService:
                     recording_id,
                     attempt,
                 )
+            candidate = self._without_safety_flagged_actions(candidate)
             try:
                 self._validate(candidate, input_data)
             except InsightsValidationError as error:
@@ -473,6 +483,7 @@ class SessionInsightsService:
                     "candidate_id": item.id,
                     "exact_task": item.exact_task,
                     "timing": item.timing,
+                    "preserve_task_details": self._preserve_todo_details(item),
                     "evidence": [evidence[source_id] for source_id in item.source_ids],
                     "nearby_turns": context[item.id],
                 }
@@ -527,20 +538,36 @@ class SessionInsightsService:
         for item in fallbacks:
             if isinstance(item, TodoCandidate):
                 edit = by_id.get(item.id)
+                preserve_details = self._preserve_todo_details(item)
                 if edit is not None and edit.decision == "omit":
                     omitted.add(item.id)
                     continue
-                if edit is not None and any(
-                    segment["id"] == edit.behavior_source_id
-                    and self._normalize_excerpt(edit.behavior_excerpt)
-                    in self._normalize_excerpt(segment["text"])
-                    for segment in context[item.id]
+                if (
+                    item.timing
+                    and _CONDITIONAL_TODO.search(item.exact_task)
+                    and _NEXT_SESSION_BOUNDARY.fullmatch(item.timing.strip())
+                    and self._normalize_excerpt(item.timing)
+                    in self._normalize_excerpt(item.exact_task)
+                ):
+                    # The task already carries the condition's window without a separate due date.
+                    item = item.model_copy(update={"timing": None})
+                if (
+                    edit is not None
+                    and edit.decision == "keep"
+                    and any(
+                        segment["id"] == edit.behavior_source_id
+                        and self._normalize_excerpt(edit.behavior_excerpt)
+                        in self._normalize_excerpt(segment["text"])
+                        for segment in context[item.id]
+                    )
                 ):
                     item = item.model_copy(
                         update={
                             "title": edit.title.strip(),
-                            "exact_task": edit.brief.strip(),
-                            "extracted_task": item.exact_task,
+                            "exact_task": item.exact_task
+                            if preserve_details
+                            else edit.brief.strip(),
+                            "extracted_task": None if preserve_details else item.exact_task,
                             "source_ids": list(
                                 dict.fromkeys([*item.source_ids, edit.behavior_source_id])
                             ),
@@ -551,6 +578,12 @@ class SessionInsightsService:
                     continue
             kept.append(item)
         return self._rewrite_candidate_references(result, kept, omitted_ids=omitted)
+
+    @staticmethod
+    def _preserve_todo_details(candidate: TodoCandidate) -> bool:
+        return candidate.preserve_task_details or bool(
+            _CONDITIONAL_TODO.search(candidate.exact_task)
+        )
 
     @staticmethod
     def _source_version(segments: list[dict[str, str]]) -> str:
@@ -850,6 +883,32 @@ class SessionInsightsService:
         )
 
     @staticmethod
+    def _without_safety_flagged_actions(result: SessionInsightsResult) -> SessionInsightsResult:
+        flagged_ids: set[str] = set()
+        flagged_sources: list[set[str]] = []
+        for flag in result.review_flags:
+            if flag.code == "safety_sensitive_content":
+                flagged_ids.update(flag.candidate_ids)
+                flagged_sources.append(set(flag.source_ids))
+
+        omitted = {
+            item.id
+            for item in result.action_candidates
+            if item.id in flagged_ids
+            or (
+                item.source_ids
+                and any(set(item.source_ids) <= sources for sources in flagged_sources)
+            )
+        }
+        if not omitted:
+            return result
+        return SessionInsightsService._rewrite_candidate_references(
+            result,
+            [item for item in result.action_candidates if item.id not in omitted],
+            omitted_ids=omitted,
+        )
+
+    @staticmethod
     def _collapse_todos(result: SessionInsightsResult) -> SessionInsightsResult:
         task_ids = {
             SessionInsightsService._normalize_excerpt(item.exact_task): item.id
@@ -1064,7 +1123,7 @@ class SessionInsightsService:
                 model=response.model,
                 request_fingerprint=request_fingerprint,
                 generated_at=response.generated_at,
-                result=_with_mood_suggestion(result),
+                result=_with_mood_suggestion(self._without_safety_flagged_actions(result)),
             )
         except Exception as error:
             raise InsightsStorageError("Failed to load session insights") from error

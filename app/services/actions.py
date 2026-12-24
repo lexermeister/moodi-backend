@@ -184,6 +184,10 @@ class ActionService:
                         existing.disposition == "activated"
                         and (
                             request.settings.cadence != existing.action.settings.cadence
+                            or request.settings.duration_kind
+                            != existing.action.settings.duration_kind
+                            or request.settings.duration_days
+                            != existing.action.settings.duration_days
                             or request.settings.weekly_weekday
                             != existing.action.settings.weekly_weekday
                             or request.settings.preferred_check_in_time
@@ -236,7 +240,12 @@ class ActionService:
             )
             settings = RecordMoodActionSettings.model_validate(settings.model_dump())
             self._validate_reviewed_settings(candidate, settings)
-            ongoing_action = self._find_active_ongoing_action()
+            finite_plan = (
+                candidate.suggested_schedule is not None
+                and candidate.suggested_schedule.duration_days is not None
+                and settings.duration_kind == "fixed"
+            )
+            ongoing_action = None if finite_plan else self._find_active_ongoing_action()
             if ongoing_action is not None:
                 if not self._candidate_matches_action(candidate, ongoing_action):
                     raise ActionConflictError(
@@ -485,7 +494,11 @@ class ActionService:
                     action=None,
                 )
 
-            ongoing_action = self._find_active_ongoing_action()
+            finite_plan = (
+                candidate.suggested_schedule is not None
+                and candidate.suggested_schedule.duration_days is not None
+            )
+            ongoing_action = None if finite_plan else self._find_active_ongoing_action()
             if ongoing_action is None:
                 return MoodCandidateResolutionResponse(
                     recording_id=recording_id,

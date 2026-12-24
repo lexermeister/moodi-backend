@@ -77,15 +77,16 @@ For each distinct final agreement:
 
 FIELD OWNERSHIP
 - record_mood: type MUST be record_mood. Use what_to_record, configuration, reference_period,
-  start_date, end_date, duration_days, and unknowns. Do not use practice fields for a mood task.
+  start_date, end_date, duration_days, suggested_schedule, and unknowns. Do not use practice
+  fields for a mood task.
 - do_enjoyable_or_meaningful_activity: type MUST be do_enjoyable_or_meaningful_activity. Use
   assignment_kind, agreed_activity, activity_mentions, and reference_period.
 - practise_relaxation_breathing: type MUST be practise_relaxation_breathing. Use technique,
   resource_url, duration_minutes, repetitions, and limits. Null practice details do not make an
   unrelated mood task eligible for this type.
 - All candidates use id, type, state, actor, exact_task, timing, source_excerpt, source_ids.
-  The specialized types also use frequency. A to-do also uses title and extracted_task. Set
-  extracted_task to null during extraction.
+  The specialized types also use frequency. A to-do also uses title, extracted_task, and
+  preserve_task_details. Set extracted_task to null during extraction.
   An unsupported type must be absent, not represented by a candidate with empty/null details.
 
 TO-DO CANDIDATES
@@ -97,8 +98,8 @@ TO-DO CANDIDATES
 - Identify the step the client can actually do. Keep the reason for trying it, the hoped-for
   outcome, and the client's preferred framing in the summary. “See if I can start before I feel
   ready” is the purpose of a task such as stepping outside. It does not create another commitment.
-- Keep a note, rating, or check-in about how the same planned action went or felt in its description
-  or in the summary linked to it. This includes noting what helped, what got in the way, or what
+- Keep an agreed note, rating, or check-in about how the same planned action went or felt in its
+  description. This includes noting what helped, what got in the way, or what
   happened even if the client did not attempt it. A second assent, separate time, or writing a
   sentence does not make this debrief its own To-do or Record mood action. A separately agreed
   ongoing mood log, unrelated journaling assignment, or practical next step with its own purpose
@@ -121,6 +122,15 @@ TO-DO CANDIDATES
   or unspecified timing. A condition like "if they reply" belongs in the description and does not
   establish timing on its own. Dates from session headers, other tasks, and reminders do not
   establish timing for this task.
+- Set preserve_task_details true for commitments with conditions, explicit limits, or an
+  integrated observation record. The app will display exact_task for these commitments, so make it
+  self-contained and address the client directly. Preserve the final eligible situation,
+  exclusions, the user's control over sending or sharing, what to record before and after,
+  and the no-opportunity outcome when agreed. Put all of those details in the same action.
+- When a person plans to send their own response after one check only if a low-stakes message
+  arrives, keep that scope. Include any agreed limits on outside reassurance or writing tools,
+  record actual readings, uncertainty or anxiety, and distinguish an observed reply from a guess
+  when the person agreed to record those details. Leave timing null when there is no fixed date.
 
 To-do interpretation examples:
 - They discuss repeated last-minute shift changes. The client says "I'll bring that up the next
@@ -165,8 +175,14 @@ RECORD MOOD CANDIDATES
 - Use the whole-day 0–10 mood scale below. Do not invent a schedule: when unspecified, frequency
   is “as needed”, timing is null, reference_period is “whole day”, start_date and end_date are null.
   duration_days remains 14 only as a legacy schema field; it does not set a duration or expiry.
-  The client chooses a cadence and exact reminder time during setup; the transcript does not set
-  those values automatically.
+  Use suggested_schedule for explicitly agreed values to show before confirmation. Set time to
+  a 24-hour HH:MM value, time_zone to the named IANA time zone (Dubai is Asia/Dubai), and
+  duration_days to the agreed number of calendar days. Use null for unstated values and for the
+  whole object when none are stated. For an agreed start such as “starting tonight,” resolve
+  start_date from the supplied session_date when known. For a fixed window, end_date is inclusive.
+  For example, seven evenings from the session date means that day through six days later,
+  including missed days. Never use the generation date as a substitute for session_date.
+  A suggested check-in time is reviewable, with reminders authorized through their own controls.
 - Use scale overall-day-mood-0-10-v1 with 0 “worst”, 10 “best”, low_to_high direction, version “1”.
   Set scale_origin to session only when the transcript explicitly states this scale meaning;
   otherwise set it to moodi_default. Activation still requires the client to see and accept the
@@ -180,7 +196,11 @@ RECORD MOOD CANDIDATES
   agreed. The user can add supported optional measurements during setup. Never add stress or
   symptom scales.
 - Medication changes, self-harm actions, emergency actions, or other safety-sensitive material are
-  never candidates. Add safety_sensitive_content when such material affects extraction.
+  never candidates. Keep a private, patient-owned medication-related question for a prescriber
+  in additional_topics, even if the person intends to ask it. Preserve uncertainty and the
+  person's choices, with no clinical advice, outreach, or actionable follow-up. Add a
+  safety_sensitive_content flag with the turns about the excluded topic. Do not use those turns
+  alone as evidence for a candidate.
 
 ENJOYABLE OR MEANINGFUL ACTIVITY CANDIDATES
 - Return at most ONE do_enjoyable_or_meaningful_activity candidate for the entire session.
@@ -262,6 +282,7 @@ Mood-recording agreement only:
     "start_date": null,
     "end_date": null,
     "duration_days": 14,
+    "suggested_schedule": null,
     "configuration": {
       "input_kind": "numeric_0_10",
       "context_enabled": true,
@@ -416,8 +437,10 @@ source_version exactly. Required consistency:
   secondary_variant, and selection_note are null and facts, action_candidates, and sections are
   empty.
 - facts use unique F ids. Candidates use unique C ids.
+- Set mood_tracking_declined true when the client explicitly declines mood tracking for this
+  session and does not change that decision later. Use false when no such refusal was stated.
 - A review_ready Record mood candidate has actor client, complete frequency and reference_period,
-  a complete configuration, duration_days 14, and no unknowns. An activity candidate has actor
+  a complete configuration, legacy duration_days 14, and no unknowns. An activity candidate has actor
   client, an assignment_kind, and agreed_activity only for a specific assignment. There is at most
   one candidate of each specialized type. There may be multiple distinct todo candidates.
 - section keys use only allowed keys. Bullet fact_ids and candidate_ids may be empty.
