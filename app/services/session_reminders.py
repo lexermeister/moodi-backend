@@ -58,8 +58,8 @@ class SessionReminderService:
     def update(self, enabled: bool, lead_hours: int) -> SessionReminderSettings:
         with self.lock:
             current = self.load()
-            if enabled and (not self.enabled or current.appointment is None):
-                raise ActionConflictError("Set your upcoming session before enabling its reminder.")
+            if enabled and not self.enabled:
+                raise ActionConflictError("Session reminders are currently unavailable.")
             changes = {"enabled": enabled, "lead_hours": lead_hours}
             if lead_hours != current.lead_hours:
                 changes.update(id=uuid4() if current.appointment else None, published_at=None)

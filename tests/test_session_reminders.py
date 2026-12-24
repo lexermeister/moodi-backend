@@ -14,7 +14,11 @@ def test_session_preparation_reminder_respects_reschedule_category_and_start(rec
         state = client.app.state
         state.session_reminder_service.now = lambda: now
         rule = {"enabled": True, "lead_hours": 24}
-        assert client.put("/reminders/session/settings", json=rule).status_code == 409
+        configured = client.put("/reminders/session/settings", json=rule)
+        assert configured.status_code == 200
+        assert configured.json()["enabled"] and configured.json()["appointment"] is None
+        state.reminder_scheduler.tick()
+        assert client.get("/reminders").json()["session"] is None
         assert client.put("/reminders/session/appointment", json=appointment).status_code == 200
         assert client.put("/reminders/session/settings", json=rule).status_code == 200
         state.reminder_scheduler.tick()
