@@ -90,6 +90,9 @@ def confirm_plan(patient, base, draft, *, todo_details=None, skip_todo=False):
             settings = {"exact_task": candidate["exact_task"], "due_date": "2027-05-12"}
             settings.update(todo_details or {})
             skip = skip_todo
+        elif candidate["type"] == "record_mood" and not candidate["source_ids"]:
+            settings = None
+            skip = True
         else:
             settings = {
                 key: candidate[key]
