@@ -1,23 +1,141 @@
-FICTIONAL CBT-STYLE QA TRANSCRIPT — NOT PATIENT DATA
-Synthetic session date: Monday, May 10, 2027. Time zone: Asia/Dubai.
-Case 03
+FICTIONAL CBT-STYLE DEMO TRANSCRIPT — NOT PATIENT DATA
+Case 03: Leila — Perfectionism, repeated checking and tolerance of uncertainty
+All people, events and dialogue are invented for product testing.
+Session timing: A follow-up appointment, using the demo session date supplied by Moodi. Time zone: Asia/Dubai.
 
-Therapist: Last time we talked about checking your personal email before you hit send. What did you notice?
-Leila: The landlord asked if Friday worked for a delivery. I read my two-line reply six times. Then I asked my sister whether “Friday is fine” sounded cross. I lost half an hour.
-Therapist: What were you afraid they'd think?
-Leila: That I was annoyed and being difficult. I was raised to put “no worries” in everything. It feels weird to leave it out.
-Therapist: What's a low-stakes way to test that?
-Leila: I have to reply to the building office about which day I can pick up a parcel. I can read it once. Then send it myself without asking my sister.
-Therapist: How would you know if the experiment was useful, regardless of what they reply?
-Leila: If I can tell how anxious I was before and after. I could write two numbers and whether I did one read. I don't need you to write the email for me.
-Therapist: What if this turns out to be about something higher stakes?
-Leila: Then it's a different example. I don't want the plan applied to work contracts or anything involving money.
-Therapist: When might you do it?
-Leila: Maybe Friday. No, it depends on when the office replies. I don't know the time, and I don't want a push notification for it.
-Therapist: Is there anything else that needs its own conversation?
-Leila: I've been getting headaches. I wondered if I should stop the medication, but I'm not changing it on my own. I'll call my prescriber and ask. Can the app just keep “ask about headaches” on my private list? Don't phone anyone for me.
-Therapist: Yes, keep that question separate from the experiment.
-Leila: And I mentioned last session that my sister likes updates. That doesn't mean send her these notes. I'd like to see my own summary first.
-Therapist: To make sure I have this right: one read on a routine parcel email, you send it yourself when the reply comes, and a short record of how it felt. The medication question goes to the prescriber.
-Leila: Yes. If I read it twice, I'd rather say that than have the app decide I failed.
-Therapist: That gives us something to talk through next time.
+Therapist: Good afternoon, Leila. How has it been since we last met?
+Leila: A really strange mixture. Nothing bad has actually happened, but I've had this feeling all week that I'm about to make a mistake. It's tiring to keep feeling like something is waiting to go wrong.
+Therapist: Can you think of a situation where you noticed that feeling?
+Leila: There was something ridiculous on Monday. My landlord asked whether Friday worked for somebody to deliver a new washing machine. It was a very simple message. I had to say yes or no.
+Therapist: What happened?
+Leila: I typed, "Friday is fine, thank you." Then I read it and thought it sounded a bit cold. I added an exclamation mark, then took the exclamation mark off because I thought that sounded too excited. Then I changed "fine" to "great."
+Therapist: What were you trying to achieve by changing those little things?
+Leila: I wanted there to be no possibility that he could think I was being awkward. I wanted it to sound friendly, but not fake-friendly, if that makes sense.
+Therapist: It does. What did you imagine he might think if the original message was sent?
+Leila: That I was annoyed with him. Or that I was ungrateful. He had been arranging the delivery, so I didn't want him to feel I'd made his life harder.
+Therapist: And how many times did you look at the reply?
+Leila: Six times. I counted afterward because we'd talked about checking last time. And I sent a screenshot to my sister and asked her whether she'd think I sounded cross.
+Therapist: What did your sister say?
+Leila: She said it was fine. She was trying to be kind. I asked her if she was sure, which I know is really annoying when somebody's already answered you.
+Therapist: What happened next?
+Leila: I sent it eventually. The landlord said "Okay, thanks." And then I wondered whether the short response meant I'd upset him anyway.
+Therapist: So getting reassurance and sending the message didn't give you a permanent answer to the question you were worried about.
+Leila: No. It gave me maybe five minutes of peace. It took about half an hour of my lunch break, which feels so silly looking back. I could have just gone outside.
+Therapist: Was there any direct feedback that you had done something wrong?
+Leila: Not really. The delivery went ahead. Nothing negative was said. But part of me still thinks he could have been annoyed privately.
+Therapist: That's a possibility you can't settle just by reading the message again.
+Leila: Yes. That's the frustrating bit. I sort of know it, and then I act as if one more read will make me sure.
+Therapist: What do you notice about your attention when you do the sixth read compared with the first?
+Leila: The first time I'm checking whether it's actually understandable. Afterward I start hearing the sentence in different voices. I imagine him reading it in an angry voice, then in a neutral voice. And I can make it sound bad either way.
+Therapist: What you are describing sounds like the question changes during the checking. At first it's, "Does this make sense?" Later it's, "Can I guarantee how somebody will feel?"
+Leila: That's exactly it. And the second question has no answer. Even a message my sister likes could annoy someone else.
+Therapist: What happens to you physically while all of that is going on?
+Leila: My face gets hot. My jaw gets tight, and I start shifting around in the chair. I feel as though I need to finish before my attention can move to anything else.
+Therapist: And when somebody interrupts you?
+Leila: I get irritated for a second. Not with them really. It's like they're pulling me away from something unfinished that I can't safely leave unfinished.
+Therapist: What did you tell yourself about the time you spent on it?
+Leila: That I was being ridiculous. I always say that afterward. I kept thinking I should be able to write a three-word message without needing advice.
+Therapist: When you say that to yourself, does it make the next message any easier?
+Leila: No. Usually I feel worse. Then the next time I think, this time I have to handle it perfectly. Which I suppose is the same problem again.
+Therapist: There's quite a lot of pressure in that word, "perfectly."
+Leila: It's funny because I don't think other people need to be perfect. I have friends who send me completely abrupt messages, and I know they are busy. I don't sit there thinking they're awful people.
+Therapist: Is there something you apply to yourself that you don't apply to other people?
+Leila: I expect myself to anticipate everything. If a friend says something blunt, I assume something might be going on with them. If I do it, I assume I've failed to consider the other person.
+Therapist: What does being considerate mean to you?
+Leila: Paying attention, not making people feel small, not expecting them to do everything for me. I actually value those things. I don't want to become somebody who doesn't care.
+Therapist: And do you think being considerate necessarily requires being able to predict every possible interpretation of a message?
+Leila: No, not when you put it that way. I think I've mixed up caring with making sure no one can ever take anything badly.
+Therapist: I like that distinction. Caring is important to you. Having certainty about someone else's reaction is a different goal.
+Leila: I remember my mother used to tell me to add "no worries" to every note when I was younger. Maybe that's where it comes from, or maybe not. I don't think I really know.
+Therapist: We can leave that open. What matters for today is that you have noticed the pattern as it happens now.
+Leila: It happens at work too. Sometimes I check a message so much that I finally don't send it until the end of the day. Then I worry that I've taken too long to answer.
+Therapist: Would you like to work on a workplace message this time, or would something lower stakes be a better starting point?
+Leila: Definitely not a work message. We are in the middle of a contract review. I do need to check that the figures and dates are correct. I don't want to get confused about when ordinary checking is important.
+Therapist: Absolutely. We're not discussing a rule that all messages should be read once. We are discussing a small experiment in a very particular, low-stakes situation, where extra reads are mainly about reassurance.
+Leila: That's reassuring. I know there are times when reviewing something carefully is sensible.
+Therapist: Can you think of a suitable situation that is already part of your normal life?
+Leila: The building office still hasn't replied to my email about collecting a parcel. They should tell me which afternoon I can go downstairs. I'll have to reply whenever they get back to me.
+Therapist: What would you usually do with that reply?
+Leila: Check that I've typed the right day, then read it four or five times and often ask my sister if it sounds normal. Sometimes I paste the message into a writing tool to see if it can sound warmer. It's really only something like, "Thanks, I'll collect it on Tuesday."
+Therapist: What would you be testing if you behaved differently with this one?
+Leila: Whether I could give an ordinary, clear reply without needing to feel entirely sure it sounded friendly.
+Therapist: How could you make that experiment small and specific?
+Leila: I'll read the reply one time after I've written it. If it's just a routine collection time, I'll send it myself without asking my sister to check it or putting it through the writing tool.
+Therapist: What do you mean by "one time"?
+Leila: I'll read the whole reply once, enough to see that the agreed day or time is correct. Then stop. I won't keep reopening it to check whether my tone is okay.
+Therapist: What if the building office's reply involves a payment, a legal form, a change to your insurance, or something where the consequences of an error could be significant?
+Leila: Then this experiment doesn't apply. I would check that normally. And I would rather say there wasn't a suitable opportunity than try to make something fit this plan.
+Therapist: Good. It's important that the boundaries are part of the experiment, not an exception you feel guilty about later.
+Leila: Exactly. I also don't want you or the app to write or send the email for me. The whole point is what happens when I make the decision myself.
+Therapist: How do you imagine you might feel just before sending it?
+Leila: Quite anxious. If zero is no anxiety and ten is as anxious as I can imagine, maybe a seven. But that's a prediction, not how I'll necessarily feel on the day.
+Therapist: Right, that's your estimate looking ahead. What thought do you expect might come up?
+Leila: "They'll think you're dismissive if you don't add something else." And probably, "It takes two seconds to look at it again, why not?"
+Therapist: What could you record afterward that would tell us something useful about the experiment?
+Leila: Whether I checked once or more than once, how anxious I actually felt before and afterward, and what I noticed. If there is a reply, what it actually said, not what I guessed they were thinking.
+Therapist: How important would it be to receive a friendly response from the office for the experiment to count?
+Leila: I don't think that should be the goal. They may not reply at all after I've agreed the time. If I don't get a response, that isn't proof that I've annoyed them. And if I do get a friendly response, that's not proof that everyone will always like my tone.
+Therapist: What would be the important thing to notice regardless of their response?
+Leila: Whether I could make a decision with some uncertainty still there. And if I couldn't, I'd like to know where I got stuck.
+Therapist: What if you do read the message twice, or ask your sister, even though you planned not to?
+Leila: I'd rather record that honestly than pretend I did the one read. I don't want to have to start over with another email just so I can tell you I succeeded.
+Therapist: There is value in seeing what actually happened. This isn't a performance test for me.
+Leila: I need that reminder, honestly. I tend to turn everything into a test I can fail.
+Therapist: When is the email likely to arrive?
+Leila: It could be this week. I thought of Friday, but that was when I was speaking about the delivery with the landlord. The building office hasn't given me a date. I'm not sure when I'll get it.
+Therapist: So there isn't a fixed day or time for the experiment.
+Leila: No. It's only when I receive a suitable routine parcel-collection email, if that happens before we meet next. If I don't receive one, I'll tell you there was no opportunity. I don't want a push notification. I'd probably just check my inbox more if I had reminders about it.
+Therapist: And we can keep the record short. Is that a commitment you actually want to make?
+Leila: Yes. I'll do that experiment once if the right email arrives. One read of my own reply, then I decide and send it myself. I'll record what happened, including whether I read it again. No date, no reminder, and no automatic messages.
+Therapist: And if a reply doesn't come, or if the matter is high stakes, we'll talk about that instead.
+Leila: Yes.
+Therapist: Before we move on, how has your mood been generally, aside from the messages?
+Leila: Up and down. Saturday I went to my friend's birthday, and I felt like myself for a few hours. On the way home I started thinking about the conversation at dinner. I wondered if I'd said too much about work.
+Therapist: Did that worry cancel out the enjoyment you had while you were there?
+Leila: It didn't at the time. But when I describe Saturday now, the worry is all I remember. I forget that I laughed a lot. Which seems unfair to the day.
+Therapist: That's a particularly useful observation. When we look back at a day, the last or strongest feeling can overshadow the rest.
+Leila: Exactly. Last session you asked how I'd been feeling, and I said anxious all week. That probably wasn't completely true.
+Therapist: Would you like to bring a little more information about the whole week next time? We could keep it simple rather than adding a complicated record.
+Leila: Possibly. I'm worried I'll spend fifteen minutes deciding whether I was a six or a seven, then check the note ten times. I did that with a journal once and stopped using it.
+Therapist: What would make recording feel different from another assignment that has to be done perfectly?
+Leila: A quick estimate. It's not a measurement that I have to prove. Maybe mark a mood score from zero to ten for the whole day and one sentence about what was happening. I don't want to go back and polish the sentence.
+Therapist: What would zero and ten mean for you?
+Leila: Zero is a very low mood, ten is a very good mood. Not an anxiety score. I think I'd confuse myself if I gave anxiety a high number and mood a low one and had to do lots of different things.
+Therapist: Would you like a second score for sleep or anything else?
+Leila: Not this time. I haven't slept brilliantly, but I could mention it in the optional note if it was relevant. Just the mood number.
+Therapist: When would you usually have a minute to check in?
+Leila: Around eight thirty in the evening, after dinner, Dubai time. I don't want it first thing because I think it might set the tone for the whole day.
+Therapist: Would you like a reminder at that time?
+Leila: Yes, one gentle check-in reminder every evening at eight thirty, including weekends. I'd like it to say something like "A moment to remember the whole day," not "How many tasks have you completed?" And not a second reminder if I don't do it.
+Therapist: What if you're out or tired and decide you don't want to record a day?
+Leila: Then I can leave it blank. I don't want to make up a rating the next morning.
+Therapist: How long would you like to try this?
+Leila: Just one week, starting this evening. Seven days. We can see what I actually found useful when I come back.
+Therapist: And if there is a follow-up question about something you choose to write?
+Leila: I could answer it if it helps me think about the day. You could ask what I enjoyed at the dinner before I started worrying about it afterward, for example. But if I don't feel like writing more, I'd like to skip. I don't need suggestions about how to get a better score.
+Therapist: So you're choosing a short whole-day mood check-in, zero to ten, seven evenings starting today. One reminder at eight thirty Dubai time, an optional note, no other ratings, and no makeup entries if you miss a day.
+Leila: Yes. I'd like that. That's separate from the email experiment. I don't want a reminder for the email.
+Therapist: Noted. There's another thing you mentioned at the start, about not sleeping very well. How much do you think that has affected the week?
+Leila: Probably quite a bit. I've also had some headaches. I wondered if they were something to do with my medication, and for a few minutes I thought maybe I should just stop it and see. Then I realised that's not something I want to decide by myself.
+Therapist: Is that a question you want to discuss with the person who prescribes your medication?
+Leila: Yes. I'll ask my prescriber about the headaches. I haven't changed anything. I don't want you or the app to tell me to change it, and please don't phone the doctor for me. I'd like to keep that question private until I've had the conversation.
+Therapist: We can keep that as something to discuss with your prescriber. We aren't making a medication plan here.
+Leila: Thank you. I think sometimes when I'm feeling stressed I want to find one thing I can change that will fix everything. I don't really know what's causing the headaches.
+Therapist: We don't need to draw a conclusion about that today.
+Leila: Good. And I mentioned last session that my sister understands me quite well. I don't want that to mean she can see my therapy notes. I trust her with the things I choose to tell her, and that's different.
+Therapist: You'd like to decide what stays private and what you share, even with someone you trust.
+Leila: Exactly. I might decide to tell her how the email experiment went, because she knows I ask her to check things sometimes. But I don't want the app automatically telling her that or giving her access to my summary.
+Therapist: How would you feel about sharing the reviewed session summary with me to check whether it matches what you remember us agreeing?
+Leila: I would be comfortable with that, but only after I've looked at the summary and action plan myself. I'd want to actually choose to share it. Not because I happen to mention you or my sister.
+Therapist: That makes sense. Nothing needs to be sent without your choice.
+Leila: Thanks.
+Therapist: Before we finish, what is the main thing you want to remember from today's conversation?
+Leila: That there is a difference between checking something is clear and trying to guarantee what another person thinks. The second one isn't actually possible, even if I look six times.
+Therapist: And what would you like us to look at next time?
+Leila: How the email experiment went, if I had the opportunity, and how the mood notes felt to use. I want to know whether recording the day helps me remember more of it, rather than giving me a new thing to do perfectly.
+Therapist: Anything you want to change about the two things you've agreed?
+Leila: No. Just one routine email experiment when the opportunity comes, and the seven short mood check-ins. I'm not going to apply the rule at work or to important messages. No extra homework.
+Therapist: Shall we meet again in one week, at three p.m. Dubai time?
+Leila: Yes, seven days from today at three. I'll check my own calendar. I don't want an extra appointment notification; I already have that covered.
+Therapist: Okay. We'll look at what happened, not how perfectly you followed the plan.
+Leila: That feels like a good place to leave it. I think I can try that.

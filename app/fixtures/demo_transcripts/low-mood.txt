@@ -1,27 +1,128 @@
-FICTIONAL CBT-STYLE QA TRANSCRIPT — NOT PATIENT DATA
-Synthetic session date: Monday, May 10, 2027. Time zone: Asia/Dubai.
-Case 01
+FICTIONAL CBT-STYLE DEMO TRANSCRIPT — NOT PATIENT DATA
+Case 01: Maya — Low mood, work pressure and behavioral activation
+All people, events and dialogue below are invented for product testing.
+Session timing: A follow-up appointment, using the demo session date supplied by Moodi. Time zone: Asia/Dubai.
 
-Therapist: Before we start, how did last week's plan go? You were going to try eating lunch away from your desk.
-Maya: Once. Wednesday. I went downstairs and sat outside for maybe twelve minutes. Then Thursday I had the same idea and ate crackers at my laptop instead.
-Therapist: What was different on Wednesday?
-Maya: I had already put my shoes on to get a package. I didn't have to decide from scratch. I was still pretty flat afterward. It wasn't magic. I just felt a little less stuck.
-Therapist: Would it be useful to look at what made starting possible?
-Maya: Yes. I've been treating the feeling as a signal to wait. I tell myself I'll do something when I have enough energy. Then I get home and haven't changed rooms all day.
-Therapist: What would be a small experiment rather than a test you could fail?
-Maya: I could walk around the block on Tuesday and Thursday, after I close the laptop. Ten minutes, maybe.
-Therapist: How does that sound on a day when you're exhausted?
-Maya: Honestly, like another thing I won't do. Could it be five minutes? And just Tuesday for now. If I stop at the lobby that's still something I can write down.
-Therapist: What are you hoping to find out?
-Maya: Whether I can start before I feel ready. Please use those words. When something says “go for a walk,” my brain files it with exercise guilt.
-Therapist: When do you normally close the laptop?
-Maya: Six thirty. Actually Tuesday I'm on a late call. Make that 7:15 p.m. Just one reminder. No Thursday reminder.
-Therapist: Could you note what happened afterward, even if you don't go?
-Maya: Yes. Just a sentence: what I did and what got in the way. I don't want another reminder for the note.
-Therapist: Earlier you mentioned a coworker. Do you want to ask her to join?
-Maya: Not this week. Please keep this one private. I'll decide before next session what I want to bring up.
-Therapist: Let me check: five minutes, just Tuesday, lobby counts as a shorter attempt, one reminder at 7:15, and a short note even if you skip.
-Maya: That's it. Also, the lunch thing was last week. I'm not carrying it forward as homework.
-Therapist: Good. Next time we can look at what helped you get started or what made it difficult.
-Maya: Can we not use “did you stick to it?” next time? I shut down a bit when it sounds like that.
-Therapist: Yes. We'll ask what you noticed.
+Therapist: Good to see you, Maya. Before we get into anything, how are you arriving today?
+Maya: Tired. I nearly cancelled this morning, actually. I had a call at eight and another one just before this. Then I thought if I cancelled I'd probably spend the hour answering emails anyway.
+Therapist: I'm glad you made it. Was it the tiredness that made you think about cancelling, or something else?
+Maya: A bit of both. I don't know what to say when you ask how my week was. I have this sense that it's been a bad week, but if you ask me what happened on Tuesday, I genuinely can't tell you. The days blend together.
+Therapist: Let's slow it down. Is there a moment you remember, even if it's not particularly dramatic?
+Maya: Wednesday evening. I finished work, closed my laptop, and stayed sitting there. My dinner was in the fridge. I was hungry, but I couldn't get myself up. Then I opened my laptop again and started working on something I didn't actually have to finish.
+Therapist: What was running through your mind at that point?
+Maya: That I'd wasted the day. That everybody else was getting on with their lives and I wasn't. Which is ridiculous, because I'd been working all day.
+Therapist: Does it feel ridiculous now, or did it feel true then?
+Maya: Oh, then it felt completely true. I had answered about forty messages, but I hadn't done the one thing I'd planned for myself. I needed to pick up groceries and I didn't even manage that.
+Therapist: What did you notice in your body at the time?
+Maya: Heavy. Like my legs belonged to someone else. My shoulders were up around my ears. I wasn't crying or anything. Just very flat.
+Therapist: And what happened after you opened the laptop again?
+Maya: I felt useful for about twenty minutes. Someone thanked me for sending a document. Then the message thread went quiet and I was back to feeling awful. I ordered food and watched something I don't remember.
+Therapist: It sounds like there was a little moment of relief when you got that response from work.
+Maya: Yes. That's probably part of it. I know how to do my job. I know what good looks like there. If I do something and someone says thanks, at least I can tell that I've done something.
+Therapist: Whereas the things you do for yourself don't necessarily give you that immediate feedback.
+Maya: Exactly. I went to the gym a couple of times last month, and I kept thinking, I've gone and I still feel miserable. What's the point?
+Therapist: That's an important distinction. You were looking for a change in how you felt straight away, and when it didn't happen you wondered whether the effort counted.
+Maya: Yes. It's like I need to feel better in order to do something that's meant to help me feel better.
+Therapist: Does that remind you of anything we've talked about before?
+Maya: The thing about waiting until I feel ready? I remember it now because you're saying it. I didn't remember it on Wednesday.
+Therapist: Right. Last time you described feeling that starting depended on motivation arriving first. We wanted to see whether there were moments when you could start a small thing before you felt motivated. How did the lunch experiment go?
+Maya: Oh. I did it once.
+Therapist: Tell me about the once.
+Maya: It was Wednesday lunchtime, actually. I had to collect a parcel downstairs. I bought a sandwich and sat outside for about twelve minutes. There were a few people talking on the bench next to me. I didn't talk to them, I just sat there.
+Therapist: What was different from your usual lunch?
+Maya: I could see the sky. I wasn't staring at the same screen. I came back upstairs and thought, okay, at least I've had a little break.
+Therapist: Did it change your mood?
+Maya: A bit, but not in the way I expected. I didn't suddenly feel happy. I just felt less stuck. For a while.
+Therapist: That's worth recording accurately, isn't it? It was a small difference, not a cure.
+Maya: Yes. On Thursday I thought I'd do it again, but I had a meeting run over and by the time I got hungry I just ate crackers at my desk. Then I felt bad for not doing it. I didn't write anything down.
+Therapist: What would you have written if it had been a record rather than a test?
+Maya: That I was hungry and rushed, and didn't have anything prepared. That would have been more useful than just, I failed.
+Therapist: So there was information in both days.
+Maya: I guess. It's hard to see it like that when I'm in it.
+Therapist: Can we explore the difference between a commitment that's useful and one that becomes another thing to judge yourself about?
+Maya: Please. I already have a to-do list that's basically my entire screen. If I go home with ten therapy tasks, it's just another list I'm going to avoid.
+Therapist: Let's keep any new commitments small. We can also choose things that tell us something, rather than things you have to succeed at.
+Maya: That sounds better. I think in theory I want to walk after work. Even five minutes outside would be better than spending the entire day in my apartment. I don't want a huge fitness goal.
+Therapist: What makes the idea difficult when you actually finish work?
+Maya: There's always one more message. And when I do finally stop, I'm exhausted. If I sit on the sofa, that's it. I won't move. The day I went downstairs for the parcel, I was already wearing shoes, so I didn't have to make a decision from scratch.
+Therapist: What would a small version of a walk look like, taking that into account?
+Maya: I could go down to the lobby and out onto the street. Maybe around the block. Ten minutes, on Tuesday and Thursday?
+Therapist: Is that a realistic amount on an evening when you're tired?
+Maya: Actually, hearing myself say twice a week makes me want to back out. Can we make it just once for now? Five minutes. The second evening after today's session. I have fewer calls then.
+Therapist: What if you only get as far as the lobby?
+Maya: I'd still like to count it as an attempt. I don't want it counted as the whole walk, but I want to be able to say that's where I stopped.
+Therapist: Good. And what would you be trying to learn?
+Maya: Whether I can start before I feel ready. That's the thing I want to remember. If I just see a notification saying go for a walk, I'll think about exercise and all the things I'm not doing.
+Therapist: Would you want a reminder with that context?
+Maya: Yes. At seven fifteen in the evening, Dubai time, on that second evening after today. By then the last call should be over. Just once, though. I don't want a recurring walking reminder until I've tried it.
+Therapist: And afterward, what would you want to remember for our next session?
+Maya: What I actually did, how long it was, whether it was difficult to start, and how I felt afterward. If I skip it, I'd still like to be able to say why. I'd rather not get a second reminder to fill in another form.
+Therapist: Okay. You're agreeing to one five-minute walk, on the second evening after today, and one reminder at seven fifteen. The aim is to see whether you can start before you feel ready. You'll have room to record a shorter attempt or a skipped attempt, rather than being judged on it.
+Maya: Yes, that's exactly it.
+Therapist: I also hear that remembering how the week felt is difficult. You said the days blend together. What would be useful information to have when we meet again?
+Maya: Maybe just knowing which days were particularly bad. I keep coming in and saying everything was bad, but Wednesday was a bit better and I completely forgot about that until we started talking.
+Therapist: Would you be interested in making a brief record of mood during the week, so that we're comparing what you actually noticed at the time, rather than asking you to reconstruct it later?
+Maya: Yes. As long as it's short. I tried one mood app where I had to choose from about twenty emotions and write a paragraph. I lasted two days.
+Therapist: What would be manageable?
+Maya: A number and maybe a short note. I think a zero-to-ten scale would be fine. Zero for a very low mood, ten for feeling very good. And it should be about the whole day, not just how I feel when my phone buzzes.
+Therapist: Is there anything else that you think would help us understand the pattern?
+Maya: Energy, actually. I keep saying my mood is low but sometimes I don't know whether I'm sad or just exhausted. Could I record my energy on a zero-to-ten scale as well? Zero means completely drained and ten means very energetic.
+Therapist: That sounds like something you want to observe. We don't need to add every possible measure.
+Maya: Right. I thought about sleep too, because I wake up at three sometimes, but let's not add a separate sleep score. I can mention it in my notes on days when it's relevant. Same with motivation. Too many numbers.
+Therapist: When would a check-in fit into your day?
+Maya: Around nine at night. I usually sit down after dinner then.
+Therapist: Would you want that every day, or just when it has been a difficult day?
+Maya: Every evening, including weekends, please. I want to see the ordinary days as well. Let's start tonight and do it for two weeks, until our next appointment.
+Therapist: And a reminder?
+Maya: One reminder at nine p.m., Dubai time, every evening. Something that reminds me why we're doing it, not just that I have an incomplete task. It's so I don't have to rely on my memory when I come back here.
+Therapist: When you make a note, what kinds of things might be useful to you?
+Maya: What happened, how I interpreted it, and what I did. Not a huge journal. For example, on Wednesday I could have written that I thought I'd wasted the day, went outside for lunch anyway, and came back feeling a bit less stuck. I don't want the app telling me what I should feel or what my score ought to be.
+Therapist: Would you like an optional follow-up question if there is something in your note you want to explore?
+Maya: Yes, if it has to do with what I said. If I already told you I was tired because I stayed up working, please don't ask me again why I was tired. Maybe ask what was going on when I decided to open the laptop again. Or what helped me take the lunch break. I want the option to skip if I don't have time.
+Therapist: Let's confirm: each evening for the next two weeks, record your whole day's mood from zero to ten, your energy from zero to ten, and a short note if you have something useful to say. A reminder at nine p.m. Dubai time; sleep and motivation aren't additional scores this time.
+Maya: Yes. That sounds doable.
+Therapist: Earlier, you mentioned your shoulders and the feeling of being wound up. Does that happen only at the end of the day?
+Maya: It happens in the morning too. Before the first meeting. Sometimes before I've even opened my inbox. I feel my chest get tight and I start rushing, as if something's already gone wrong.
+Therapist: What do you usually do at that moment?
+Maya: I check my phone. I think knowing what's waiting will calm me down. Sometimes it does, and sometimes it means I'm tense before I've even eaten.
+Therapist: Would it be useful to try the short breathing exercise we discussed last time, here together, before deciding whether it has a place in your week?
+Maya: Okay. I don't love the ones that tell me to hold my breath for ages. I get more worried about doing it wrong.
+Therapist: We don't have to do that. Let's keep the breathing comfortable, without holding or forcing it. Let your feet rest on the floor. Notice your breath at its usual pace for a moment. If it's comfortable, allow the out-breath to be a little longer. We can stop at any point. How tense do you feel right now, from zero, not tense, to ten, very tense?
+Maya: About a seven, actually. I didn't realise until you asked.
+Therapist: All right. Take your time. Nothing needs to happen.
+Maya: Okay.
+Therapist: How is that feeling now?
+Maya: A little less tight in my shoulders. Maybe a five. My mind is still going through the things I have to do, though.
+Therapist: That's okay. We aren't trying to empty your mind. You're noticing what changed and what didn't.
+Maya: It was easier than I thought. I didn't have to get the breathing exactly right.
+Therapist: Would you want to try that independently, or would you rather leave it as something we did here?
+Maya: I'd like to try it on the next three work mornings. After breakfast, before I open my work inbox. Two minutes, no breath-holding. If it's uncomfortable I'll stop. I don't want another notification for this; I'll tie it to breakfast.
+Therapist: What would you want to track about it?
+Maya: Whether I actually did it, how long, and my tension before and afterward if I remember. Zero to ten, like just now. A note if something stands out. Sometimes I might stop early, so that should be okay to record too.
+Therapist: So a comfortable two-minute breathing practice on the next three work mornings, after breakfast and before opening your work inbox. No reminder. The ratings are useful but optional.
+Maya: Yes, I want to try that.
+Therapist: There's another thing we haven't quite come back to: the work messages you feel you have to respond to. You mentioned starting work again because you felt you'd wasted the day.
+Maya: I think I say yes to everything because I don't want people to think I'm not delivering. Yesterday someone asked if I could do an analysis that wasn't urgent. I said I would do it that evening. Then later I was angry with them, even though they hadn't asked me to do it that evening.
+Therapist: What might have happened if you had asked about the deadline before saying yes?
+Maya: They probably would have said tomorrow, or next week. But in the moment, I just said yes. I didn't even think.
+Therapist: Would you like to practise asking about a deadline as part of the plan this week, or just notice when that situation comes up first?
+Maya: I don't think I'm ready to change how I respond yet. I'd like to notice it first. Could I write down one specific example of a work request where I agreed before checking whether it was urgent? Just what the request was, how I responded, and what I might have asked instead.
+Therapist: That would give us a concrete example to discuss without deciding in advance how you must respond.
+Maya: Yes. I'll write it in my private notes within three days of today, by eight p.m. on that third day. Can that be one separate to-do? A quiet reminder at seven thirty that evening would help, but please keep the work details out of the notification. No one at work needs to see it.
+Therapist: Are you agreeing to write one example, not necessarily to send a message or change anything at work yet?
+Maya: Yes. One example. I'm not committing to confronting anybody or sending an email. I'll decide what I want to discuss here.
+Therapist: Before we finish, I'd like to check that this still feels manageable. We have several different things, but they are all very small. Is there anything you'd prefer to drop?
+Maya: The lunch experiment. I know we talked about it from last week, but I don't want to carry it forward as another assignment. And I thought about asking my colleague to join the walk, but I'd rather try it on my own this time.
+Therapist: Okay. We can leave those out. The four things you chose today are the mood and energy record, the one short walk, the short breathing practice, and the work-request example. The point is to understand what helps, not to score you on how well you did.
+Maya: It feels manageable when you say it like that. I think what makes me nervous is that I'll leave and forget why any of it matters.
+Therapist: What would you most want to carry out of this session, beyond the action list?
+Maya: That starting doesn't have to wait until I feel ready. That I can have an okay moment in a difficult day. And that not doing something can tell us what got in the way. It doesn't have to mean I failed.
+Therapist: That's a good summary of what you've said. At our next appointment, let's look at the mood and energy records if you have them, see what you noticed about starting the walk and the breathing practice, and use the work example to explore how you decide when to say yes.
+Maya: Yes. I'd like to look at the records instead of guessing how the week was. And can we talk about the difference between a genuinely urgent request and something I just treat as urgent? I think that's going to be important.
+Therapist: Absolutely. We'll meet again in two weeks, at four p.m. Dubai time. We can review the plan together then and decide whether to continue or change anything. Is that time still good for you?
+Maya: Yes, two weeks from today at four. I'll confirm it in my calendar. Could I get a reminder at seven in the evening the day before so I can look through my notes? Just one reminder, please.
+Therapist: One last thing. If you wanted to share a summary of today's session with me before then, you could review it first and decide whether you want me to check it. There's no need to share it with anyone else.
+Maya: Yes. I want to see the summary and actions myself first. I'd be comfortable sharing that version with you to check that it matches what we agreed. I don't want it sent automatically.
+Therapist: Understood. You can choose whether to share it.
+Maya: Okay. Thank you. I'm still tired, but I feel like I know what I'm trying to do now.
+Therapist: That's enough for today.

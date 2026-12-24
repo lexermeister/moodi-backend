@@ -1,27 +1,145 @@
-FICTIONAL CBT-STYLE QA TRANSCRIPT — NOT PATIENT DATA
-Synthetic session date: Monday, May 10, 2027. Time zone: Asia/Dubai.
-Case 02
+FICTIONAL CBT-STYLE DEMO TRANSCRIPT — NOT PATIENT DATA
+Case 02: Ravi — Social anxiety and a behavioral experiment at work
+All people, events and dialogue are invented for product testing.
+Session timing uses the demo session date in Asia/Dubai.
 
-Therapist: Did you get a chance to look at the thought record?
-Ravi: I opened it on the train, saw six boxes, and closed it. It felt like I needed to do it properly or not at all.
-Therapist: What was going on when you opened it?
-Ravi: My manager had asked for comments on the rollout. I had one, but I could hear myself sounding stupid before I'd said a word.
-Therapist: What did you predict would happen?
-Ravi: Someone would point out that the answer was obvious. Maybe 80 percent. I know that number sounds dramatic.
-Therapist: It gives us something to compare. What happened in the meeting?
-Ravi: I waited, then wrote the question in the chat. My colleague answered “good catch.” I thought she was being polite. I didn't write that bit down.
-Therapist: What's a small version of trying it aloud?
-Ravi: In Wednesday's team sync, I can ask one clarification question. Not lead a whole agenda item. If there's a genuine question, I can ask near the start instead of waiting for the perfect gap.
-Therapist: What if there isn't a genuine question or the meeting gets canceled?
-Ravi: I'll mark it as no opportunity. I don't want it to show up as failed. If it moves, I'll pick a new reminder time myself.
-Therapist: What would you put in a simpler record?
-Ravi: My prediction, what somebody actually said or did, and the percent afterward. Three lines. I can do it right after.
-Therapist: Should there be a reminder before the meeting?
-Ravi: Wednesday at nine forty-five, please. The meeting is ten. Actually my calendar says ten-thirty this week. Make the reminder ten-fifteen. It should say “test the prediction,” not “social anxiety.”
-Therapist: You also considered telling your manager what you're working on.
-Ravi: No. I might draft a Teams message asking for the agenda in advance, but don't send anything. I'll decide on the draft myself.
-Therapist: Is drafting it part of the plan or just something you're considering?
-Ravi: I'd like to draft it tonight. No reminder for that, and no detail about therapy in it. I might not use it at all.
-Therapist: Okay. Anything we shouldn't assume?
-Ravi: Yes, don't assume a polite reaction means they liked what I said. I want to write down what actually happened.
-Therapist: Next time we'll look at the observation, not try to decide what everyone was thinking.
+Therapist: Good to see you, Ravi. I know we finished quite quickly last time. How has the week been?
+Ravi: A bit of a mess. Nothing major actually happened, which is probably what makes it embarrassing to talk about. I just spent a lot of time worrying about things.
+Therapist: What sort of things?
+Ravi: Conversations mostly. Work in particular. I have these long internal arguments with people who haven't said anything to me.
+Therapist: Can you think of one that was especially noticeable?
+Ravi: There was a meeting about the rollout. My manager asked for comments on the timeline. I had noticed a possible dependency and wanted to ask when the other team needed our answer. But I just looked at the little box showing my own face on Teams and thought, don't say it.
+Therapist: What did you think might happen if you did?
+Ravi: Someone would tell me we'd already covered it. Or everybody would go silent and I'd know I had asked something incredibly obvious. The more I imagined it, the less I could actually listen to what people were saying.
+Therapist: So rather than not having a question, you were trying to work out whether it was safe to ask it.
+Ravi: Exactly. There's something about asking a question that feels like exposing myself. Like I'm broadcasting that I haven't understood.
+Therapist: When did you notice that starting?
+Ravi: Before the meeting, honestly. On the train I looked at the calendar invitation and saw who was attending. There's a particular colleague who always sounds very sure of herself. I read the agenda three times. Then I remembered the thought record we spoke about.
+Therapist: You'd planned to have a look at the record when one of those moments came up. What happened with it?
+Ravi: I opened it on the train, saw six boxes, and closed it. I knew it was supposed to help. I couldn't see where to start. I was already a bit wound up, and I thought if I didn't do all six bits correctly it wouldn't be useful.
+Therapist: What were the boxes asking for?
+Ravi: The situation, what I was thinking, my emotions, evidence for and against, something else. I started trying to remember the exact wording of something my manager had said. Then I got to my stop.
+Therapist: What was it like afterwards, when you hadn't filled it in?
+Ravi: Another reason to be annoyed with myself. I could see the irony. I was avoiding a task about avoidance.
+Therapist: We can be interested in why that happened without assuming you ought to have done it. It sounds as though the size of the task and the pressure to get it right were part of what made it difficult.
+Ravi: Yes. It felt like another assignment. I spend enough of my day trying to get assignments right.
+Therapist: Let's take the meeting itself slowly instead of trying to fill all the boxes. You said there was a moment when they were talking about the rollout. What do you remember seeing or hearing?
+Ravi: My manager said, "Any concerns before we go to the next item?" I think there were seven or eight people in the call. Nobody had asked about the dependency, at least not while I was paying attention.
+Therapist: What did you want to ask?
+Ravi: Whether we knew the deadline from the other team. A real question, not something I would have asked just to make noise.
+Therapist: What was the prediction you had in mind?
+Ravi: Someone would point out that the answer was obvious. Maybe an eighty percent chance. That sounds ridiculous when I say the number now.
+Therapist: It doesn't need to be an objective probability. It's your estimate of how likely it felt at the time. Did you predict anything else?
+Ravi: I'd go red. I'd stumble over the question, and I wouldn't know what to say if they asked why I hadn't read the document.
+Therapist: And what did you actually do?
+Ravi: I typed the question into the chat and didn't press enter. Someone started talking about another date, and I thought, well, I've missed my chance now. Then about ten minutes later I did send the question in the chat.
+Therapist: What happened after you sent it?
+Ravi: One of the team wrote "good catch" and said she'd check with the other team. Nothing exciting. They moved on.
+Therapist: How did you make sense of that response at the time?
+Ravi: I thought she was being polite. I was glad she answered, but also annoyed that I hadn't managed to ask out loud.
+Therapist: Did you have any way of knowing that she was being polite to spare your feelings?
+Ravi: No. I don't know what she was thinking. That's just the story I came up with.
+Therapist: And the part we know is that you put the question in the chat, she replied with those words, and said she'd check. Is that accurate?
+Ravi: Yes. You make it sound very ordinary.
+Therapist: It was an important event for you. We're just keeping what we observed separate from what we guessed.
+Ravi: Right. I keep mixing those together. If someone doesn't reply to a message within an hour, I can almost hear them thinking I'm annoying.
+Therapist: Does that happen away from work too?
+Ravi: Sometimes. A friend suggested getting dinner last weekend and then took ages to confirm the place. I worked myself up into thinking she didn't really want me there. She showed up late because her taxi had got stuck. We had a nice evening.
+Therapist: What did the time leading up to it feel like?
+Ravi: I didn't enjoy the afternoon because I was waiting to see if she'd cancel. Part of me wanted to cancel first. I did go in the end though.
+Therapist: What made it possible to go?
+Ravi: It was someone I really wanted to see. I also realised I hadn't actually asked what time she wanted to meet. So I sent her one message to check. It was easier than trying to read her mind for another two hours.
+Therapist: There are several things you did there. You asked, you went, and you had some uncertainty about what the other person was thinking.
+Ravi: I wouldn't call it a breakthrough or anything. I was still nervous. But I didn't lose the whole evening to it.
+Therapist: Fair enough. We don't need to inflate it. When you compare it with the meeting, is there anything similar?
+Ravi: Waiting for permission. Not actual permission, but some sign that nobody would mind. I felt there should be a perfect moment to speak in the meeting.
+Therapist: What would that perfect moment look like?
+Ravi: I'd be certain nobody knew the answer, there'd be a gap in the conversation, I'd know exactly how to phrase it and everyone would be looking at the screen. Which, of course, never happens.
+Therapist: What do you do while you're waiting for all of that?
+Ravi: Rehearse. I write out half a sentence. I turn my camera off so I can look at my notes without people seeing. I check whether my microphone is muted several times. By then I've forgotten the last thing the speaker said.
+Therapist: Do those things make you feel you can participate more easily?
+Ravi: Sometimes in the moment. But if I don't say anything, I get on the train home and replay it from the beginning. I couldn't tell you whether asking the question would actually have been a problem, because I didn't do it in the way I wanted to.
+Therapist: What would you like to find out that's different from last week's meeting?
+Ravi: I'd like to know whether asking something ordinary out loud is really as bad as I imagine. Not give a presentation. I don't think I'm ready to lead a whole discussion.
+Therapist: What opportunity might give you a small piece of information about that?
+Ravi: There's a regular team sync. The first Wednesday after today. There'll probably be a bit about what's ready for release. I can ask one clarification question when we get to an item where I genuinely have a question.
+Therapist: How does that feel?
+Ravi: I can feel myself starting to bargain already. If the room is quiet enough, if someone else has gone first, if I know the answer isn't already written somewhere...
+Therapist: Which of those conditions matters for your work, and which might be another way of waiting for permission?
+Ravi: Having an actual question matters. Listening to the conversation matters. Waiting for everyone else to speak doesn't, necessarily.
+Therapist: That's a useful distinction. What would you try?
+Ravi: One genuine clarification question out loud, rather than type it. Maybe near the beginning rather than waiting until the end, if there's a natural chance. And then I can listen to the answer. Nothing more.
+Therapist: Are you comfortable agreeing to that for the next Wednesday team sync, if a genuine question and an opportunity arise?
+Ravi: Yes. That's the experiment I want to do.
+Therapist: And what if all the information you need is already given in the meeting?
+Ravi: I shouldn't invent a question, should I? That would just make me perform something instead of checking what happens in a normal situation.
+Therapist: What would you want to write down in that case?
+Ravi: "No opportunity." I'd like to make that distinct from me having a chance and choosing not to take it. It could also happen that the meeting is cancelled. I don't want either of those to show up as failed.
+Therapist: And if you have a question, there's a chance, but you decide not to ask?
+Ravi: I can say that honestly. Maybe make a note of what was happening. It doesn't have to be a success or failure. I'd rather not be told I completed the experiment when I didn't.
+Therapist: Okay. So the experiment is an opportunity, not a requirement to manufacture a question.
+Ravi: Yes.
+Therapist: What are you predicting now, for that next meeting?
+Ravi: Maybe seventy percent that if I ask a genuine question, somebody will actually say we've already answered it, or that it's obvious. I realise the previous meeting was different because I asked in writing.
+Therapist: How would you tell whether that prediction happened?
+Ravi: If they actually say it. A pause in the conversation doesn't mean they've thought my question was stupid. Someone might be checking a document.
+Therapist: What would you record?
+Ravi: What words they used, or something they visibly did. Maybe it goes unanswered. I don't want to write, "Everyone was judging me," as if that's the same as what happened.
+Therapist: Would you like to have a prediction to compare with how likely it feels afterwards?
+Ravi: Yes. I think three lines are manageable. My prediction and how likely I think it is, what I actually observed, and how likely I think that same prediction is after the meeting, from zero to a hundred percent.
+Therapist: Same prediction, compared at two different times.
+Ravi: Yes. I don't want seventy percent stamped onto the form as a result. I might feel differently on Wednesday morning. That's just my estimate now.
+Therapist: When would you make the record?
+Ravi: As soon as the meeting has ended. I'll note the first line before the meeting, then add the other two immediately afterwards. I'd like that to be part of the experiment itself, so I remember to capture what happened rather than just think about it on the way home.
+Therapist: Are you agreeing to that?
+Ravi: Yes. One experiment, including the three-line prediction and observation record. If there's no opportunity, I'll note why instead, and leave the observation and after estimate empty. No need for a second reminder.
+Therapist: Do you want a reminder for the experiment itself?
+Ravi: Yes. Wednesday, nine forty-five in the morning. The sync is at ten usually.
+Therapist: Would you check whether that's still the right meeting time?
+Ravi: Wait, I've just remembered. They moved it because someone's presenting at ten. The meeting is at ten thirty this time. Let's change my reminder to ten fifteen Wednesday morning, Dubai time. One reminder only.
+Therapist: What would you like it to say?
+Ravi: Something like "test the prediction." It reminds me what we're actually trying to learn. Please don't put "social anxiety" or anything about therapy into the notification. People see my screen sometimes.
+Therapist: And if they reschedule the meeting again?
+Ravi: I'd pick the new reminder time myself. The reminder shouldn't keep going off at ten fifteen if there's no meeting. If it gets cancelled, I'll cancel the reminder and record no opportunity. Don't have the app guess a new time from my calendar.
+Therapist: That makes sense. You're in charge of that time.
+Ravi: I'm also worried about what it'll feel like in the fifteen minutes before. I can start getting tense even when I'm just making coffee.
+Therapist: What do you notice when that happens?
+Ravi: My jaw clenches. Sometimes I hold my breath while I'm reading something. Then I keep checking exactly who's joined the meeting.
+Therapist: What helped when we tried the short settling exercise last time?
+Ravi: I liked that I didn't have to do anything complicated. I could sit with my feet on the ground and breathe in the ordinary way, without trying to take huge breaths. It gave me something to notice other than my camera.
+Therapist: Was there anything about it that you didn't like?
+Ravi: Once I caught myself thinking I had to be completely calm before I could speak. That just became another rule.
+Therapist: Would it be helpful to make it separate from that? You can still decide whether to ask a question even if you're nervous.
+Ravi: Yes. I could practise for one minute just before I join. Not make being calm a condition of speaking.
+Therapist: Shall we try a short version now, if you're comfortable?
+Ravi: Okay. My tension right now is probably a five out of ten.
+Therapist: Notice where you're sitting and let your breathing stay comfortable. There's no need to count perfectly, force it, or hold your breath. If it's uncomfortable, stop. We can leave it there.
+Ravi: I noticed my shoulders. I'm still thinking about Wednesday, but I'm a little less tight. Maybe four out of ten now.
+Therapist: Is that a useful observation for you, independently of whether you feel fully relaxed?
+Ravi: Yes. It doesn't make the meeting disappear, does it? I still have to see what happens.
+Therapist: That's right. Do you want to try the one-minute practice again between now and our next session?
+Ravi: Specifically before Wednesday's team sync. I'll do one minute at ten twenty-five in the morning, if the meeting is still at ten thirty. If the meeting moves, I'll do it shortly before the new start time. No separate reminder for that. The ten fifteen reminder is enough.
+Therapist: And if you don't have that minute available?
+Ravi: I can note I didn't get a chance, or if I stop early say what I actually did. Maybe note my tension before and after if I want to. I'm not committing to doing breathing exercises every morning.
+Therapist: So it's a distinct one-time practice, before that meeting, not a rule that you have to relax before speaking.
+Ravi: Exactly. I agree to try it. It doesn't have to be recorded as a completed session if I haven't actually practised.
+Therapist: Earlier you mentioned that you'd been trying to get a clearer agenda from your manager. Where have you got to with that?
+Ravi: Not very far. I keep writing and deleting a Teams message. There's no reason I can't ask for the agenda, but I worry it'll sound like I'm criticising the way the meetings are run.
+Therapist: Is that something you want to work on this week?
+Ravi: I'd like to draft one short message tonight asking whether the agenda could be shared in advance. I want to see what it looks like written down. Maybe I'll use it, maybe I won't.
+Therapist: Is drafting it the part you're agreeing to, rather than sending it?
+Ravi: Yes, exactly. Drafting one message in my own notes tonight. Not sending it. I haven't decided whether to ask my manager, and I don't want the app to open Teams, send a message or create a meeting for me. No reminder for the draft either.
+Therapist: Do you want the draft to mention what we've been discussing here?
+Ravi: No. No details about my anxiety or therapy. Just a normal work request. I'll decide what to do with it after I've read it.
+Therapist: Let's check whether that's enough to work with until we next meet.
+Ravi: It sounds like quite a lot when you say "experiment" but it's really one question with a little record of how it went, a minute of breathing, and a draft that I might not use. That feels manageable.
+Therapist: Is there anything you're not agreeing to that you want to make clear?
+Ravi: I don't want a daily mood chart this time. I know we could discuss tracking at some point. I'd rather focus on the one event. And I'm not agreeing to speak at every meeting or tell my manager why I'm working on this.
+Therapist: Understood. Would you like us to revisit the record next session?
+Ravi: Yes, including if it says no opportunity. I want to look at what actually happened and how I interpreted it, not grade myself on whether I did enough.
+Therapist: We meet again in two weeks at four in the afternoon, Dubai time. You can bring what you have. If you decide to share the summary of today's session with me before then, you should read it yourself first.
+Ravi: Yes. I'll confirm the summary and the action plan first. I might share that version with you to check whether it matches the conversation. Please don't send it automatically or share it with anybody at work.
+Therapist: Of course. Do you have any last thoughts?
+Ravi: I think the thing I wanted from today was to separate the story I tell myself from what actually happened. Maybe that's the bit I need to remember on Wednesday, rather than trying to feel confident.
+Therapist: Let's leave it there for today.
+Ravi: Thank you. That feels clearer.

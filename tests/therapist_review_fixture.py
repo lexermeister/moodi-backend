@@ -13,12 +13,13 @@ from app.schemas.session_insights import (
 )
 from tests.test_session_insights import FakeOpenAIClient
 
-SUMMARY = "You noticed it was easier to start when your shoes were already on."
+SUMMARY = "Wearing shoes made it easier to go downstairs."
 SECOND_POINT = "You want to find out whether you can start before you feel ready."
-ACTIVITY = "Walk for five minutes on Tuesday. Reaching the lobby counts as a shorter attempt."
-TODO = (
-    "Write one sentence about what you did and what got in the way, even if you skipped the walk."
+ACTIVITY = (
+    "Walk for five minutes on the second evening after the session. "
+    "Count the lobby as a shorter attempt."
 )
+TODO = "Privately note one work request you agreed to before checking whether it was urgent."
 
 
 def fictional_review_provider(*, with_actions: bool = True) -> FakeOpenAIClient:
@@ -31,13 +32,14 @@ def fictional_review_provider(*, with_actions: bool = True) -> FakeOpenAIClient:
         response = parse(**kwargs)
         data = json.loads(kwargs["input"][1]["content"].split("\n", 1)[1])
         if kwargs["text_format"] is not SessionInsightsResult or not any(
-            "twelve minutes" in segment["text"] for segment in data["segments"]
+            "I'll write it in my private notes within three days" in segment["text"]
+            for segment in data["segments"]
         ):
             return response
         result = response.output_parsed
         result.facts = [
-            InsightFact(id="F1", kind="client_report", text=SUMMARY, source_ids=["S4"]),
-            InsightFact(id="F2", kind="goal", text=SECOND_POINT, source_ids=["S12"]),
+            InsightFact(id="F1", kind="client_report", text=SUMMARY, source_ids=["S42"]),
+            InsightFact(id="F2", kind="goal", text=SECOND_POINT, source_ids=["S50"]),
         ]
         result.sections[0].bullets = [
             InsightBullet(text=SUMMARY, fact_ids=["F1"], candidate_ids=[], module=None),
@@ -52,23 +54,23 @@ def fictional_review_provider(*, with_actions: bool = True) -> FakeOpenAIClient:
                     actor="client",
                     exact_task=ACTIVITY,
                     assignment_kind="specific",
-                    agreed_activity="Start before you feel ready",
+                    agreed_activity="Take a five-minute walk",
                     frequency="Once",
-                    timing="Tuesday at 7:15 p.m.",
+                    timing="Second evening after the session, 7:15 p.m. Dubai time",
                     reference_period=None,
-                    source_excerpt="Could it be five minutes? And just Tuesday for now.",
-                    source_ids=["S10", "S12", "S14"],
+                    source_excerpt="Five minutes. The second evening after today's session.",
+                    source_ids=["S46", "S48", "S50", "S52"],
                 ),
                 TodoCandidate(
                     id="C2",
                     type="todo",
                     state="review_ready",
                     actor="client",
-                    title="Write a short note",
+                    title="Note one work request",
                     exact_task=TODO,
                     timing=None,
-                    source_excerpt="Just a sentence: what I did and what got in the way.",
-                    source_ids=["S16"],
+                    source_excerpt="I'll write it in my private notes within three days of today",
+                    source_ids=["S104", "S106"],
                 ),
             ]
         return response

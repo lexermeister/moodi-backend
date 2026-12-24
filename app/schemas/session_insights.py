@@ -1,8 +1,9 @@
 from datetime import date, datetime
 from typing import Literal
 from uuid import UUID
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 type InsightVariant = Literal["P01", "P02", "P03"]
 type MoodMeasurement = Literal["mood", "energy", "sleep_quality", "motivation"]
@@ -73,6 +74,22 @@ class RecordMoodConfiguration(StrictModel):
         return self
 
 
+class SuggestedMoodSchedule(StrictModel):
+    time: str | None = Field(pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")
+    time_zone: str | None
+    duration_days: int | None = Field(ge=1, le=365)
+
+    @field_validator("time_zone")
+    @classmethod
+    def validate_time_zone(cls, value: str | None) -> str | None:
+        if value is not None:
+            try:
+                ZoneInfo(value)
+            except (ZoneInfoNotFoundError, ValueError) as error:
+                raise ValueError("Suggested timezone must be a valid IANA timezone") from error
+        return value
+
+
 class RecordMoodCandidate(StrictModel):
     what_to_record: list[MoodMeasurement] = Field(default_factory=lambda: ["mood"])
     id: str
@@ -87,6 +104,9 @@ class RecordMoodCandidate(StrictModel):
     start_date: date | None
     end_date: date | None
     duration_days: Literal[14] = 14
+    suggested_schedule: SuggestedMoodSchedule | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     configuration: RecordMoodConfiguration | None
     unknowns: list[str]
     source_ids: list[str]
@@ -104,6 +124,14 @@ class RecordMoodCandidate(StrictModel):
             or self.unknowns
         ):
             raise ValueError("Review-ready mood candidate is incomplete")
+        duration = self.suggested_schedule.duration_days if self.suggested_schedule else None
+        if (
+            duration is not None
+            and self.start_date
+            and self.end_date
+            and (self.end_date - self.start_date).days + 1 != duration
+        ):
+            raise ValueError("Suggested dates must match the agreed mood duration")
         return self
 
 
@@ -162,6 +190,7 @@ class TodoCandidate(StrictModel):
     extracted_task: str | None = Field(
         default=None, min_length=1, max_length=1000, exclude_if=lambda value: value is None
     )
+    preserve_task_details: bool = Field(default=False, exclude_if=lambda value: not value)
     exact_task: str = Field(min_length=1, max_length=1000)
     timing: str | None = Field(max_length=200)
     source_excerpt: str
@@ -241,6 +270,7 @@ class SessionInsightsResult(StrictModel):
     primary_variant: InsightVariant | None
     secondary_variant: InsightVariant | None
     selection_note: str | None
+    mood_tracking_declined: bool = Field(default=False, exclude_if=lambda value: not value)
     facts: list[InsightFact]
     action_candidates: list[ActionCandidate]
     sections: list[InsightSection]
@@ -265,6 +295,7 @@ class SessionInsightsDraftResult(StrictModel):
     primary_variant: InsightVariant | None
     secondary_variant: InsightVariant | None
     selection_note: str | None
+    mood_tracking_declined: bool = Field(default=False, exclude_if=lambda value: not value)
     facts: list[InsightFact]
     action_candidates: list[ActionCandidate]
     sections: list[InsightDraftSection]
