@@ -1,7 +1,7 @@
 import json
 import os
 import re
-from contextlib import suppress
+from contextlib import AbstractContextManager, suppress
 from datetime import UTC, datetime
 from pathlib import Path
 from threading import Lock
@@ -51,10 +51,11 @@ class SessionInsightsReviewService:
         self,
         directory: Path,
         insights_service: SessionInsightsService,
+        content_lock: AbstractContextManager | None = None,
     ) -> None:
         self.directory = directory
         self.insights_service = insights_service
-        self._write_lock = Lock()
+        self._write_lock = content_lock or Lock()
 
     def load(self, recording_id: UUID) -> SessionInsightsReviewResponse:
         current = self.load_saved(recording_id)

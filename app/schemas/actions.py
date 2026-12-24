@@ -263,6 +263,7 @@ class MoodCandidateResolutionResponse(StrictModel):
 class ActionReviewConfirmationRequest(StrictModel):
     draft_id: str
     source_version: str
+    confirm_empty: bool = False
 
 
 class ActionReviewConfirmationResponse(StrictModel):

@@ -1,6 +1,7 @@
 """Loopback-only integration fixture for scripts/check_private_web.cjs in moodi-mobile."""
 
 import asyncio
+import os
 import socket
 import sys
 from contextlib import asynccontextmanager
@@ -14,18 +15,20 @@ from app.core.config import Settings
 from app.main import create_app
 from tests.test_private import app_for
 from tests.test_session_insights import FakeOpenAIClient
+from tests.therapist_review_fixture import fictional_review_provider
 
 
-def make_review_site(root: Path, dist: Path, port: int):
+def make_review_site(root: Path, dist: Path, port: int, *, therapist_review: bool = False):
     demo = create_app(
         Settings(
             _env_file=None,
             workspace_origin=f"http://127.0.0.1:{port}",
             workspace_web_dir=dist,
             recordings_dir=root / "demo",
+            therapist_review_demo_enabled=therapist_review,
             openai_api_key="fictional",
         ),
-        FakeOpenAIClient(),
+        fictional_review_provider() if therapist_review else FakeOpenAIClient(),
     )
     private = app_for(root / "private")
 
@@ -48,9 +51,10 @@ def make_review_site(root: Path, dist: Path, port: int):
 
 async def exercise(dist: Path):
     with TemporaryDirectory(prefix="moodi-fictional-") as directory, socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
+        sock.bind(("127.0.0.1", int(os.environ.get("MOODI_REVIEW_PORT", "0"))))
         port = sock.getsockname()[1]
-        site = make_review_site(Path(directory), dist, port)
+        therapist_review = os.environ.get("MOODI_REVIEW_THERAPIST") == "1"
+        site = make_review_site(Path(directory), dist, port, therapist_review=therapist_review)
         server = uvicorn.Server(uvicorn.Config(site, access_log=False))
         task = asyncio.create_task(server.serve(sockets=[sock]))
         try:
@@ -58,7 +62,12 @@ async def exercise(dist: Path):
                 if task.done():
                     raise RuntimeError("Temporary fixture did not start")
                 await asyncio.sleep(0.05)
-            runner = dist.parent / "scripts" / "check_private_web.cjs"
+            print(f"Moodi fixture: http://127.0.0.1:{port}/moodi", flush=True)
+            if os.environ.get("MOODI_REVIEW_SERVE") == "1":
+                await task
+                return 0
+            script = "check_therapist_review.cjs" if therapist_review else "check_private_web.cjs"
+            runner = dist.parent / "scripts" / script
             process = await asyncio.create_subprocess_exec("node", str(runner), str(port))
             return await process.wait()
         finally:

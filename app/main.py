@@ -2,6 +2,7 @@ import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
+from threading import RLock
 
 import httpx
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
@@ -23,6 +24,7 @@ from app.api import (
     recordings,
     session_insights,
     session_insights_review,
+    therapist_reviews,
     transcriptions,
     workspace_sessions,
 )
@@ -39,6 +41,7 @@ from app.services.private_history import PrivateHistory
 from app.services.recording_storage import RecordingStorage
 from app.services.session_insights import SessionInsightsService
 from app.services.session_insights_review import SessionInsightsReviewService
+from app.services.therapist_reviews import TherapistReviews
 from app.services.transcript_store import TranscriptStore
 from app.services.transcription import (
     OpenAIMoodPreparationGenerator,
@@ -66,6 +69,8 @@ def configure_workspace_services(
     )
     storage.prepare()
     state.directory = directory
+    content_lock = RLock() if settings.therapist_review_enabled else None
+    state.therapist_review_content_lock = content_lock
     if settings.private_mode:
         state.history = PrivateHistory(storage)
     state.recording_storage = storage
@@ -98,14 +103,17 @@ def configure_workspace_services(
         todo_wording_prompt_path=Path(__file__).resolve().parent
         / "prompts"
         / "todo_wording_v1.txt",
+        content_lock=content_lock,
     )
     state.session_insights_review_service = SessionInsightsReviewService(
         directory=directory,
         insights_service=state.session_insights_service,
+        content_lock=content_lock,
     )
     action_service = ActionService(
         directory=directory,
         insights_service=state.session_insights_service,
+        content_lock=content_lock,
     )
     state.action_service = action_service
     state.activity_attempt_service = ActivityAttemptService(directory, action_service)
@@ -195,6 +203,8 @@ def create_app(
                 ),
             )
             application.state.workspace_registry = registry
+            if application_settings.therapist_review_enabled:
+                application.state.therapist_reviews = TherapistReviews(registry)
             stop = asyncio.Event()
             worker = asyncio.create_task(
                 registry.watch(stop, application_settings.mood_reminders_enabled)
@@ -298,9 +308,15 @@ def create_app(
             response = await call_next(request)
             if request.url.path.startswith("/api/"):
                 response.headers["Cache-Control"] = "no-store"
+            if request.url.path.startswith("/therapist-review"):
+                for name, value in therapist_reviews.security_headers.items():
+                    response.headers[name] = value
             return response
 
         routes.include_router(demo_transcripts.router)
+        if application_settings.therapist_review_enabled:
+            routes.include_router(therapist_reviews.patient_router)
+            application.include_router(therapist_reviews.reviewer_router)
         application.include_router(workspace_sessions.router, prefix="/api")
         application.include_router(
             routes, prefix="/api", dependencies=[Depends(workspace_sessions.use_workspace)]
