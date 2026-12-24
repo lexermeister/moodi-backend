@@ -12,6 +12,7 @@ from app.schemas.mood_preparation import (
     MoodReflectionAnswer,
     MoodSummary,
 )
+from app.schemas.reminders import TodoReminder
 from app.schemas.session_insights import (
     ActivityMention,
     MoodMeasurement,
@@ -102,6 +103,7 @@ class MoodAction(StrictModel):
     created_at: datetime
     revision: int = Field(ge=1)
     reminders_enabled: bool = False
+    reminder_schedule_revision: int = Field(default=0, ge=0, exclude_if=lambda value: value == 0)
 
 
 class ActivityActionSettings(StrictModel):
@@ -207,6 +209,7 @@ class TodoAction(StrictModel):
     created_at: datetime
     revision: int = Field(ge=1)
     completed_at: datetime | None = None
+    reminder: TodoReminder | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 type Action = MoodAction | ActivityAction | PracticeAction | TodoAction

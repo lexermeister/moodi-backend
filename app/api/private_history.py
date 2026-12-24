@@ -21,12 +21,20 @@ def session(request: Request) -> dict[str, UUID]:
 
 @router.get("/schedule")
 def get_schedule(request: Request) -> Schedule | None:
-    return workspace_services(request).history.load(Schedule)
+    services = workspace_services(request)
+    appointment = services.session_reminder_service.load().appointment
+    return (
+        Schedule(date=appointment.date, time=appointment.time)
+        if appointment
+        else services.history.load(Schedule)
+    )
 
 
 @router.put("/schedule", status_code=204)
 def put_schedule(request: Request, payload: Schedule) -> None:
-    workspace_services(request).history.save(payload)
+    services = workspace_services(request)
+    services.session_reminder_service.save_appointment(payload)
+    services.history.save(payload)
 
 
 @router.get("/note")

@@ -12,7 +12,7 @@ from pydantic import AwareDatetime, BaseModel, StrictBool
 from starlette.datastructures import State
 
 from app.core.config import Settings
-from app.services.mood_reminders import run_owner_reminders
+from app.services.reminder_scheduler import POLL_SECONDS, run_owner_reminders
 
 MARKER = ".moodi-private-v1"
 
@@ -128,11 +128,19 @@ class PrivateAccounts:
     def _has_action_storage(self, owner: UUID) -> bool:
         directory = self.directory / str(owner)
         paths = (directory, directory / "actions", directory / "actions" / "records")
-        return all(not path.is_symlink() and path.is_dir() for path in paths)
+        if any(path.is_symlink() for path in paths):
+            return False
+        session = directory / "actions" / "session-reminder.json"
+        return all(path.is_dir() for path in paths) or (
+            directory.is_dir()
+            and (directory / "actions").is_dir()
+            and not session.is_symlink()
+            and session.is_file()
+        )
 
     def _tick_owner(self, owner: UUID) -> None:
         if owner in self.settings.private_user_ids and self._has_action_storage(owner):
-            self.for_owner(owner).mood_reminder_service.tick()
+            self.for_owner(owner).reminder_scheduler.tick()
 
     async def watch_reminders(self, stop: asyncio.Event) -> None:
         if not self.settings.mood_reminders_enabled:
@@ -141,6 +149,6 @@ class PrivateAccounts:
             owners = await asyncio.to_thread(self._reminder_owners)
             await run_owner_reminders(owners, self._tick_owner, stop)
             try:
-                await asyncio.wait_for(stop.wait(), timeout=15)
+                await asyncio.wait_for(stop.wait(), timeout=POLL_SECONDS)
             except TimeoutError:
                 continue

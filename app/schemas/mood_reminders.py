@@ -1,11 +1,12 @@
 from datetime import date, datetime
 from typing import Literal
-from uuid import NAMESPACE_URL, UUID, uuid5
+from uuid import UUID
 
 from pydantic import AwareDatetime, Field, RootModel, model_validator
 
 from app.schemas.actions import MoodAction
 from app.schemas.mood_preparation import MoodOpening
+from app.schemas.reminders import reminder_id_for_day as mood_reminder_id
 from app.schemas.session_insights import StrictModel
 
 MAX_REMINDER_ATTEMPTS = 2
@@ -25,10 +26,6 @@ type MoodReminderReason = Literal[
     "completed",
     "entry_deleted",
 ]
-
-
-def mood_reminder_id(action_id: UUID, day: date) -> UUID:
-    return uuid5(NAMESPACE_URL, f"moodi:reminder:{action_id}:{day}")
 
 
 class MoodReminderDecision(StrictModel):

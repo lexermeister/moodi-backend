@@ -20,7 +20,8 @@ from app.schemas.mood_reminders import (
 from app.services import actions as actions_module
 from app.services.actions import ActionService, ActionStorageError
 from app.services.mood_preparation import MoodPreparationService
-from app.services.mood_reminders import MoodReminderService, scheduled_instant
+from app.services.mood_reminders import MoodReminderService
+from app.services.reminder_scheduler import scheduled_instant
 from tests.test_actions import generate_candidate
 from tests.test_mood_preparation import MoodClient
 from tests.test_mood_setup import setup_request
@@ -170,10 +171,10 @@ def test_scheduled_context_and_opening_are_saved_once_and_expire(demo):
     client, service, fake, clock = demo
     action = setup_action(client)
     action_id = UUID(action["id"])
-    service.tick()
+    client.app.state.reminder_scheduler.tick()
     assert not fake.reminder_calls
     clock.instant += timedelta(minutes=30)
-    service.tick()
+    client.app.state.reminder_scheduler.tick()
     feed = client.get("/reminders/mood")
     assert feed.headers["cache-control"] == "no-store"
     [reminder] = feed.json()["reminders"]
@@ -459,6 +460,83 @@ def test_schedule_edit_cancels_in_flight_reminder(demo):
     assert ready.action_revision > cancelled.action_revision
 
 
+@pytest.mark.parametrize("legacy", [False, True])
+@pytest.mark.parametrize(
+    "entry_state", ["untouched", "started", "confirmed", "missed", "opened_during_dispatch"]
+)
+def test_move_ready_reminder_after_schedule_edit(demo, monkeypatch, legacy, entry_state):
+    client, service, fake, clock = demo
+    action = setup_action(client)
+    action_id = UUID(action["id"])
+    clock.instant += timedelta(minutes=30)
+    first = service.run(action_id)
+    assert first.status == "ready"
+    original = occurrence_for(service, action)
+    if legacy:
+        service.actions._atomic_write(
+            service.actions._reminder_path(action_id, original.id),
+            {"card": original.card.model_dump(mode="json")},
+        )
+    open_path = f"/reminders/mood/{action_id}/{first.reminder_id}/open"
+    if entry_state in ("started", "confirmed"):
+        opened = client.post(open_path)
+        assert opened.status_code == 200
+        if entry_state == "confirmed":
+            confirm(client, action, opened.json())
+
+    path = f"/actions/{action_id}/schedule"
+    change = client.put(
+        path,
+        json={
+            "cadence": "daily",
+            "weekly_weekday": None,
+            "preferred_check_in_time": "15:00" if legacy else "21:00",
+            "preferred_time_zone": "America/New_York" if legacy else "Europe/Belgrade",
+            "expected_revision": client.get(path).json()["action"]["revision"],
+        },
+    )
+    assert change.status_code == 200
+    assert client.get("/reminders/mood").json()["reminders"] == []
+    assert client.post(open_path).status_code == 410
+    expected_day = "2026-12-01" if entry_state in ("started", "confirmed") else "2026-11-30"
+    assert change.json()["next_reminder_at"] == expected_day + "T20:00:00Z"
+    clock.instant += timedelta(hours=1)
+    if entry_state == "missed":
+        clock.instant += timedelta(minutes=15)
+        assert client.get(path).json()["next_reminder_at"] == "2026-12-01T20:00:00Z"
+    worker = restarted(service)
+    if entry_state == "opened_during_dispatch":
+        save = worker.actions.save_mood_reminder
+
+        def open_before_publication(previous, occurrence, **kwargs):
+            # A manual check-in starts between the read and the compare-and-save.
+            manual = worker.actions.open_daily(action_id, "UTC", adaptive=True, at=clock.instant)
+            assert manual.id == original.entry_id
+            return save(previous, occurrence, **kwargs)
+
+        monkeypatch.setattr(worker.actions, "save_mood_reminder", open_before_publication)
+    worker.run(action_id)
+    worker.run(action_id)
+    cards = client.get("/reminders/mood").json()["reminders"]
+    if entry_state != "untouched":
+        assert cards == []
+        assert client.post(open_path).status_code == 410
+        if entry_state != "missed":
+            assert not service.actions.load_entry(action_id, original.entry_id).prepared_only
+    else:
+        assert [(card["id"], card["entry_id"]) for card in cards] == [
+            (str(original.id), str(original.entry_id))
+        ]
+        entry = client.post(open_path).json()
+        assert entry["id"] == str(original.entry_id)
+        assert (
+            entry["check_in_time_zone"]
+            == cards[0]["time_zone"]
+            == ("America/New_York" if legacy else "Europe/Belgrade")
+        )
+    assert len(fake.reminder_calls) == 1
+
+
 def test_recovery_after_opening_saved_before_occurrence(demo, monkeypatch):
     client, service, fake, clock = demo
     action = setup_action(client)
@@ -648,3 +726,27 @@ def test_local_midnight_caps_generation_window(demo):
         assert run.result(timeout=5).status == "cancelled"
     assert occurrence_for(service, action).reason == "window_ended"
     assert client.get("/reminders/mood").json()["reminders"] == []
+
+
+def test_check_in_category_controls_legacy_and_shared_reminders(demo):
+    client, service, _, _ = demo
+    action = setup_action(client)
+    action_id = action["id"]
+    run = client.post(run_endpoint(action), headers=HEADERS).json()
+    assert run["status"] == "ready"
+    tap = f"/reminders/check_in/{action_id}/{run['reminder_id']}/open"
+    assert client.get("/reminders").json()["reminders"][0]["kind"] == "check_in"
+    assert (
+        client.put("/reminders/preferences/check_ins", json={"enabled": False}).status_code == 200
+    )
+    assert client.get("/reminders/mood").json()["reminders"] == []
+    assert client.get("/reminders").json()["reminders"] == []
+    assert client.post(tap).status_code == 410
+    assert service.actions.load_mood_action(UUID(action_id)).reminders_enabled
+    assert client.put("/reminders/preferences/sessions", json={"enabled": False}).json() == {
+        "sessions": False,
+        "actions": True,
+        "check_ins": False,
+    }
+    assert client.put("/reminders/preferences/check_ins", json={"enabled": True}).status_code == 200
+    assert client.post(tap).json()["kind"] == "check_in"

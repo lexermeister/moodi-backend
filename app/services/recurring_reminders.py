@@ -1,0 +1,182 @@
+from collections.abc import Callable, Iterable
+from datetime import UTC, date, datetime
+from uuid import UUID
+from zoneinfo import ZoneInfo
+
+from app.core.logging import get_logger
+from app.schemas.actions import ActivityAction, PracticeAction
+from app.schemas.reminders import (
+    PublishedRecurringReminder,
+    RecurringActionKind,
+    RecurringReminderCard,
+    RecurringReminderRecord,
+    RecurringReminderSettings,
+    RecurringReminderUpdate,
+    reminder_id_for_day,
+)
+from app.services.actions import ActionError, ActionNotFoundError, ActionService, ActionStorageError
+from app.services.activity_attempts import ActivityAttemptError, ActivityAttemptService
+from app.services.practice_attempts import PracticeAttemptError, PracticeAttemptService
+from app.services.reminder_scheduler import DELIVERY_WINDOW, ReminderSchedule, ReminderWindow
+
+logger = get_logger("services.recurring_reminders")
+type RecurringAction = ActivityAction | PracticeAction
+
+
+class RecurringReminderService:
+    def __init__(
+        self,
+        actions: ActionService,
+        activities: ActivityAttemptService,
+        practices: PracticeAttemptService,
+        *,
+        enabled: bool,
+        now: Callable[[], datetime] | None = None,
+    ) -> None:
+        self.actions = actions
+        self.activities = activities
+        self.practices = practices
+        self.enabled = enabled
+        self.now = now or (lambda: datetime.now(UTC))
+
+    def configurable_actions(self) -> list[RecurringAction]:
+        return [
+            action
+            for action in self.actions.list_actions()
+            if isinstance(action, (ActivityAction, PracticeAction))
+            and action.state == "active"
+            and self.actions.action_is_confirmed(action)
+        ]
+
+    def target_ids(self) -> Iterable[UUID]:
+        if not self.enabled or not self.actions.reminder_preferences().actions:
+            return ()
+        return (
+            action.id
+            for action in self.actions.list_actions()
+            if isinstance(action, (ActivityAction, PracticeAction)) and action.state == "active"
+        )
+
+    def settings(
+        self, action_id: UUID, record: RecurringReminderRecord | None
+    ) -> RecurringReminderSettings:
+        action = self.actions.load_recurring_action(action_id)
+        return RecurringReminderSettings(
+            available=self.enabled
+            and action.state == "active"
+            and self.actions.action_is_confirmed(action),
+            category_enabled=self.actions.reminder_preferences().actions,
+            revision=record.revision if record else 0,
+            reminder=record.rule if record else None,
+        )
+
+    def update(self, action_id: UUID, update: RecurringReminderUpdate) -> RecurringReminderSettings:
+        record = self.actions.update_recurring_reminder(action_id, update, available=self.enabled)
+        return self.settings(action_id, record)
+
+    def _occurrence(
+        self, action: RecurringAction, now: datetime
+    ) -> tuple[RecurringReminderRecord, date, ReminderWindow] | None:
+        if (
+            not self.enabled
+            or action.state != "active"
+            or not self.actions.reminder_preferences().actions
+        ):
+            return None
+        record = self.actions.load_recurring_reminder(action.id)
+        if (
+            record is None
+            or record.rule.state != "enabled"
+            or not self.actions.action_is_confirmed(action)
+        ):
+            return None
+        rule = record.rule
+        zone = ZoneInfo(rule.time_zone)
+        day = now.astimezone(zone).date()
+        schedule = ReminderSchedule(rule.cadence, rule.weekly_weekday, rule.time, zone, None, None)
+        window = schedule.window(day) if schedule.includes(day) else None
+        return (
+            (record, day, window)
+            if window and window.scheduled_at <= now < window.expires_at
+            else None
+        )
+
+    def _logged(self, action: RecurringAction, day: date, zone: ZoneInfo) -> bool:
+        try:
+            if isinstance(action, ActivityAction):
+                attempts = self.activities.list_attempts(action.id)
+            else:
+                attempts = self.practices.list_attempts(action.id)
+        except (ActivityAttemptError, PracticeAttemptError) as error:
+            raise ActionStorageError("Could not check recent action progress") from error
+        return any(
+            item.status == "confirmed"
+            and (item.relevant_date or item.created_at.astimezone(zone).date()) == day
+            for item in attempts
+        )
+
+    def run(self, target_id: UUID) -> None:
+        try:
+            action = self.actions.load_recurring_action(target_id)
+        except ActionNotFoundError:
+            return
+        now = self.now()
+        occurrence = self._occurrence(action, now)
+        if occurrence is None:
+            return
+        record, day, window = occurrence
+        if (
+            now >= window.deadline(DELIVERY_WINDOW)
+            or (record.published is not None and record.published.local_date == day)
+            or self._logged(action, day, ZoneInfo(record.rule.time_zone))
+        ):
+            return
+        updated = record.model_copy(
+            update={"published": PublishedRecurringReminder(local_date=day, published_at=now)}
+        )
+        if self.actions.publish_recurring_reminder(action, record, updated):
+            logger.info("event=recurring_reminder_published action_id=%s", action.id)
+
+    def card(self, action: RecurringAction, now: datetime) -> RecurringReminderCard | None:
+        occurrence = self._occurrence(action, now)
+        if occurrence is None:
+            return None
+        record, day, window = occurrence
+        if (
+            record.published is None
+            or record.published.local_date != day
+            or now < record.published.published_at
+            or self._logged(action, day, ZoneInfo(record.rule.time_zone))
+        ):
+            return None
+        return RecurringReminderCard(
+            id=reminder_id_for_day(action.id, day),
+            action_id=action.id,
+            text=(
+                action.settings.agreed_activity
+                if isinstance(action, ActivityAction)
+                else action.settings.technique
+            )
+            or action.settings.exact_task,
+            expires_at=window.expires_at,
+            local_date=day,
+            time_zone=record.rule.time_zone,
+        )
+
+    def feed(self) -> list[tuple[RecurringActionKind, RecurringReminderCard]]:
+        now = self.now()
+        cards: list[tuple[RecurringActionKind, RecurringReminderCard]] = []
+        for target in self.target_ids():
+            try:
+                action = self.actions.load_recurring_action(target)
+                if card := self.card(action, now):
+                    cards.append(
+                        ("activity" if isinstance(action, ActivityAction) else "practice", card)
+                    )
+            except ActionNotFoundError:
+                continue
+            except ActionError as error:
+                logger.warning(
+                    "event=recurring_reminder_read_failed error_type=%s", type(error).__name__
+                )
+        return cards

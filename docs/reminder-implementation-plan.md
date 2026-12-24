@@ -1,107 +1,47 @@
-# Moodi reminder implementation plan
+# Moodi shared reminder implementation plan
 
-## Goal and MVP scope
+## Product scope
 
-Deliver scheduled contextual Record mood reminders inside Moodi on desktop web,
-mobile web, iOS and Android. When a reminder is due, the backend prepares a
-personalized check-in using Luna. A shared in-app banner opens that check-in.
-The existing Today card provides a place to return to the reminder.
+One workspace scheduler serves three categories. Check-ins open a scheduled mood entry. Actions open the agreed activity, practice or generic To-do. Sessions open preparation for a particular upcoming appointment, where the user can review and share their brief. The person confirms the schedule and controls sharing.
 
-The MVP supports one reminder per eligible local day, with daily, weekday or weekly schedules. Reminders for relaxation, activities and todos follow after the Record mood flow is verified.
+## Existing foundation
 
-## Current baseline
+Record mood has an editor, explicit opt-in, a next-reminder preview, a contextual Today card and a foreground banner on web and mobile. Numeric check-ins support daily, weekday and weekly schedules. The backend saves one occurrence per action and eligible local date. Its durable claims, bounded AI attempts and prepared entry survive restart. The deployment flag defaults off. Standalone, guest and invited private modes each scope scheduling and storage to their owners. The current filesystem guarantees assume one writer process per volume.
 
-- `RecordMoodActionSettings` already stores `frequency` and `timing` from the session, structured `cadence`, `weekly_weekday`, `preferred_check_in_time`, `preferred_time_zone`, and the action's start/end dates and duration. `MoodAction.reminders_enabled` stores explicit opt-in.
-- Action and entry data use atomic filesystem writes. Guest workspaces have isolated storage and expire. Invited users have their own directories in a separate private service.
-- The existing `MoodReminderService` checks for due reminders approximately every 15 seconds and uses a 15-minute delivery window. It handles daylight saving transitions, prepares a saved check-in, and identifies each reminder by action and local date.
-- Mobile and web already show the reminder on Today through `GET /reminders/mood`. The Today view refreshes while focused and active, and the open endpoint returns the saved entry.
-- The single-user internal test endpoint can bypass the clock time. It is disabled in guest and private modes and a successful run consumes the current day's reminder. The standalone `/demo/reminders` walkthrough uses fictional content without backend delivery.
-- The global reminder feature flag defaults to disabled. Standalone, guest and invited private workspaces support scheduled contextual reminders when enabled.
-- Expo SDK 58 is installed. Web, iOS and Android use a banner in the shared tab layout and a common reminder provider.
+The original [schedule-management design](reminder-phase-1.md) and [occurrence and recovery design](reminder-phase-2.md) document the mood MVP. The rescheduling rule below supersedes their treatment of published cards as consuming the whole day.
 
-Relevant backend code is in `app/schemas/actions.py`, `app/services/actions.py`, `app/services/mood_reminders.py`, `app/api/mood_reminders.py`, `app/services/workspaces.py` and `app/main.py`. The companion `moodi-mobile` repository contains `apps/mobile/src/features/actions/moodSetup.ts`, `RecordMoodSetupCard.tsx`, `TodayMoodActions.tsx`, `useMoodReminders.ts` and `apps/mobile/src/features/demo/ReminderReplay.tsx`.
+## 1. Shared scheduler and stale mood cards
 
-## Phase 1 — Make schedules editable and reliable
+Implemented for numeric mood check-ins.
 
-The detailed API, user experience, compatibility rules and work breakdown are in [Phase 1 — Schedule management](reminder-phase-1.md).
+- Register mood as the first reminder source. The shared scheduler enumerates and dispatches each source's targets and isolates failures. Reuse the same recurrence, timezone and delivery-window calculations for previews and dispatch. Mood owns its agreement, eligibility, completion, durable claim, AI context, saved entry and opening flow.
+- Preserve existing action IDs, daily occurrence IDs, entries, opt-ins, JSON records and HTTP contracts. Keep protected force-run behavior and the existing owner lifecycle and feature gates.
+- An edit immediately withdraws an outdated ready card from the feed and open endpoint. If the prepared entry is untouched and the same local day is still eligible, publish the same occurrence and entry during the revised window using the saved content. If the user has started or completed it, preserve their work and suppress another prompt for that day. If the window has passed, advance the preview. Retain the current DST gap/overlap rules.
+- Verify changes before, during and after preparation, legacy records, opt-out, repeated ticks, concurrent opens/edits, restarts and completion. Verify each owner mode runs one scheduler.
 
-**Backend**
+## 2. Shared review, preferences and first generic action
 
-- Keep the existing structured schedule fields and use them as the source of truth for scheduling. Preserve the original therapy agreement (`frequency`, `timing`) alongside them.
-- Add an endpoint for updating an existing action's cadence, weekday, time and timezone, with an expected revision. Support editing the opt-in preference with the same concurrency protections.
-- Validate schedule completeness, time format, IANA timezone, eligible weekday and duration using existing schema validation. Preserve legacy action readability. Ask users to complete a missing schedule before enabling reminders.
-- Preserve the saved schedule when a later therapy session links to an active action. Prepopulate the review with the existing preferences and apply intentional schedule changes explicitly. Preserve the reviewed candidate retry semantics and entry history when an action changes.
-- Calculate the next eligible scheduled instant on the backend. Continue to interpret the preference in the saved timezone, and make timezone changes explicit so travel does not silently change the schedule or historical entry dates.
+Implemented for one-off To-dos and workspace category switches. A To-do becomes eligible after the session's action review is confirmed. Set the reminder independently under Me → Settings → Reminders. The To-do detail focuses on completing the action. One-off reminders use the saved timezone, a 15-minute publication window and local-midnight expiry. The in-app To-do banner shows the To-do name and opens the existing completion flow. Session preferences are stored ahead of session delivery. The existing reminder deployment flag enables the shared worker.
 
-**Mobile and web**
 
-- Provide an Edit schedule control on active Record mood actions.
-- Use a time picker, frequency selector, weekly day selector and timezone display. Make the suggested 20:00 default visible and record whether the user accepted a default or chose a different value.
-- Show the reminder on/off state and the next scheduled reminder. Account for legacy actions without a complete schedule and changes saved from another device.
-- Keep the action's reminder preference in the existing schedule editor.
+- Start with a confirmed, one-off To-do. Reuse its existing detail and completion flow. Only confirmed actions with an explicitly enabled, complete reminder rule can produce notifications.
+- Reuse the mood schedule fields in review and editing. Keep the original agreement and rationale. Store reviewed action date, frequency and optional execution time separately from the reminder time and IANA timezone. Permit a reminder on a preceding day. Show the proposed local date/time and require explicit acceptance of suggested times. Schedule edits use revision checks and preserve history.
+- Introduce a workspace-scoped feed and open operation with typed destinations. Resolve the opaque occurrence ID, recheck eligibility and resume the right interaction. Keep the existing mood endpoints as compatibility views. Treat opening, dismissing and confirming progress as distinct events.
+- Add **Me → Settings → Reminders** with independent Sessions, Check-ins and Actions switches. Keep item-level enable, edit, pause/resume and disable controls. A category switch gates delivery while preserving item preferences. Check-ins belong to exactly one category. Preserve existing mood opt-ins during rollout.
+- Acceptance includes a Friday To-do with no execution time and a Thursday evening reminder. Turning Actions off hides it, and completing it from another device prevents a stale tap from reopening the task.
 
-**Acceptance**
+## 3. Recurring actions and session preparation
 
-- An existing daily 20:00 schedule can be changed to weekdays at 21:00 without recreating the action or losing entries.
-- Linking another session with different suggested timing preserves the existing schedule unless the user explicitly updates it.
-- Reloading the web app, restarting the backend and accessing the same account from another supported client return the saved preferences.
+- Activity and practice reminders are implemented for confirmed, active actions. Configure daily, weekday or weekly delivery from **Me → Settings → Reminders**. The saved IANA timezone determines the reminder date. Opening a banner starts or resumes that date in the existing flow. A confirmed outcome clears that date's reminder and leaves future occurrences scheduled. Schedule settings have their own revision and preserve the action agreement and attempt history.
+- Add occurrence-level progress to repeating generic To-dos.
+- Give upcoming appointments a stable ID, timezone, revision and cancellation state in workspace storage. Reconcile existing private schedules and client-local schedules when the owner confirms them. Expand owner discovery to include appointments for people with no action records.
+- Let users confirm a lead time for appointment and preparation reminders. Include the reminder purpose in occurrence identity so both can coexist. Resolve each tap to the specific appointment and reviewed brief, with user-initiated sharing. Define expiry against the appointment so preparation can span midnight. Moving or cancelling a session invalidates old notifications.
+- Verify all specialized and generic destinations, early completion, repeat occurrences, same-day appointments, date changes across timezones and preparation across midnight.
 
-## Phase 2 — Harden the reminder engine
+## 4. Context and device delivery
 
-The detailed occurrence lifecycle, recovery rules, account scheduling and verification plan are in [Phase 2 — Reminder engine reliability](reminder-phase-2.md).
+- Extend mood's source-grounded AI preparation to each category. Use the original agreement, documented rationale, relevant reviewed session summaries and confirmed progress. Put personalized content inside Moodi. A provider failure can fall back to a neutral invitation after eligibility checks. Preserve an intentional safety skip.
+- Add closed-app notification delivery alongside the existing foreground feed. Use neutral fixed lock-screen text and an opaque occurrence ID. Store dispatch attempts independently of AI generation and deduplicate provider retries per occurrence and device. Recheck preferences, state, completion, expiry and schedule revision before dispatch and on open.
+- Verify app-closed delivery on supported devices, permission denial, offline/retry, duplicate callbacks, account switching and a notification tapped after cancellation. Verify that payloads and logs contain no therapy content. Stage rollout per category with the existing mood flow available throughout.
 
-- Reuse `MoodReminderService` for schedule calculation, eligibility and Luna's contextual preparation.
-- Persist a reminder occurrence once per action and eligible local date. Track its scheduled time, schedule revision, outcome and prepared entry ID. Distinguish generated reminders, intentional skips and generation failures while preserving readability of older occurrence files.
-- Recheck current settings and entry completion before publishing a reminder and before making it available to the app. Turning reminders off, pausing/deleting the action, or completing the check-in suppresses the contextual reminder.
-- Apply schedule edits to future eligible occurrences. If an occurrence was already published that day, schedule changes do not generate another daily occurrence. Revalidate existing cards under the current action settings.
-- Preserve the current daylight saving behavior and delivery window for MVP. Expire reminders at the relevant local day's boundary. Avoid showing stale reminders after a missed window or backend restart.
-- Keep the check-in usable if Luna skips a reminder or generation fails. Preserve the existing bounded retries and manual check-in flow.
-- Enable background scheduling for invited users with explicit feature configuration. Enumerate only the permitted account directories within the private service. Retain existing storage isolation and the one-process scheduler assumption for the MVP.
-
-**Acceptance**
-
-- Automated clock-based tests cover scheduling, changed preferences, completion during generation, opt-out, daylight saving transitions, midnight, weekly/weekday cadence and restart recovery.
-- A due reminder points to one saved contextual entry. Opening it manually or from a notification resolves to the same entry. Guest and private account scheduling run within their own storage boundaries.
-
-## Phase 3 — Present in-app notifications (implemented)
-
-- Reuse the existing ready-reminder feed and prepared-entry open API. Share a
-  foreground/resume refresh across the app's tabs so the banner can appear on
-  Today, Journey and Me. Use the existing authenticated workspace context.
-- Present a compact white card below the Moodi header with the purple wave icon,
-  **Time for your check-in**, short contextual reminder text, **Open check-in**,
-  and a dismissal control. The design appears on desktop web, mobile web,
-  iOS and Android.
-- Show each eligible occurrence once on the current device. Dismissing the
-  banner preserves the due card on Today; reopening the same tab or navigating
-  between screens should respect dismissal. Scope dismissal to the current
-  identity and occurrence ID.
-- Tap to open the real prepared entry through the existing check-in wizard.
-  Revalidate eligibility before opening. Completed, disabled or expired
-  reminders disappear automatically. Defer banners during recording and an
-  active check-in.
-- Display eligible reminders when the app is foregrounded or reopened. The
-  scheduler can prepare the check-in while the app is closed.
-
-## Phase 4 — Test and verify the in-app experience (implemented)
-
-For a quick judge preview, a small **Test reminder** button in Me triggers
-the same banner after two seconds. This preview needs no permissions or
-fictional therapy history. If an eligible real mood check-in exists, the banner
-can open it. If no reminder is ready, the preview opens today’s eligible
-Record mood check-in and prepares its context through the existing wizard.
-With no check-in due, it opens Today. Normal scheduled reminders
-continue using the contextual backend. Use the existing protected standalone
-test endpoint and injected-clock tests to exercise context preparation.
-
-Both clients share one reminder feed across their main tabs, refresh on
-foreground/resume and poll every 15 seconds. Dismissal stores an expiring
-hash of the identity and occurrence in the browser, or a scoped opaque
-occurrence ID in app-private native storage. Confirm the experience on the
-hosted guest demo before sharing the judge link.
-
-## Phase 5 — Extend to other actions (after the MVP)
-
-Extend the shared reminder presentation to scheduled relaxation/breathing,
-enjoyable activities and todos once their eligibility and completion rules
-are defined. Preserve the original therapy agreement and action history.
+Session preparation reminders use the shared worker and the next saved appointment. Enable them in **Me → Reminders** and choose a lead time of one hour, one day or two days. The banner opens the existing pre-session summary and expires when the appointment starts. Rescheduling invalidates the previous reminder.

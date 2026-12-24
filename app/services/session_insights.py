@@ -154,6 +154,55 @@ def _to_generated_result(result: SessionInsightsDraftResult) -> SessionInsightsR
     return SessionInsightsResult.model_validate(payload)
 
 
+def _next_candidate_id(result: SessionInsightsResult) -> str:
+    numbers = (
+        int(candidate.id[1:])
+        for candidate in result.action_candidates
+        if re.fullmatch(r"C\d+", candidate.id)
+    )
+    return f"C{max(numbers, default=0) + 1}"
+
+
+def _default_mood_configuration() -> RecordMoodConfiguration:
+    return RecordMoodConfiguration(
+        input_kind="numeric_0_10",
+        context_enabled=True,
+        scale_origin="moodi_default",
+        scale=MoodScaleDefinition(
+            id="overall-day-mood-0-10-v1",
+            construct="overall_day_mood",
+            minimum=0,
+            maximum=10,
+            minimum_label="worst",
+            maximum_label="best",
+            direction="low_to_high",
+            version="1",
+        ),
+    )
+
+
+def _with_mood_suggestion(result: SessionInsightsResult) -> SessionInsightsResult:
+    if any(isinstance(candidate, RecordMoodCandidate) for candidate in result.action_candidates):
+        return result
+    suggestion = RecordMoodCandidate(
+        id=_next_candidate_id(result),
+        type="record_mood",
+        state="review_ready",
+        actor="client",
+        exact_task="Record mood",
+        source_excerpt="",
+        frequency="as needed",
+        timing=None,
+        reference_period="whole day",
+        start_date=None,
+        end_date=None,
+        configuration=_default_mood_configuration(),
+        unknowns=[],
+        source_ids=[],
+    )
+    return result.model_copy(update={"action_candidates": [*result.action_candidates, suggestion]})
+
+
 @dataclass(frozen=True)
 class CompletedSessionInsights:
     recording_id: UUID
@@ -363,6 +412,7 @@ class SessionInsightsService:
                 reason="missing_valid_result",
             )
         result = self._refine_todo_wording(recording_id, result, segments)
+        result = _with_mood_suggestion(result)
 
         completed = CompletedSessionInsights(
             session_date=session_date,
@@ -630,13 +680,8 @@ class SessionInsightsService:
             optional_energy = bool(
                 re.search(r"\bI\s+can\s+add\s+an?\s+energy\s+rating\b", text, re.I)
             )
-            existing_numbers = [
-                int(candidate.id[1:])
-                for candidate in result.action_candidates
-                if re.fullmatch(r"C\d+", candidate.id)
-            ]
             candidate = RecordMoodCandidate(
-                id=f"C{max(existing_numbers, default=0) + 1}",
+                id=_next_candidate_id(result),
                 type="record_mood",
                 state="review_ready",
                 actor="client",
@@ -649,21 +694,7 @@ class SessionInsightsService:
                 start_date=None,
                 end_date=None,
                 duration_days=14,
-                configuration=RecordMoodConfiguration(
-                    input_kind="numeric_0_10",
-                    context_enabled=True,
-                    scale_origin="moodi_default",
-                    scale=MoodScaleDefinition(
-                        id="overall-day-mood-0-10-v1",
-                        construct="overall_day_mood",
-                        minimum=0,
-                        maximum=10,
-                        minimum_label="worst",
-                        maximum_label="best",
-                        direction="low_to_high",
-                        version="1",
-                    ),
-                ),
+                configuration=_default_mood_configuration(),
                 unknowns=[],
                 source_ids=[segment["id"]],
             )
@@ -1023,6 +1054,7 @@ class SessionInsightsService:
             result = _to_generated_result(response.result)
             if response.draft_id != self._draft_id(request_fingerprint, result):
                 raise ValueError("Insights draft ID does not match its contents")
+            # Keep the saved draft ID so existing summary and action decisions stay valid.
             return CompletedSessionInsights(
                 session_date=response.session_date,
                 recording_id=response.recording_id,
@@ -1032,7 +1064,7 @@ class SessionInsightsService:
                 model=response.model,
                 request_fingerprint=request_fingerprint,
                 generated_at=response.generated_at,
-                result=result,
+                result=_with_mood_suggestion(result),
             )
         except Exception as error:
             raise InsightsStorageError("Failed to load session insights") from error

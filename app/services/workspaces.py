@@ -15,7 +15,7 @@ from uuid import uuid4
 from starlette.datastructures import State
 
 from app.core.logging import get_logger
-from app.services.mood_reminders import run_owner_reminders
+from app.services.reminder_scheduler import POLL_SECONDS, run_owner_reminders
 
 logger = get_logger("services.workspaces")
 
@@ -165,7 +165,7 @@ class WorkspaceRegistry:
     def _tick_workspace(self, workspace_id: str) -> None:
         with self.background_services(workspace_id) as services:
             if services is not None:
-                services.mood_reminder_service.tick()
+                services.reminder_scheduler.tick()
 
     @contextmanager
     def background_services(self, workspace_id: str) -> Iterator[State | None]:
@@ -200,6 +200,6 @@ class WorkspaceRegistry:
                     "event=workspace_maintenance_failed error_type=%s", type(error).__name__
                 )
             try:
-                await asyncio.wait_for(stop.wait(), timeout=15)
+                await asyncio.wait_for(stop.wait(), timeout=POLL_SECONDS)
             except TimeoutError:
                 continue

@@ -1,6 +1,7 @@
 import json
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -305,6 +306,33 @@ def test_invalid_evidence_is_regenerated_once(
     assert response.status_code == 200
     assert fake_openai.responses.insights_call_count == 2
     assert response.json()["result"]["facts"][0]["source_ids"] == ["S2"]
+
+
+def test_saved_review_gains_mood_suggestion_without_regeneration(
+    insights_client: TestClient, fake_openai: FakeOpenAIClient
+) -> None:
+    recording = upload_recording(insights_client)
+    recording_id = UUID(recording["id"])
+    assert insights_client.post(f"/recordings/{recording_id}/transcription").status_code == 200
+    path = f"/recordings/{recording_id}/insights"
+    assert insights_client.post(path, json={}).status_code == 200
+    service = insights_client.app.state.session_insights_service
+    completed = service.load_completed(recording_id)
+    legacy_result = completed.result.model_copy(update={"action_candidates": []})
+    legacy_draft_id = service._draft_id(completed.request_fingerprint, legacy_result)
+    service._save(replace(completed, draft_id=legacy_draft_id, result=legacy_result))
+
+    saved = insights_client.get(path)
+    assert saved.status_code == 200, saved.text
+    payload = saved.json()
+    assert payload["draft_id"] == legacy_draft_id
+    original = completed.response().model_dump(mode="json")
+    assert payload["result"]["sections"] == original["result"]["sections"]
+    [candidate] = payload["result"]["action_candidates"]
+    assert candidate["type"] == "record_mood"
+    assert candidate["source_ids"] == []
+    assert insights_client.post(path, json={}).json() == payload
+    assert fake_openai.responses.insights_call_count == 1
 
 
 def test_stale_prompt_cache_is_regenerated(

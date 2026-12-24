@@ -14,7 +14,7 @@ from app.api.workspace_sessions import COOKIE
 from app.core.config import Settings
 from app.main import create_app
 from app.schemas.session_insights import SessionInsightsResult
-from app.services.mood_reminders import run_owner_reminders
+from app.services.reminder_scheduler import run_owner_reminders
 from app.services.workspaces import WorkspaceRegistry
 from tests.test_actions import entry_values, reviewed_settings
 from tests.test_pre_session_insights import BriefClient
@@ -236,7 +236,7 @@ def test_workspace_reminder_workers_are_concurrent_and_reset_waits_for_active_ow
                 raise RuntimeError("fictional owner failure")
             second_finished.set()
 
-        state.mood_reminder_service = SimpleNamespace(tick=tick)
+        state.reminder_scheduler = SimpleNamespace(tick=tick)
 
     registry = WorkspaceRegistry(tmp_path, 3600, configure)
     first, first_token = registry.resume(None)

@@ -30,6 +30,33 @@ def get_session_insights_service(request: Request) -> SessionInsightsService:
     return workspace_services(request).session_insights_service
 
 
+@router.get("/{recording_id}/insights", response_model=SessionInsightsResponse)
+def get_saved_session_insights(
+    recording_id: UUID,
+    request: Request,
+    include_todos: bool = False,
+) -> SessionInsightsResponse:
+    try:
+        get_recording_storage(request).find(
+            recording_id,
+            include_demo=request.app.state.settings.demo_sources_enabled,
+        )
+        completed = get_session_insights_service(request).load_completed(recording_id)
+    except RecordingNotFoundError as error:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(error)) from error
+    except InsightsStorageError as error:
+        logger.error("event=insights_storage_failed recording_id=%s", recording_id)
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Could not load session insights",
+        ) from error
+    if completed is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="No session insights found"
+        )
+    return completed.response(include_todos=include_todos)
+
+
 @router.post(
     "/{recording_id}/insights",
     response_model=SessionInsightsResponse,

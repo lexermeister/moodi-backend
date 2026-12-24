@@ -14,6 +14,7 @@ from tests.test_session_insights import FakeOpenAIClient
         ("low-mood", "twelve minutes"),
         ("social-anxiety", "on the train"),
         ("perfectionism", "six times"),
+        ("mood-check-in", "whole day felt"),
     ],
 )
 def test_demo_transcript_uses_the_normal_summary_pipeline_without_audio(
@@ -34,10 +35,20 @@ def test_demo_transcript_uses_the_normal_summary_pipeline_without_audio(
         assert not fake.audio.transcriptions.calls
 
         summary = client.post(
-            f"/recordings/{data['recording_id']}/insights",
+            f"/recordings/{data['recording_id']}/insights?include_todos=true",
             json={"session_date": data["session_date"]},
         )
         assert summary.status_code == 200, summary.text
+        [candidate] = summary.json()["result"]["action_candidates"]
+        assert candidate["type"] == "record_mood"
+        assert candidate["source_ids"] == []
+        assert candidate["source_excerpt"] == ""
+        resolution = client.get(
+            f"/recordings/{data['recording_id']}/action-candidates/{candidate['id']}/resolution"
+        )
+        assert resolution.status_code == 200
+        assert resolution.json()["status"] == "needs_setup"
+        assert client.get("/actions").json() == {"actions": []}
         assert fake.responses.insights_call_count == 1
         assert marker in fake.responses.calls[-1]["input"][1]["content"]
         assert not fake.audio.transcriptions.calls

@@ -22,6 +22,7 @@ from app.api import (
     pre_session_insights,
     private_history,
     recordings,
+    reminders,
     session_insights,
     session_insights_review,
     therapist_reviews,
@@ -39,9 +40,13 @@ from app.services.pre_session_insights import PreSessionInsightsService
 from app.services.private_accounts import MARKER, PrivateAccounts, reject_private_storage
 from app.services.private_history import PrivateHistory
 from app.services.recording_storage import RecordingStorage
+from app.services.recurring_reminders import RecurringReminderService
+from app.services.reminder_scheduler import ReminderScheduler
 from app.services.session_insights import SessionInsightsService
 from app.services.session_insights_review import SessionInsightsReviewService
+from app.services.session_reminders import SessionReminderService
 from app.services.therapist_reviews import TherapistReviews
+from app.services.todo_reminders import TodoReminderService
 from app.services.transcript_store import TranscriptStore
 from app.services.transcription import (
     OpenAIMoodPreparationGenerator,
@@ -149,6 +154,24 @@ def configure_workspace_services(
         enabled=settings.mood_reminders_enabled,
     )
     state.mood_reminder_service = reminder_service
+    state.todo_reminder_service = TodoReminderService(
+        action_service, enabled=settings.mood_reminders_enabled
+    )
+    state.recurring_reminder_service = RecurringReminderService(
+        action_service,
+        state.activity_attempt_service,
+        state.practice_attempt_service,
+        enabled=settings.mood_reminders_enabled,
+    )
+    state.session_reminder_service = SessionReminderService(
+        action_service, enabled=settings.mood_reminders_enabled
+    )
+    state.reminder_scheduler = ReminderScheduler(
+        reminder_service,
+        state.todo_reminder_service,
+        state.recurring_reminder_service,
+        state.session_reminder_service,
+    )
 
 
 def create_app(
@@ -222,11 +245,10 @@ def create_app(
             application_settings.recordings_path,
             transcription_client,
         )
-        reminder_service = application.state.mood_reminder_service
         stop_reminders = asyncio.Event()
         reminder_worker = (
-            asyncio.create_task(reminder_service.watch(stop_reminders))
-            if reminder_service.enabled
+            asyncio.create_task(application.state.reminder_scheduler.watch(stop_reminders))
+            if application_settings.mood_reminders_enabled
             else None
         )
         logger.info(
@@ -274,6 +296,7 @@ def create_app(
         session_insights_review.router,
         actions.router,
         mood_reminders.router,
+        reminders.router,
         activity_attempts.router,
         practice_attempts.router,
         pre_session_insights.router,

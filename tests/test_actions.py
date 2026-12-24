@@ -437,6 +437,42 @@ def test_different_mood_scale_blocks_updating_ongoing_action(recordings_dir: Pat
         assert len(client.get("/actions").json()["actions"]) == 1
 
 
+def test_default_mood_suggestion_links_existing_action_with_its_settings(
+    recordings_dir: Path,
+) -> None:
+    fake = FakeOpenAIClient(record_mood_candidate=True)
+    with configured_client(recordings_dir, fake) as client:
+        recording, insights = generate_candidate(client)
+        action = activate_ongoing_candidate(client, recording, insights)["action"]
+        action_path = recordings_dir / "actions" / "records" / f"{action['id']}.json"
+        action["settings"]["configuration"]["scale"]["id"] = "another-mood-scale"
+        action["settings"]["what_to_record"] = ["mood", "energy"]
+        action_path.write_text(json.dumps(action), encoding="utf-8")
+
+        fake.responses.record_mood_candidate = False
+        next_recording, next_insights = generate_candidate(client)
+        [suggestion] = next_insights["result"]["action_candidates"]
+        assert suggestion["source_ids"] == []
+        url = f"/recordings/{next_recording['id']}/action-candidates/{suggestion['id']}"
+        resolution = client.get(f"{url}/resolution").json()
+        assert resolution["status"] == "already_active"
+        assert resolution["action"] == action
+
+        linked = client.put(
+            f"{url}/review",
+            json={
+                "draft_id": next_insights["draft_id"],
+                "source_version": next_insights["source_version"],
+                "disposition": "activate",
+                "settings": reviewed_settings(suggestion)
+                | {"what_to_record": action["settings"]["what_to_record"]},
+            },
+        )
+        assert linked.status_code == 200, linked.text
+        assert linked.json()["disposition"] == "linked_existing"
+        assert client.get("/actions").json() == {"actions": [action]}
+
+
 def test_candidate_activation_rejects_clinical_setting_edits(recordings_dir: Path) -> None:
     fake_openai = FakeOpenAIClient(record_mood_candidate=True)
     with configured_client(recordings_dir, fake_openai) as client:
