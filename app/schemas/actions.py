@@ -3,7 +3,7 @@ from typing import Literal
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import AwareDatetime, Field, model_validator
+from pydantic import AwareDatetime, Field, field_validator, model_validator
 
 from app.schemas.action_schedule import ActionSchedule
 from app.schemas.mood_preparation import (
@@ -215,6 +215,47 @@ class TodoOccurrenceCompletion(StrictModel):
     completed_at: AwareDatetime
 
 
+type TodoOutcomeStatus = Literal["completed", "partly_completed", "skipped"]
+
+
+class TodoOutcomeValues(StrictModel):
+    outcome: TodoOutcomeStatus
+    relevant_date: date
+    occurrence_date: date | None = None
+    note: str | None = Field(default=None, max_length=2000)
+
+    @field_validator("note")
+    @classmethod
+    def blank_note_is_absent(cls, value: str | None) -> str | None:
+        return value if value and value.strip() else None
+
+    @model_validator(mode="after")
+    def validate_occurrence_date(self) -> "TodoOutcomeValues":
+        if self.occurrence_date is not None and self.occurrence_date != self.relevant_date:
+            raise ValueError("The report date must match the repeating To-do occurrence")
+        return self
+
+
+class SaveTodoOutcomeRequest(TodoOutcomeValues):
+    expected_revision: int = Field(ge=1)
+    expected_outcome_id: UUID | None = None
+    time_zone: str = Field(min_length=1, max_length=120)
+
+    @field_validator("time_zone")
+    @classmethod
+    def valid_zone(cls, value: str) -> str:
+        try:
+            ZoneInfo(value)
+        except (ZoneInfoNotFoundError, ValueError) as error:
+            raise ValueError("Choose a valid timezone") from error
+        return value
+
+
+class TodoOutcome(TodoOutcomeValues):
+    id: UUID
+    recorded_at: AwareDatetime
+
+
 class TodoAction(ScheduledAction):
     id: UUID
     type: Literal["todo"]
@@ -232,6 +273,7 @@ class TodoAction(ScheduledAction):
     created_at: datetime
     revision: int = Field(ge=1)
     completed_at: datetime | None = None
+    outcomes: list[TodoOutcome] = Field(default_factory=list, exclude_if=lambda value: not value)
     occurrence_completions: list[TodoOccurrenceCompletion] = Field(
         default_factory=list, exclude_if=lambda value: not value
     )
