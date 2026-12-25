@@ -60,6 +60,32 @@ class BriefClient(FakeOpenAIClient):
         self.responses.parse = parse
 
 
+def test_standalone_sample_can_be_used_as_previous_session(recordings_dir):
+    from tests.test_workspaces import WorkspaceTestClient
+
+    with configured_client(recordings_dir, WorkspaceTestClient()) as client:
+        sample = client.post("/demo/transcripts", json={"case": "mood-check-in"})
+        assert sample.status_code == 201, sample.text
+        recording_id = sample.json()["recording_id"]
+        assert (
+            client.post(
+                f"/recordings/{recording_id}/insights",
+                json={"session_date": sample.json()["session_date"]},
+            ).status_code
+            == 200
+        )
+
+        request = {"recording_id": recording_id, "time_zone": "UTC"}
+        loaded = client.get("/pre-session-insights", params=request)
+        assert loaded.status_code == 200, loaded.text
+        assert loaded.json() is None
+        generated = client.post("/pre-session-insights", json=request)
+        assert generated.status_code == 200, generated.text
+        assert client.get("/pre-session-insights", params=request).json() == generated.json()
+        missing = request | {"recording_id": str(uuid4())}
+        assert client.get("/pre-session-insights", params=missing).status_code == 404
+
+
 def test_uses_current_review_and_full_interval_and_reuses_saved_brief(recordings_dir, monkeypatch):
     class FrozenClock(datetime):
         @classmethod

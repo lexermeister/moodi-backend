@@ -14,6 +14,7 @@ from app.schemas.actions import (
     MoodAction,
     MoodEntry,
     PracticeAction,
+    SaveTodoOutcomeRequest,
     TodoAction,
 )
 from app.schemas.activity_attempts import ActivityAttempt
@@ -33,10 +34,11 @@ from app.schemas.wave import (
     WaveTranscriptMessage,
     WaveTurn,
 )
-from app.services.actions import ActionError
+from app.services.action_schedule import alert_occurrence, occurrence_schedule
+from app.services.actions import ActionConflictError, ActionError, ActionNotFoundError
 from app.services.agent_runner import StoredRun
 from app.services.wave_mood import SKIP_MOOD_DETAILS, THANKS, collect_mood, save_mood
-from app.services.wave_report import collect_report, save_report
+from app.services.wave_report import collect_report, collect_todo_report, save_report
 
 KINDS = {
     "todo": "To-do",
@@ -228,7 +230,15 @@ class WaveAgent:
     def run_turn(self, run: StoredRun):
         self.run = run
         message = self.request.message.strip()
-        if self.request.cancel or CANCEL.fullmatch(message):
+        if (
+            self.request.cancel
+            or CANCEL.fullmatch(message)
+            or (
+                run.wave_report
+                and run.wave_report.kind == "todo"
+                and message.casefold() == "cancel"
+            )
+        ):
             was_mood = run.wave_mood is not None
             run.wave_mood = None
             run.wave_report = None
@@ -279,6 +289,7 @@ class WaveAgent:
                                 exclude={
                                     "action_id",
                                     "action_revision",
+                                    "expected_outcome_id",
                                 },
                             )
                             if run.wave_report
@@ -463,13 +474,60 @@ class WaveAgent:
         for index, action in enumerate(self.inventory):
             recent = []
             if isinstance(action, TodoAction):
-                if action.completed_at:
-                    recent = [
+                now = self.services.todo_reminder_service.now()
+                zone = self.actions.todo_outcome_zone(action, self.zone.key)
+                today = now.astimezone(zone).date()
+                repeat = action.schedule.repeat if action.schedule else None
+                current = (
+                    occurrence_schedule(action.schedule, action.schedule.time or "00:00")
+                    if repeat
+                    else None
+                )
+                available_today = current.includes(today) if current else not repeat
+                done_today = self.actions.todo_completed_at(action, today if repeat else None)
+                todo = {
+                    "today": today.isoformat(),
+                    "repeat": repeat,
+                    "available_today": available_today,
+                    "completed": bool(done_today),
+                    "completed_today": bool(
+                        done_today and (repeat or done_today.astimezone(zone).date() == today)
+                    ),
+                }
+                by_scope = {entry.occurrence_date: entry for entry in action.outcomes}
+                recent = [
+                    {
+                        "status": "confirmed",
+                        "outcome": entry.outcome,
+                        "date": entry.relevant_date.isoformat(),
+                    }
+                    for entry in by_scope.values()
+                ]
+                recent.extend(
+                    {
+                        "status": "confirmed",
+                        "outcome": "completed",
+                        "date": entry.local_date.isoformat(),
+                    }
+                    for entry in action.occurrence_completions
+                    if entry.local_date not in by_scope
+                )
+                if (
+                    action.completed_at
+                    and None not in by_scope
+                    and not any(
+                        entry.completed_at == action.completed_at
+                        for entry in action.occurrence_completions
+                    )
+                ):
+                    recent.append(
                         {
                             "status": "confirmed",
-                            "date": action.completed_at.astimezone(self.zone).date().isoformat(),
+                            "outcome": "completed",
+                            "date": action.completed_at.astimezone(zone).date().isoformat(),
                         }
-                    ]
+                    )
+                recent = sorted(recent, key=lambda entry: entry["date"], reverse=True)[:3]
             elif isinstance(action, MoodAction):
                 today = self.mood_day(action)
                 entries = self.actions.list_entries(action.id, today - timedelta(days=7), today)
@@ -489,6 +547,8 @@ class WaveAgent:
                 "kind": KINDS[action.type],
                 "recent": recent,
             }
+            if isinstance(action, TodoAction):
+                item.update(todo)
             if isinstance(action, MoodAction):
                 item["input_kind"] = action.settings.configuration.input_kind
             if isinstance(action, ActivityAction):
@@ -526,11 +586,15 @@ class WaveAgent:
             action = self.actions.load_mood_action(self.run.wave_mood.action_id)
             return self.log_mood(action, decision)
         if choice == "continue_wave_report" and self.run.wave_report:
+            if self.run.wave_report.kind == "todo":
+                return self.todo_report(self.run.wave_report.action_id, decision)
             action = self.actions.load_action(self.run.wave_report.action_id)
             return self.report(action, decision)
 
         if target is None:
             raise ValueError("Action required")
+        if choice == "complete_wave_action" and isinstance(target, TodoAction):
+            return self.todo_report(target.id, decision, observed=target)
         action = self.actions.load_action(target.id)
         if action.state != "active":
             return WaveReply(message="That action is no longer active."), "wave_already_saved"
@@ -543,8 +607,6 @@ class WaveAgent:
             "open_wave_action",
         }:
             return self.report(action, decision)
-        if choice == "complete_wave_action":
-            return self.complete(action, decision)
         return self.open_action(action)
 
     def ask_match(self, candidates):
@@ -581,35 +643,37 @@ class WaveAgent:
             for kind in KINDS.values()
             if re.search(r"\b" + re.escape(kind.casefold()) + r"\b", text)
         ]
+        pool = self.inventory
         if explicit == [KINDS[chosen.type]]:
-            return matched
+            pool = [action for action in pool if action.type == chosen.type]
         # Independently catch identical names across action families, even if the model omits one.
         name = re.sub(r"[^\w]+", " ", label(chosen).casefold()).strip()
         return [
             action
-            for action in self.inventory
+            for action in pool
             if re.sub(r"[^\w]+", " ", label(action).casefold()).strip() == name
         ]
 
     def overview(self):
         items = self.observations["actions"]
+
+        def done_today(item):
+            if item["kind"] == "To-do":
+                return item["completed_today"]
+            return any(
+                entry["status"] == "confirmed" and entry["date"] == self.today.isoformat()
+                for entry in item["recent"]
+            )
+
         pending = [
             item["label"]
             for item in items
-            if not any(
-                attempt["status"] == "confirmed"
-                and (item["kind"] == "To-do" or attempt["date"] == self.today.isoformat())
-                for attempt in item["recent"]
-            )
+            if item["kind"] == "To-do" and item["available_today"] and not item["completed"]
         ]
-        done = [
-            item["label"]
-            for item in items
-            if any(
-                attempt["status"] == "confirmed" and attempt["date"] == self.today.isoformat()
-                for attempt in item["recent"]
-            )
-        ]
+        pending.extend(
+            item["label"] for item in items if item["kind"] != "To-do" and not done_today(item)
+        )
+        done = [item["label"] for item in items if done_today(item)]
         text = "Still open: " + ", ".join(pending[:5]) + "." if pending else "Nothing pending."
         if done:
             text += " Done today: " + ", ".join(done[:5]) + "."
@@ -632,15 +696,120 @@ class WaveAgent:
     def attempt_day(self, attempt):
         return attempt.relevant_date or attempt.created_at.astimezone(self.zone).date()
 
-    def complete(self, action, decision):
-        if not isinstance(action, TodoAction) or (
-            decision.outcome != "completed" or decision.day_offset not in (None, 0)
+    def todo_report(
+        self, action_id: UUID, decision: WaveDecision, *, observed: TodoAction | None = None
+    ) -> tuple[WaveReply, Outcome]:
+        pending = self.run.wave_report
+        now = self.services.todo_reminder_service.now()
+        try:
+            action = self.actions.load_todo(action_id)
+        except ActionNotFoundError:
+            return self.todo_plan_changed()
+        revision = pending.action_revision if pending else observed.revision if observed else None
+        if action.revision != revision or (
+            pending and (pending.kind != "todo" or pending.action_id != action.id)
         ):
-            return self.open_action(action)
-        if action.completed_at:
-            return WaveReply(message=f"{label(action)} is already complete."), "wave_already_saved"
-        self.actions.complete_todo(action.id)
-        return WaveReply(message=f"Marked {label(action)} complete.", changed=True), "wave_saved"
+            return self.todo_plan_changed()
+
+        zone = self.actions.todo_outcome_zone(action, self.zone.key)
+        today = now.astimezone(zone).date()
+        explicit_day = decision.todo_date
+        if explicit_day is None and decision.day_offset is not None:
+            explicit_day = today + timedelta(days=decision.day_offset)
+        day = pending.day if pending else explicit_day or today
+        if day > today or (pending and explicit_day is not None and explicit_day != pending.day):
+            self.run.wave_report = None
+            return WaveReply(
+                message="Which date did this actually happen? I can log today or an earlier date.",
+                waiting=True,
+                can_skip=True,
+            ), "wave_clarification_pending"
+        repeat = action.schedule and action.schedule.repeat
+        occurrence = day if repeat else None
+        if repeat and not self.actions.action_is_confirmed(action):
+            return self.todo_plan_changed()
+        if repeat and not pending and explicit_day is None:
+            alert = alert_occurrence(action.schedule, now)
+            if (
+                alert
+                and alert[0] != today
+                and action.schedule_publication
+                and action.schedule_publication.local_date == alert[0]
+            ):
+                return WaveReply(
+                    message="Which date are you reporting for this repeating to-do?",
+                    waiting=True,
+                    can_skip=True,
+                ), "wave_clarification_pending"
+        if self.actions.todo_completed_at(action, occurrence):
+            self.run.wave_report = None
+            message = f"{label(action)} is already complete."
+            if repeat:
+                message = f"{label(action)} is already complete for that date."
+            return WaveReply(message=message), "wave_already_saved"
+        if repeat:
+            try:
+                self.actions._todo_occurrence_is_open(action, day, now)
+            except ActionConflictError:
+                self.run.wave_report = None
+                return WaveReply(
+                    message="That date isn’t on the schedule. Which date did you mean?",
+                    waiting=True,
+                    can_skip=True,
+                ), "wave_clarification_pending"
+
+        if pending is None:
+            latest = self.actions.latest_todo_outcome(observed, occurrence) if observed else None
+            self.run.wave_mood = None
+            pending = PendingWaveReport(
+                action_id=action.id,
+                action_revision=action.revision,
+                kind="todo",
+                day=day,
+                expected_outcome_id=latest.id if latest else None,
+            )
+        if decision.skip_details and not (
+            pending.asked_details or SKIP_DETAILS.fullmatch(self.request.message.strip())
+        ):
+            decision = decision.model_copy(update={"skip_details": False})
+        pending, question = collect_todo_report(pending, decision, self.request.message)
+        self.run.wave_report = pending
+        if question:
+            return question, "wave_report_pending"
+
+        self.run.wave_report = None
+        try:
+            _, saved = self.actions.save_todo_outcome(
+                action.id,
+                SaveTodoOutcomeRequest(
+                    outcome=pending.outcome,
+                    relevant_date=day,
+                    occurrence_date=occurrence,
+                    note=pending.details.notes,
+                    time_zone=zone.key,
+                    expected_revision=pending.action_revision,
+                    expected_outcome_id=pending.expected_outcome_id,
+                ),
+                now,
+            )
+        except (ActionConflictError, ActionNotFoundError):
+            return self.todo_plan_changed()
+        if not saved:
+            return WaveReply(
+                message=f"That outcome is already logged for {label(action)}."
+            ), "wave_already_saved"
+        message = (
+            f"Marked {label(action)} complete."
+            if pending.outcome == "completed"
+            else f"Logged the outcome for {label(action)}."
+        )
+        return WaveReply(message=message, changed=True), "wave_saved"
+
+    def todo_plan_changed(self):
+        self.run.wave_report = None
+        return WaveReply(
+            message="That to-do or its latest outcome changed, so I’ll leave this report unlogged."
+        ), "wave_left_unlogged"
 
     def report(self, action, decision):
         pending = self.run.wave_report

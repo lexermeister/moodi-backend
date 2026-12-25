@@ -109,7 +109,8 @@ class PreSessionInsightsService:
         # A fixed number of locks also bounds memory for requests with different recordings.
         self.locks = [Lock() for _ in range(16)]
         prompts = Path(__file__).resolve().parents[1] / "prompts"
-        self.prompt = (prompts / "pre_session_insights_v3.txt").read_text(encoding="utf-8")
+        self.prompt = (prompts / "pre_session_insights_v4.txt").read_text(encoding="utf-8")
+        self.prior_prompt = (prompts / "pre_session_insights_v3.txt").read_text(encoding="utf-8")
         # Earlier prompts identify the saved briefs that can be carried forward.
         self.previous_prompt = (prompts / "pre_session_insights_v2.txt").read_text(encoding="utf-8")
         self.legacy_prompt = (prompts / "pre_session_insights_v1.txt").read_text(encoding="utf-8")
@@ -182,6 +183,10 @@ class PreSessionInsightsService:
             return None
         if cached.fingerprint == fingerprint:
             return cached
+        if not any(item["kind"] == "todo_outcome" for item in interval.evidence) and (
+            cached.fingerprint == self._fingerprint(interval, self.prior_prompt)
+        ):
+            return self._migrate_cache(path, cached, fingerprint)
         # Earlier prompts did not check these notes for safety concerns.
         if any(
             item.get(field)
@@ -193,7 +198,7 @@ class PreSessionInsightsService:
         if cached.fingerprint == self._fingerprint(interval, self.previous_prompt):
             return self._migrate_cache(path, cached, fingerprint)
         # To-do completion is new evidence and requires a fresh narrative.
-        if any(item["kind"] == "todo_completion" for item in interval.evidence):
+        if any(item["kind"] in {"todo_completion", "todo_outcome"} for item in interval.evidence):
             return None
         period = interval.period
         legacy_start = period["period_start"]
@@ -470,23 +475,64 @@ class PreSessionInsightsService:
                         }
                     )
             else:
+                latest_outcomes = {}
+                for entry in action.outcomes:
+                    if not in_interval(entry.relevant_date, entry.recorded_at):
+                        continue
+                    latest_outcomes[entry.occurrence_date] = entry
+                    evidence.append(
+                        {
+                            "id": f"todo-outcome:{entry.id}",
+                            "kind": "todo_outcome",
+                            "date": entry.relevant_date.isoformat(),
+                            "agreement_ids": links,
+                            "task": action.settings.exact_task,
+                            "action_ref": f"todo:{action.id}",
+                            "occurrence_date": entry.occurrence_date.isoformat()
+                            if entry.occurrence_date
+                            else None,
+                            "recorded_at": entry.recorded_at.isoformat(),
+                            "outcome": entry.outcome,
+                            "notes": entry.note,
+                        }
+                    )
+                for entry in latest_outcomes.values():
+                    if outcome is None:
+                        outcome = action_outcome(action)
+                        outcomes.append(outcome)
+                    outcome.records.append(
+                        RecordedOutcome(
+                            day=entry.relevant_date, outcome=entry.outcome, note=entry.note
+                        )
+                    )
                 completions = [
-                    (f"todo:{action.id}:{entry.local_date}", entry.local_date, entry.completed_at)
+                    (entry.local_date, entry.local_date, entry.completed_at)
                     for entry in action.occurrence_completions
                 ]
                 if action.completed_at and not any(
                     entry.completed_at == action.completed_at
+                    and entry.local_date == action.settings.due_date
                     for entry in action.occurrence_completions
                 ):
                     completions.append(
                         (
-                            f"todo:{action.id}",
+                            None,
                             action.completed_at.astimezone(zone).date(),
                             action.completed_at,
                         )
                     )
-                for completion_id, day, completed_at in completions:
-                    if in_interval(day, completed_at):
+                recorded_completions = {
+                    (entry.occurrence_date, entry.recorded_at)
+                    for entry in action.outcomes
+                    if entry.outcome == "completed"
+                }
+                for occurrence, day, completed_at in completions:
+                    if (occurrence, completed_at) not in recorded_completions and in_interval(
+                        day, completed_at
+                    ):
+                        completion_id = (
+                            f"todo:{action.id}:{occurrence}" if occurrence else f"todo:{action.id}"
+                        )
                         if outcome:
                             outcome.records.append(RecordedOutcome(day=day, outcome="completed"))
                         evidence.append(
@@ -589,10 +635,11 @@ class PreSessionInsightsService:
                 "activity",
                 "practice",
                 "todo_completion",
+                "todo_outcome",
             }:
                 raise BriefValidationError(
                     "missing_interval_evidence",
-                    "Cite a check-in, activity, practice, or to-do completion "
+                    "Cite a check-in, activity, practice, or to-do outcome "
                     "in since_last_session, "
                     "or omit that section.",
                 )
