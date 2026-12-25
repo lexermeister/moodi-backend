@@ -17,12 +17,21 @@ from app.main import create_app
 from tests.test_private import app_for
 from tests.test_session_insights import FakeOpenAIClient
 from tests.therapist_review_fixture import fictional_review_provider
+from tests.wave_chat_fixture import SEED_PATH, seed_workspace, wave_provider
 
 
 def make_review_site(
-    root: Path, dist: Path, port: int, *, therapist_review: bool = False, agent: bool = False
+    root: Path,
+    dist: Path,
+    port: int,
+    *,
+    therapist_review: bool = False,
+    agent: bool = False,
+    wave_chat: bool = False,
 ):
-    if agent:
+    if wave_chat:
+        provider = wave_provider()
+    elif agent:
         from tests.test_agent import PlannerFixture, mock_check_in_models
         from tests.test_wave_agent import answer, mock_wave
 
@@ -90,6 +99,7 @@ def make_review_site(
             recordings_dir=root / "demo",
             therapist_review_demo_enabled=therapist_review,
             agent_inspector_enabled=agent,
+            wave_agent_enabled=wave_chat,
             openai_api_key="fictional",
         ),
         provider,
@@ -107,6 +117,8 @@ def make_review_site(
     async def dispatch(scope, receive, send):
         if scope["type"] == "lifespan":
             return await server(scope, receive, send)
+        if wave_chat and scope["path"] == SEED_PATH:
+            return await seed_workspace(demo, scope, receive, send)
         target = private if scope["path"].startswith("/private-api/") else demo
         await target(scope, receive, send)
         if (
@@ -126,8 +138,14 @@ async def exercise(dist: Path):
         port = sock.getsockname()[1]
         therapist_review = os.environ.get("MOODI_REVIEW_THERAPIST") == "1"
         agent = os.environ.get("MOODI_REVIEW_AGENT") == "1"
+        wave_chat = os.environ.get("MOODI_REVIEW_WAVE") == "1"
         site = make_review_site(
-            Path(directory), dist, port, therapist_review=therapist_review, agent=agent
+            Path(directory),
+            dist,
+            port,
+            therapist_review=therapist_review,
+            agent=agent,
+            wave_chat=wave_chat,
         )
         server = uvicorn.Server(uvicorn.Config(site, access_log=False))
         task = asyncio.create_task(server.serve(sockets=[sock]))
@@ -143,6 +161,8 @@ async def exercise(dist: Path):
             script = "check_therapist_review.cjs" if therapist_review else "check_private_web.cjs"
             if agent:
                 script = "check_agent.cjs"
+            if wave_chat:
+                script = "check_wave_chat.cjs"
             runner = dist.parent / "scripts" / script
             process = await asyncio.create_subprocess_exec("node", str(runner), str(port))
             return await process.wait()

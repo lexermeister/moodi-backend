@@ -1,0 +1,192 @@
+"""Fictional workspace and scripted replies for scripts/check_wave_chat.cjs in moodi-mobile.
+
+Loopback only. No model is called: replies are chosen from the words in the message.
+"""
+
+import time
+from datetime import UTC, datetime, timedelta
+from uuid import uuid4
+from zoneinfo import ZoneInfo
+
+from starlette.requests import Request
+from starlette.responses import JSONResponse
+
+from app.schemas.actions import (
+    ActivityAction,
+    ActivityActionSettings,
+    MoodAction,
+    PracticeAction,
+    PracticeActionSettings,
+    RecordMoodActionSettings,
+    RecordMoodConfiguration,
+    TodoAction,
+    TodoActionSettings,
+)
+from app.schemas.reminders import SessionAppointment
+from app.schemas.session_insights import (
+    MoodScaleDefinition,
+    SessionInsightsResult,
+    TodoWordingResult,
+)
+from tests.test_agent import PlannerFixture, mock_check_in_models
+from tests.test_wave_agent import answer, mock_wave
+from tests.therapist_review_fixture import fictional_review_provider
+
+SEED_PATH = "/__fixture__/seed"
+
+
+def wave_provider():
+    provider = PlannerFixture()
+    mock_check_in_models(provider)
+    sessions = fictional_review_provider().responses.parse
+    parse = provider.responses.parse
+
+    def respond(**kwargs):
+        # The sample sessions in the app are the ones the therapist review check already covers.
+        summary = kwargs["text_format"] in (SessionInsightsResult, TodoWordingResult)
+        return (sessions if summary else parse)(**kwargs)
+
+    provider.responses.parse = respond
+    failed: set[str] = set()
+
+    def choose(facts):
+        text = facts["message"].casefold()
+        if "slowly" in text:
+            time.sleep(1.5)
+        if "break once" in text and text not in failed:
+            failed.add(text)
+            raise RuntimeError("Fictional planner outage")
+        if facts["pending_mood"]:
+            if "out of ten" in text:
+                return answer("continue_wave_mood", mood_value=4)
+            return answer("continue_wave_mood", mood_context=facts["message"])
+        if facts["pending_report"]:
+            return answer(
+                "continue_wave_report",
+                outcome="completed",
+                report={"actual_minutes": 10, "how_it_went": facts["message"]},
+            )
+        if "long story" in text:
+            return answer("reply_wave", question="That sounds like a lot to carry. " * 4)
+        if "record a session" in text:
+            return answer("open_wave_recording")
+        if "hello" in text or "tell you" in text:
+            return answer("reply_wave", question="Thanks for telling me. I’m here to listen.")
+        if not facts["observations"]:
+            return answer("read_wave_actions")
+        names = [item["label"].casefold() for item in facts["observations"]["actions"]]
+        if "which" in text:
+            return answer("clarify_wave", matches=[0, 1], question="Which one did you finish?")
+        if "breathing" in text:
+            index = next(i for i, name in enumerate(names) if "breath" in name)
+            return answer("open_wave_action", matches=[index])
+        if "form" in text:
+            index = next(i for i, name in enumerate(names) if "form" in name)
+            return answer("complete_wave_action", matches=[index], outcome="completed")
+        index = next((i for i, name in enumerate(names) if "mood" in name), None)
+        if index is None:
+            return answer("reply_wave", question="Thanks for telling me.")
+        return answer("log_wave_mood", matches=[index], mood_feeling="low", day_offset=0)
+
+    mock_wave(provider, choose)
+    return provider
+
+
+def fictional_actions():
+    source = {
+        "state": "active",
+        "recording_id": uuid4(),
+        "transcript_version": "fictional",
+        "source_ids": ["S1"],
+        "source_excerpt": "Fictional plan",
+        "created_at": datetime.now(UTC) - timedelta(days=2),
+        "revision": 1,
+    }
+    return {
+        "mood": MoodAction(
+            id=uuid4(),
+            type="record_mood",
+            candidate_id="C1",
+            settings=RecordMoodActionSettings(
+                exact_task="Record mood",
+                frequency="daily",
+                reference_period="today",
+                duration_kind="ongoing",
+                duration_days=None,
+                configuration=RecordMoodConfiguration(
+                    input_kind="numeric_0_10",
+                    scale=MoodScaleDefinition(
+                        id="overall-day-mood-0-10-v1",
+                        construct="overall_day_mood",
+                        minimum=0,
+                        maximum=10,
+                        minimum_label="Very low",
+                        maximum_label="Very good",
+                        direction="low_to_high",
+                        version="1",
+                    ),
+                ),
+            ),
+            **source,
+        ),
+        "activity": ActivityAction(
+            id=uuid4(),
+            type="do_enjoyable_or_meaningful_activity",
+            candidate_id="C2",
+            agreed_frequency=None,
+            agreed_timing=None,
+            agreed_reference_period=None,
+            activity_mentions=[],
+            settings=ActivityActionSettings(
+                exact_task="Take a five-minute walk",
+                assignment_kind="specific",
+                agreed_activity="take a five-minute walk",
+                frequency="every day",
+            ),
+            **source,
+        ),
+        "practice": PracticeAction(
+            id=uuid4(),
+            type="practise_relaxation_breathing",
+            candidate_id="C3",
+            settings=PracticeActionSettings(
+                exact_task="Practice breathing", technique="Box breathing", duration_minutes=2
+            ),
+            **source,
+        ),
+        "todo": TodoAction(
+            id=uuid4(),
+            type="todo",
+            candidate_id="C4",
+            title="Send the form",
+            agreed_timing=None,
+            settings=TodoActionSettings(exact_task="Send the form", due_date=None),
+            **source,
+        ),
+    }
+
+
+def seed(services, kinds, session=None, zone="UTC"):
+    """Save the named fictional actions, and an appointment a number of minutes from now."""
+    actions = services.action_service
+    # These actions skip the session review that would normally confirm them.
+    actions.action_is_confirmed = lambda _: True
+    actions._todo_is_approved = lambda _: True
+    items = fictional_actions()
+    for kind in kinds:
+        item = items[kind]
+        actions._atomic_write(actions._action_path(item.id), item.model_dump(mode="json"))
+    if session is not None:
+        start = datetime.now(ZoneInfo(zone)) + timedelta(minutes=session)
+        services.session_reminder_service.save_appointment(
+            SessionAppointment(date=start.date(), time=start.strftime("%H:%M"), time_zone=zone)
+        )
+    return {kind: str(items[kind].id) for kind in kinds}
+
+
+async def seed_workspace(app, scope, receive, send):
+    request = Request(scope, receive)
+    body = await request.json()
+    services = app.state.workspace_registry.services[body["workspace"]]
+    saved = seed(services, body.get("actions", []), body.get("session"), body.get("zone", "UTC"))
+    await JSONResponse(saved)(scope, receive, send)

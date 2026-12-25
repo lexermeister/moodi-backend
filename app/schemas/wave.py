@@ -1,6 +1,6 @@
 from datetime import date, datetime
 from typing import Literal
-from uuid import UUID
+from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import Field, field_validator
@@ -37,6 +37,13 @@ class WaveTranscriptMessage(StrictModel):
     at: datetime
 
 
+class WaveChoiceRef(StrictModel):
+    """The choice someone tapped. The server resolves it against the offer it stored."""
+
+    offer_id: UUID
+    choice_id: str = Field(min_length=1, max_length=80)
+
+
 class WaveTurn(StrictModel):
     message: str = Field(min_length=1, max_length=1500, pattern=r"\S")
     sequence: int | None = Field(default=None, ge=1, le=2_147_483_647)
@@ -46,6 +53,7 @@ class WaveTurn(StrictModel):
     time_zone: str = Field(min_length=1, max_length=120)
     previous_reply: str | None = Field(default=None, max_length=600)
     cancel: bool = False
+    choice: WaveChoiceRef | None = None
 
     @field_validator("time_zone")
     @classmethod
@@ -111,6 +119,43 @@ class WaveDecision(StrictModel):
     skip_details: bool = False
 
 
+type WaveActionKind = Literal["mood", "activity", "practice", "todo"]
+
+
+class WaveChoice(StrictModel):
+    id: str = Field(min_length=1, max_length=80)
+    label: str = Field(min_length=1, max_length=1200)
+    role: Literal["accept", "option", "decline"] = "option"
+    kind: WaveActionKind | None = None
+    # A destination opens the existing guided screen on the device. It is never sent back.
+    destination: Literal["practice"] | None = None
+    action_id: UUID | None = None
+
+
+class WaveOffer(StrictModel):
+    """Choices for the question in this reply. Built from saved state, never from model text."""
+
+    id: UUID = Field(default_factory=uuid4)
+    kind: Literal["mood_consent", "mood_details", "outcome", "report_details", "action"]
+    choices: list[WaveChoice] = Field(min_length=1, max_length=5)
+
+
+class WaveReceipt(StrictModel):
+    """What was stored, copied from the saved record after the write succeeded."""
+
+    kind: WaveActionKind | Literal["reminder"]
+    action_id: UUID
+    entry_id: UUID | None = None
+    title: str
+    day: date | None = None
+    occurrence_date: date | None = None
+    time: str | None = None
+    outcome: ReportOutcome | None = None
+    actual_minutes: float | None = None
+    mood_value: int | None = None
+    mood_label: str | None = None
+
+
 class WaveReply(StrictModel):
     message: str
     archive_after: datetime | None = None
@@ -122,3 +167,6 @@ class WaveReply(StrictModel):
         | None
     ) = None
     action_id: UUID | None = None
+    offer: WaveOffer | None = None
+    receipt: WaveReceipt | None = None
+    failed: bool = False

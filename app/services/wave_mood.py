@@ -6,6 +6,7 @@ from app.schemas.actions import ConfirmMoodEntryRequest, MoodAction, MoodEntry, 
 from app.schemas.agent import Outcome
 from app.schemas.wave import PendingWaveMood, WaveDecision, WaveReply
 from app.services.actions import ActionConflictError, ActionService
+from app.services.wave_ui import mood_consent_offer, mood_details_offer
 
 THANKS = "Thanks for telling me. Is there anything else you’d like to share?"
 DECLINE = re.compile(r"^(?:no(?: thanks)?|not now|nope)[.!]?$", re.I)
@@ -91,6 +92,7 @@ def collect_mood(
                 message="Thanks for telling me. Would you like to record that as a mood check-in?",
                 waiting=True,
                 can_skip=True,
+                offer=mood_consent_offer(),
             ),
             "wave_mood_consent_pending",
         )
@@ -133,7 +135,7 @@ def collect_mood(
     )
     return (
         pending,
-        WaveReply(message=question, waiting=True, can_skip=True),
+        WaveReply(message=question, waiting=True, can_skip=True, offer=mood_details_offer()),
         "wave_mood_details_pending",
     )
 
