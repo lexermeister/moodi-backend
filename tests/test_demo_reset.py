@@ -24,6 +24,9 @@ def test_restart_demo_clears_generated_data_and_preserves_fixture(tmp_path: Path
     actions = directory / "actions" / "entries" / str(uuid4())
     actions.mkdir(parents=True)
     (actions / "entry.json").write_text("test data")
+    agent_runs = directory / "agent-runs"
+    agent_runs.mkdir()
+    (agent_runs / "fictional-wave.json").write_text("test conversation")
     fixture = directory / f"{fixture_id}.transcript.json"
     fixture.write_text("fixture")
     unrelated = directory / "notes.txt"
@@ -38,6 +41,7 @@ def test_restart_demo_clears_generated_data_and_preserves_fixture(tmp_path: Path
 
     assert all(not path.exists() for path in generated)
     assert not (directory / "actions").exists()
+    assert not agent_runs.exists()
     assert fixture.read_text() == "fixture"
     assert unrelated.read_text() == "keep"
 

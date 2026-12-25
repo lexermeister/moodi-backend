@@ -3,6 +3,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Request, Response
 
+from app.api.wave import run_wave_turn
 from app.api.workspace_sessions import registry, workspace_services
 from app.schemas.agent import AgentSnapshot, BriefTarget, ReviewTarget, WaveTarget
 from app.schemas.wave import WaveReply, WaveTurn
@@ -10,7 +11,6 @@ from app.services.actions import ActionError, ActionNotFoundError
 from app.services.agent_goals import GoalTrace, check_in_target
 from app.services.agent_tools import StaleDraft
 from app.services.session_insights_review import InsightsReviewError
-from app.services.wave_agent import WaveAgent
 from app.services.workspaces import WorkspaceRegistry
 
 router = APIRouter(prefix="/demo/agent", include_in_schema=False)
@@ -74,16 +74,7 @@ def brief_trace(
 
 @router.post("/wave/{run_id}")
 def wave_turn(run_id: UUID, payload: WaveTurn, request: Request, response: Response) -> WaveReply:
-    services = workspace_services(request)
-    if not getattr(services, "agent_runner", None):
-        raise HTTPException(404, "Wave unavailable")
-    agent = WaveAgent(services, run_id, payload)
-    try:
-        run = agent.reserve()
-    except ValueError as error:
-        raise HTTPException(409, "Wave already handled that message") from error
-    response.headers["Cache-Control"] = "no-store"
-    return agent.run_turn(run)
+    return run_wave_turn(run_id, payload, request, response)
 
 
 @router.get("/wave/{run_id}")
@@ -105,7 +96,13 @@ def agent_operation(request: Request, *, recording_id=None, action_id=None, entr
     """Opt in only for desktop guest requests with a verified fictional source."""
     trace = None
     runner = getattr(workspace_services(request), "agent_runner", None)
-    if runner and request.headers.get("X-Moodi-Agent") == "1":
+    settings = request.app.state.settings
+    if (
+        runner
+        and settings.workspace_origin
+        and settings.agent_inspector_enabled
+        and request.headers.get("X-Moodi-Agent") == "1"
+    ):
         try:
             if action_id and entry_id:
                 trace = GoalTrace(runner, check_in_target(runner, action_id, entry_id))

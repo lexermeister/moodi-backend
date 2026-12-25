@@ -23,6 +23,7 @@ class Settings(BaseSettings):
     workspace_origin: AnyHttpUrl | None = None
     workspace_web_dir: Path | None = None
     agent_inspector_enabled: bool = False
+    wave_agent_enabled: bool = False
     therapist_review_demo_enabled: bool = False
     workspace_session_days: int = Field(default=7, ge=1, le=30)
 
@@ -124,6 +125,16 @@ class Settings(BaseSettings):
         if self.recordings_dir.is_absolute():
             return self.recordings_dir.resolve()
         return (REPOSITORY_ROOT / self.recordings_dir).resolve()
+
+    @property
+    def wave_available(self) -> bool:
+        # Guest and private requests are scoped by their existing authentication.
+        # Never expose the conversational agent on an unscoped production API.
+        inspector = self.workspace_origin is not None and self.agent_inspector_enabled
+        scoped_or_local = (
+            self.private_mode or self.workspace_origin is not None or self.app_env == "development"
+        )
+        return inspector or (self.wave_agent_enabled and scoped_or_local)
 
     @property
     def therapist_review_enabled(self) -> bool:

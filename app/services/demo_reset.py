@@ -34,14 +34,16 @@ class DemoResetService:
             return False
 
     def reset(self) -> None:
-        actions = self.directory / "actions"
+        generated_directories = [self.directory / name for name in ("actions", "agent-runs")]
         try:
-            if self.fixture_path and self.fixture_path.is_relative_to(actions.resolve()):
-                raise DemoResetError("Transcript fixture is inside the Action storage directory")
-            if actions.is_symlink():
-                raise DemoResetError("Action storage is a symbolic link")
-            if actions.exists():
-                shutil.rmtree(actions)
+            for path in generated_directories:
+                if self.fixture_path and self.fixture_path.is_relative_to(path.resolve()):
+                    raise DemoResetError("Transcript fixture is inside generated storage")
+                if path.is_symlink():
+                    raise DemoResetError("Generated storage is a symbolic link")
+            for path in generated_directories:
+                if path.exists():
+                    shutil.rmtree(path)
             if not self.directory.exists():
                 return
             for path in self.directory.iterdir():

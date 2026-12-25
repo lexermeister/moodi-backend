@@ -988,3 +988,15 @@ workspaces with fixture insights, reviews prior actions through the normal API
 and reports the choices and timings for new, matching, incompatible and interrupted
 reviews. The conflict uses a label-based check-in versus a numeric 0–10 scale.
 Only the rehearsal injects a Skip during the schedule read.
+
+#### Wave conversation on native devices
+
+Wave chat uses the same scoped actions, reminders and report services as the guided UI.
+For local development, set `WAVE_AGENT_ENABLED=true` on the standalone development
+backend. Native clients discover `/wave/availability` and post to `/wave/{run_id}`;
+with guest or invited-user workspaces, those routes are prefixed by `/api` or
+`/private-api` and use the existing cookie or authenticated account boundary.
+The execution inspector remains a separate guest web demo feature and is not needed
+for native conversation. Unscoped production API instances never enable Wave through
+this flag. Hosted guest or private use requires explicit feature configuration and
+must continue to use fictional data until the existing pre-pilot review is completed.

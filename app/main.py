@@ -29,6 +29,7 @@ from app.api import (
     session_insights_review,
     therapist_reviews,
     transcriptions,
+    wave,
     workspace_sessions,
 )
 from app.core.config import Settings, get_settings
@@ -130,7 +131,7 @@ def configure_workspace_services(
         content_lock=content_lock,
     )
     state.action_service = action_service
-    if settings.workspace_origin and settings.agent_inspector_enabled:
+    if settings.wave_available:
         state.agent_runner = AgentRunner(
             directory,
             ReviewTools(action_service, state.session_insights_review_service),
@@ -349,6 +350,7 @@ def create_app(
         activity_attempts.router,
         practice_attempts.router,
         pre_session_insights.router,
+        wave.router,
     ):
         routes.include_router(router)
     if application_settings.private_mode:
