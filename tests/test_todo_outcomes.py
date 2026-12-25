@@ -39,11 +39,18 @@ def test_one_off_outcome_uses_actual_date_and_preserves_one_tap_completion(recor
         path, confirmation, context, day, action = review_schedule(
             client, "todo", schedule_fields={"alert": "before_day", "date_only_time": "09:00"}
         )
-        client.put(confirmation, json=context).raise_for_status()
         actual_day = day - timedelta(days=1)
         now = local_clock(actual_day, 9)
         state = client.app.state
         use_clock(state, lambda: now)
+        for outcome in ("partly_completed", "completed"):
+            response = client.put(
+                path + "/outcome", json=outcome_request(action, actual_day, outcome)
+            )
+            assert response.status_code == 409
+            assert response.json()["detail"] == "Confirm this To-do before logging an outcome."
+        assert read(client.get(path)) == action
+        client.put(confirmation, json=context).raise_for_status()
         state.reminder_scheduler.tick()
         assert client.get("/reminders").json()["reminders"]
         assert (
@@ -66,6 +73,30 @@ def test_one_off_outcome_uses_actual_date_and_preserves_one_tap_completion(recor
         assert [item["outcome"] for item in completed["outcomes"]] == ["skipped", "completed"]
         assert read(client.put(path + "/completion")) == completed
         assert client.get("/reminders").json()["reminders"] == []
+
+
+def test_legacy_one_off_completion_still_accepts_an_individually_reviewed_todo(recordings_dir):
+    settings = Settings(recordings_dir=recordings_dir, openai_api_key="mock")
+    with TestClient(create_app(settings, FakeOpenAIClient())) as client:
+        path, confirmation, context, day, action = review_schedule(
+            client, "todo", schedule_fields={"alert": "off"}
+        )
+        legacy = read(
+            client.put(confirmation.split("?")[0], json={**context, "confirm_empty": True})
+        )
+        assert legacy["action_ids"] == []
+        use_clock(client.app.state, lambda: local_clock(day, 12))
+        assert (
+            client.put(
+                path + "/outcome", json=outcome_request(action, day, "completed")
+            ).status_code
+            == 409
+        )
+        completed = read(client.put(path + "/completion"))
+        assert completed["completed_at"]
+        assert "outcomes" not in completed
+        assert read(client.put(path + "/completion")) == completed
+        assert read(client.get(path + "/action-schedule"))["confirmed"] is False
 
 
 def test_repeating_outcomes_validate_date_and_conflicts_and_keep_history(recordings_dir):
@@ -339,12 +370,12 @@ def test_private_todo_notes_survive_account_return_and_are_invisible_to_other_ac
         read(client.post(base + "/transcription"))
         draft = read(client.post(base + "/insights?include_todos=true", json={}))
         task = next(item for item in draft["result"]["action_candidates"] if item["type"] == "todo")
+        context = {"draft_id": draft["draft_id"], "source_version": draft["source_version"]}
         action = read(
             client.put(
                 base + f"/action-candidates/{task['id']}/review",
                 json={
-                    "draft_id": draft["draft_id"],
-                    "source_version": draft["source_version"],
+                    **context,
                     "disposition": "activate",
                     "settings": {"exact_task": task["exact_task"], "due_date": None},
                 },
@@ -354,6 +385,22 @@ def test_private_todo_notes_survive_account_return_and_are_invisible_to_other_ac
         note = "Fictional account A note."
         payload = outcome_request(action, datetime.now(UTC).date(), "skipped", note=note)
         assert client.put(url + "/outcome", json=payload, headers=bearer("B")).status_code == 404
+        reply = wave(client, f"/private-api/wave/{uuid4()}", "I finished the to-do.")
+        assert not reply["changed"] and not reply["waiting"]
+        assert "confirm" in reply["message"].lower()
+        assert read(client.get(url)) == action
+        for candidate in draft["result"]["action_candidates"]:
+            if candidate["id"] != task["id"]:
+                read(
+                    client.put(
+                        base + f"/action-candidates/{candidate['id']}/review",
+                        json={**context, "disposition": "reject", "settings": None},
+                    )
+                )
+        confirmation = read(
+            client.put(base + "/actions/confirmation?include_todos=true", json=context)
+        )
+        assert confirmation["action_ids"] == [action["id"]]
         read(client.put(url + "/outcome", json=payload))
         assert client.get(url, headers=bearer("B")).status_code == 404
         reply = wave(client, f"/private-api/wave/{uuid4()}", "I finished the to-do.")
