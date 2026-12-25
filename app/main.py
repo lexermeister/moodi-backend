@@ -166,7 +166,7 @@ def configure_workspace_services(
             reasoning_effort=settings.openai_insights_reasoning_effort,
             client=transcription_client,
         ),
-        include_demo=settings.workspace_origin is not None,
+        include_demo=settings.demo_sources_enabled,
     )
     state.mood_preparation_service = MoodPreparationService(
         action_service,
