@@ -345,6 +345,7 @@ def open_session_reminder(reminder_id: UUID, request: Request) -> SessionReminde
 class PushDeviceSettings(StrictModel):
     available: bool
     registered: bool
+    details: bool
 
 
 class RegisterPushDevice(StrictModel):
@@ -357,7 +358,9 @@ def get_push_device(installation: UUID, request: Request, response: Response) ->
     response.headers["Cache-Control"] = "no-store"
     try:
         return PushDeviceSettings(
-            available=service.enabled, registered=service.registered(installation)
+            available=service.enabled,
+            registered=service.registered(installation),
+            details=service.shows_details(installation),
         )
     except ActionError as error:
         _raise_action_error(error, event="push_device_failed")
@@ -372,6 +375,17 @@ def register_push_device(installation: UUID, payload: RegisterPushDevice, reques
         service.register(installation, payload.token.get_secret_value())
     except ActionError as error:
         _raise_action_error(error, event="push_device_failed")
+
+
+@router.put("/reminders/push/devices/{installation}/details")
+def set_push_details(
+    installation: UUID, payload: ReminderPreferenceUpdate, request: Request, response: Response
+) -> PushDeviceSettings:
+    try:
+        workspace_services(request).push_reminders.set_details(installation, payload.enabled)
+    except ActionError as error:
+        _raise_action_error(error, event="push_device_failed")
+    return get_push_device(installation, request, response)
 
 
 @router.put("/reminders/push/devices/{installation}/refresh", status_code=204)

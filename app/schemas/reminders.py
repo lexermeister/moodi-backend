@@ -66,6 +66,7 @@ class TodoReminderCard(StrictModel):
     id: UUID
     action_id: UUID
     text: str
+    context: str
     title: str | None = None
     expires_at: AwareDatetime
     published_at: AwareDatetime | None = None
@@ -142,6 +143,8 @@ class SessionReminderSettings(SessionReminderUpdate):
 
 class SessionReminderCard(StrictModel):
     id: UUID
+    text: str
+    context: str
     expires_at: AwareDatetime
     published_at: AwareDatetime | None = None
     kind: Literal["session"] = "session"
