@@ -21,6 +21,7 @@ from app.schemas.mood_preparation import (
 from app.schemas.mood_reminders import MoodReminderDecision
 from app.schemas.pre_session_insights import GeneratedPreSessionBrief
 from app.schemas.session_insights import SessionInsightsResult, TodoWordingResult
+from app.schemas.wave import WaveDecision
 from app.services.session_insights import (
     InsightsNotConfiguredError,
     InsightsProviderError,
@@ -366,6 +367,24 @@ class OpenAIReviewPlanner(_OpenAIInsightsClient):
     continuity_prompt = (
         Path(__file__).parents[1] / "prompts" / "continuity_agent_v1.txt"
     ).read_text(encoding="utf-8")
+
+    wave_prompt = (Path(__file__).parents[1] / "prompts" / "wave_agent_v1.txt").read_text(
+        encoding="utf-8"
+    )
+
+    def decide_wave(self, facts: dict, timeout: float) -> WaveDecision:
+        response = self._get_client().responses.parse(
+            model=self.model,
+            reasoning={"effort": self.reasoning_effort},
+            input=[
+                {"role": "system", "content": self.wave_prompt},
+                {"role": "user", "content": json.dumps(facts)},
+            ],
+            text_format=WaveDecision,
+            store=False,
+            timeout=timeout,
+        )
+        return WaveDecision.model_validate(response.output_parsed)
 
     def decide(self, facts: dict, timeout: float) -> AgentDecision:
         prompt = self.prompt if facts["goal"] == "review_session" else self.continuity_prompt

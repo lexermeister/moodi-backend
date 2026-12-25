@@ -14,6 +14,7 @@ from app.schemas.agent import (
     Choice,
     Outcome,
     ReviewTarget,
+    WaveTarget,
 )
 from app.services.actions import ActionService
 from app.services.agent_tools import ReviewState, ReviewTools, Schedule, StaleDraft
@@ -31,7 +32,7 @@ HANDOFF = {
 
 class StoredRun(BaseModel):
     owner: UUID
-    target: ReviewTarget | CheckInTarget | BriefTarget
+    target: ReviewTarget | CheckInTarget | BriefTarget | WaveTarget
     snapshot: AgentSnapshot
     expected_schedule: Schedule | None = None
     brief_id: str | None = None
@@ -78,7 +79,8 @@ class AgentRunner:
 
     def _read(self, run_id: UUID) -> StoredRun:
         run = StoredRun.model_validate_json(self._path(run_id).read_bytes())
-        self.tools.require_sample(run.target.recording_id)
+        if not isinstance(run.target, WaveTarget):
+            self.tools.require_sample(run.target.recording_id)
         if run.snapshot.status == "running" and run.owner != self.owner:
             self._stop(run, "interrupted")
         return run

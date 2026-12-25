@@ -24,6 +24,7 @@ def make_review_site(
 ):
     if agent:
         from tests.test_agent import PlannerFixture, mock_check_in_models
+        from tests.test_wave_agent import answer, mock_wave
 
         provider = PlannerFixture()
         provider.choices = ["resolve_actions", "review_setup"] * 2 + ["read_review_state", "finish"]
@@ -35,7 +36,24 @@ def make_review_site(
             "assess_patterns",
             "brief_experiences",
         ]
+        provider.choices += [
+            "resolve_actions",
+            "review_setup",
+            "assess_patterns",
+            "brief_experiences",
+        ]
         mock_check_in_models(provider)
+
+        def wave_choice(facts):
+            if facts["message"] == "Prepare my next session":
+                return answer("open_wave_brief")
+            if not facts["observations"]:
+                return answer("read_wave_actions")
+            if facts["message"] == "I finished it":
+                return answer("clarify_wave", question="Which action did you finish?")
+            return answer("log_wave_mood", matches=[0], mood_value=4, day_offset=0)
+
+        mock_wave(provider, wave_choice)
         # Pause only the second guest's proposal while the other tab saves Skip.
         confirmed = Event()
         parse = provider.responses.parse

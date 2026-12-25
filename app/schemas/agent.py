@@ -4,6 +4,7 @@ from uuid import UUID
 from pydantic import Field
 
 from app.schemas.session_insights import StrictModel
+from app.schemas.wave import WaveOperation
 
 
 class ReviewTarget(StrictModel):
@@ -24,30 +25,37 @@ class BriefTarget(StrictModel):
     recording_id: UUID
 
 
-type Choice = Literal[
-    "read_check_ins",
-    "read_agreement",
-    "open_today",
-    "open_with_history",
-    "ask_question",
-    "suggest_note",
-    "end_reflection",
-    "summarize_entry",
-    "assess_patterns",
-    "read_progress",
-    "find_topics",
-    "brief_experiences",
-    "brief_patterns",
-    "brief_topics",
-    "resolve_actions",
-    "read_schedule",
-    "read_review_state",
-    "review_setup",
-    "review_reuse",
-    "review_conflict",
-    "review_remaining",
-    "finish",
-]
+class WaveTarget(StrictModel):
+    goal: Literal["wave"] = "wave"
+
+
+type Choice = (
+    WaveOperation
+    | Literal[
+        "read_check_ins",
+        "read_agreement",
+        "open_today",
+        "open_with_history",
+        "ask_question",
+        "suggest_note",
+        "end_reflection",
+        "summarize_entry",
+        "assess_patterns",
+        "read_progress",
+        "find_topics",
+        "brief_experiences",
+        "brief_patterns",
+        "brief_topics",
+        "resolve_actions",
+        "read_schedule",
+        "read_review_state",
+        "review_setup",
+        "review_reuse",
+        "review_conflict",
+        "review_remaining",
+        "finish",
+    ]
+)
 
 
 class AgentDecision(StrictModel):
@@ -97,6 +105,13 @@ type Outcome = Literal[
     "interrupted",
     "limit",
     "unavailable",
+    "wave_actions_found",
+    "wave_no_match",
+    "wave_reminders_found",
+    "wave_already_saved",
+    "wave_saved",
+    "wave_opened",
+    "wave_clarification_pending",
 ]
 
 
@@ -116,7 +131,7 @@ class AgentEvent(StrictModel):
 
 class AgentSnapshot(StrictModel):
     run_id: UUID
-    goal: Literal["review_session", "record_mood", "prepare_session"] = "review_session"
+    goal: Literal["review_session", "record_mood", "prepare_session", "wave"] = "review_session"
     revision: int = 0
     status: Literal["running", "waiting_for_user", "completed", "stopped"] = "running"
     events: list[AgentEvent] = Field(default_factory=list)
