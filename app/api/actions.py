@@ -22,6 +22,7 @@ from app.schemas.actions import (
     MoodEntryExportResponse,
     MoodEntryListResponse,
     SaveMoodEntryDraftRequest,
+    SaveTodoOutcomeRequest,
     TodoAction,
     TodoDueDateRequest,
 )
@@ -54,6 +55,7 @@ _ACTION_OPERATIONS = {
     "action_schedule_update_failed": "save the action schedule",
     "action_load_failed": "load the action",
     "action_delete_failed": "delete the action and its associated data",
+    "todo_outcome_failed": "save the to-do outcome",
     "todo_completion_failed": "complete the to-do",
     "session_reminder_failed": "access the session reminder",
     "push_device_failed": "update the push device",
@@ -274,6 +276,20 @@ def get_mood_action(action_id: UUID, request: Request) -> Action:
         return get_action_service(request).load_action(action_id)
     except (ActionNotFoundError, ActionStorageError) as error:
         _raise_action_error(error, event="action_load_failed")
+
+
+@router.put("/actions/{action_id}/outcome", response_model=TodoAction)
+def save_todo_outcome(
+    action_id: UUID, payload: SaveTodoOutcomeRequest, request: Request
+) -> TodoAction:
+    services = workspace_services(request)
+    try:
+        action, _ = services.action_service.save_todo_outcome(
+            action_id, payload, services.todo_reminder_service.now()
+        )
+        return action
+    except (ActionNotFoundError, ActionConflictError, ActionStorageError) as error:
+        _raise_action_error(error, event="todo_outcome_failed")
 
 
 @router.put("/actions/{action_id}/completion", response_model=TodoAction)

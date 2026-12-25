@@ -33,10 +33,13 @@ from app.schemas.actions import (
     PracticeActionSettings,
     RecordMoodActionSettings,
     SaveMoodEntryDraftRequest,
+    SaveTodoOutcomeRequest,
     TodoAction,
     TodoActionSettings,
     TodoDueDateRequest,
     TodoOccurrenceCompletion,
+    TodoOutcome,
+    TodoOutcomeValues,
 )
 from app.schemas.mood_preparation import MoodPreparation, MoodReflection, MoodSummary
 from app.schemas.mood_reminders import (
@@ -1192,57 +1195,139 @@ class ActionService:
             self._atomic_write(self._action_path(action_id), updated.model_dump(mode="json"))
             return published
 
+    @staticmethod
+    def todo_outcome_zone(action: TodoAction, fallback: str) -> ZoneInfo:
+        if action.schedule:
+            return ZoneInfo(action.schedule.time_zone)
+        if action.reminder:
+            return ZoneInfo(action.reminder.time_zone)
+        return ZoneInfo(fallback)
+
+    @staticmethod
+    def _todo_occurrence_is_open(action: TodoAction, day: date, now: datetime) -> None:
+        schedule = action.schedule
+        if action.completed_at or not schedule or not schedule.repeat:
+            raise ActionConflictError("This To-do is not a repeating action.")
+        occurrences = occurrence_schedule(schedule, schedule.time or "00:00")
+        if not occurrences or not occurrences.includes(day):
+            raise ActionConflictError("This date is not part of the To-do schedule.")
+        if day > now.astimezone(occurrences.zone).date():
+            # A published early alert can open its own occurrence ahead of local midnight.
+            publication = action.schedule_publication
+            current = alert_occurrence(schedule, now)
+            if (
+                not publication
+                or publication.local_date != day
+                or not current
+                or current[0] != day
+                or publication.scheduled_at != current[1].scheduled_at
+                or now < publication.published_at
+            ):
+                raise ActionConflictError("This occurrence is not available yet.")
+
+    @staticmethod
+    def latest_todo_outcome(action: TodoAction, day: date | None) -> TodoOutcome | None:
+        return next(
+            (entry for entry in reversed(action.outcomes) if entry.occurrence_date == day), None
+        )
+
+    @staticmethod
+    def todo_completed_at(action: TodoAction, day: date | None) -> datetime | None:
+        if day is None:
+            return action.completed_at
+        return next(
+            (
+                entry.completed_at
+                for entry in action.occurrence_completions
+                if entry.local_date == day
+            ),
+            None,
+        )
+
+    def save_todo_outcome(
+        self, action_id: UUID, request: SaveTodoOutcomeRequest, now: datetime
+    ) -> tuple[TodoAction, bool]:
+        with self._mutation_lock:
+            action = self.load_todo(action_id)
+            day = request.occurrence_date
+            values = TodoOutcomeValues.model_validate(
+                request.model_dump(include=set(TodoOutcomeValues.model_fields))
+            )
+            latest = self.latest_todo_outcome(action, day)
+            if latest and values.model_dump() == latest.model_dump(
+                include=set(TodoOutcomeValues.model_fields)
+            ):
+                return action, False
+            if action.revision != request.expected_revision:
+                raise ActionConflictError("The To-do changed. Reopen it before logging an outcome.")
+            if (latest.id if latest else None) != request.expected_outcome_id:
+                raise ActionConflictError("An outcome was just logged. Reopen the To-do to see it.")
+            if self.todo_completed_at(action, day):
+                raise ActionConflictError("This To-do is already complete.")
+            if day is not None:
+                if not self.action_is_confirmed(action):
+                    raise ActionConflictError("Confirm this To-do before logging an outcome.")
+                self._todo_occurrence_is_open(action, day, now)
+            elif action.schedule and action.schedule.repeat:
+                raise ActionConflictError("Choose the occurrence date for this repeating To-do.")
+            elif (
+                values.relevant_date
+                > now.astimezone(self.todo_outcome_zone(action, request.time_zone)).date()
+            ):
+                raise ActionConflictError("Choose today or an earlier date for the outcome.")
+            return self._write_todo_outcome(action, values, day, now), True
+
+    def _write_todo_outcome(
+        self, action: TodoAction, values: TodoOutcomeValues | None, day: date | None, now: datetime
+    ) -> TodoAction:
+        fields = {}
+        if values is not None:
+            entry = TodoOutcome(**values.model_dump(), id=uuid4(), recorded_at=now)
+            fields["outcomes"] = [*action.outcomes, entry]
+        if values is None or values.outcome == "completed":
+            if day is None:
+                fields.update(completed_at=now, revision=action.revision + 1)
+            else:
+                entry = TodoOccurrenceCompletion(local_date=day, completed_at=now)
+                fields["occurrence_completions"] = [*action.occurrence_completions, entry]
+        updated = action.model_copy(update=fields)
+        self._atomic_write(self._action_path(action.id), updated.model_dump(mode="json"))
+        return updated
+
+    def _legacy_todo_completion_values(
+        self, action: TodoAction, day: date | None, now: datetime
+    ) -> TodoOutcomeValues | None:
+        if self.latest_todo_outcome(action, day) is None:
+            return None
+        return TodoOutcomeValues(
+            outcome="completed",
+            occurrence_date=day,
+            relevant_date=day or now.astimezone(self.todo_outcome_zone(action, "UTC")).date(),
+        )
+
     def complete_todo_occurrence(self, action_id: UUID, day: date, now: datetime) -> TodoAction:
         with self._mutation_lock:
             action = self.load_todo(action_id)
-            if any(entry.local_date == day for entry in action.occurrence_completions):
+            if self.todo_completed_at(action, day):
                 return action
-            schedule = action.schedule
-            if action.completed_at or not schedule or not schedule.repeat:
-                raise ActionConflictError("This To-do is not a repeating action.")
             if not self.action_is_confirmed(action):
                 raise ActionConflictError("Confirm this To-do before completing it.")
-            occurrences = occurrence_schedule(schedule, schedule.time or "00:00")
-            if not occurrences or not occurrences.includes(day):
-                raise ActionConflictError("This date is not part of the To-do schedule.")
-            today = now.astimezone(occurrences.zone).date()
-            if day > today:
-                # An early alert may explicitly open tomorrow's occurrence. Never
-                # complete future occurrences that have not yet been made available.
-                publication = action.schedule_publication
-                current = alert_occurrence(schedule, now)
-                if (
-                    not publication
-                    or publication.local_date != day
-                    or not current
-                    or current[0] != day
-                    or publication.scheduled_at != current[1].scheduled_at
-                    or now < publication.published_at
-                ):
-                    raise ActionConflictError("This occurrence is not available yet.")
-            # A completion is an outcome, not an edit to the approved plan. Keep
-            # plan revision stable and update the ledger under the mutation lock.
-            entry = TodoOccurrenceCompletion(local_date=day, completed_at=now)
-            updated = action.model_copy(
-                update={"occurrence_completions": [*action.occurrence_completions, entry]}
+            self._todo_occurrence_is_open(action, day, now)
+            return self._write_todo_outcome(
+                action, self._legacy_todo_completion_values(action, day, now), day, now
             )
-            self._atomic_write(self._action_path(action_id), updated.model_dump(mode="json"))
-            return updated
 
     def complete_todo(self, action_id: UUID) -> TodoAction:
         with self._mutation_lock:
-            action = self.load_action(action_id)
-            if not isinstance(action, TodoAction):
-                raise ActionNotFoundError("To-do was not found")
+            action = self.load_todo(action_id)
             if action.completed_at is not None:
                 return action
             if action.schedule and action.schedule.repeat:
                 raise ActionConflictError("Choose the occurrence date for this repeating To-do.")
-            completed = action.model_copy(
-                update={"completed_at": datetime.now(UTC), "revision": action.revision + 1}
+            now = datetime.now(UTC)
+            return self._write_todo_outcome(
+                action, self._legacy_todo_completion_values(action, None, now), None, now
             )
-            self._atomic_write(self._action_path(action_id), completed.model_dump(mode="json"))
-            return completed
 
     def update_todo_due_date(self, action_id: UUID, request: TodoDueDateRequest) -> TodoAction:
         with self._mutation_lock:

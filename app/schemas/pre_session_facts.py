@@ -31,6 +31,7 @@ class RecordedOutcome(StrictModel):
     day: date
     outcome: Outcome
     reported_date_only: bool = False
+    note: str | None = Field(default=None, max_length=2000, exclude_if=lambda value: value is None)
 
 
 class ActionOutcome(StrictModel):
