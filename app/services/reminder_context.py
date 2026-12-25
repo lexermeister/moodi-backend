@@ -28,7 +28,12 @@ from app.services.actions import (
     ActionStorageError,
 )
 from app.services.mood_preparation import latest_reviewed_session
-from app.services.reminder_grounding import UngroundedReminderError, grounded_text, is_sensitive
+from app.services.reminder_grounding import (
+    UngroundedReminderError,
+    grounded_text,
+    is_sensitive,
+    is_usable,
+)
 from app.services.session_insights_review import InsightsReviewError, SessionInsightsReviewService
 from app.services.transcription import MoodPreparationProviderError, OpenAIMoodPreparationGenerator
 
@@ -193,9 +198,7 @@ class ReminderContextService:
     def _sources(recording_id: UUID, step: str, quotes: list[str]) -> ReminderSources | None:
         usable = tuple(
             dict.fromkeys(
-                quote
-                for quote in quotes
-                if len(quote) <= MAX_SOURCE_LENGTH and not is_sensitive(quote)
+                quote for quote in quotes if len(quote) <= MAX_SOURCE_LENGTH and is_usable(quote)
             )
         )
         return ReminderSources(recording_id, step, usable) if usable else None
@@ -271,8 +274,6 @@ class ReminderContextService:
         if same and previous.outcome and previous.fingerprint == sources.fingerprint:
             return
         payload = sources.payload()
-        if not same and previous and previous.text:
-            payload["previous_text"] = previous.text
         attempts = previous.provider_attempts if same else 0
         while attempts < MAX_CONTEXT_ATTEMPTS:
             attempts += 1
@@ -311,7 +312,7 @@ class ReminderContextService:
             )
             text = grounded_text(reply, sources.quotes, step=sources.step)
         except MoodPreparationProviderError as error:
-            return error.reason, None, "Return the reason and text fields."
+            return error.reason, None, "Return the reason field."
         except UngroundedReminderError as error:
             return "invalid_response", None, str(error)
         return ("ready" if text else "nothing_to_add"), text, None

@@ -33,22 +33,16 @@ TOPIC = "How the evening walks went."
 FOCUS = "Work has been taking over your evenings."
 
 REPLIES = {
-    "10-minute walk": ReminderContextReply(
-        reason="to make space for myself",
-        text="You chose a 10-minute walk to make space for yourself. Ready to take that step?",
-    ),
-    "Box breathing": ReminderContextReply(
-        reason="so I can settle",
-        text="You picked box breathing before meetings so you can settle.",
-    ),
-    "Email manager": ReminderContextReply(
-        reason="because I want calmer evenings",
-        text="You planned this email because you want calmer evenings.",
-    ),
-    None: ReminderContextReply(
-        reason="How the evening walks went",
-        text="You wanted to talk about how the evening walks went.",
-    ),
+    "10-minute walk": ReminderContextReply(reason="to make space for myself"),
+    "Box breathing": ReminderContextReply(reason="so I can settle"),
+    "Email manager": ReminderContextReply(reason="because I want calmer evenings"),
+    None: ReminderContextReply(reason="How the evening walks went"),
+}
+SENTENCES = {
+    "10-minute walk": "You chose this to make space for yourself. Ready to take that step?",
+    "Box breathing": "You chose this so you can settle. Ready to take that step?",
+    "Email manager": "You chose this because you want calmer evenings. Ready to take that step?",
+    None: "You wanted to talk about how the evening walks went.",
 }
 
 

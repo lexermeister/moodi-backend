@@ -20,7 +20,7 @@ from tests.reminder_context_fixture import (
     FOCUS,
     NOW,
     PRIVATE,
-    REPLIES,
+    SENTENCES,
     TOPIC,
     WALK,
     WALK_AGREEMENT,
@@ -31,7 +31,7 @@ from tests.reminder_context_fixture import (
 from tests.test_workspaces import ORIGIN, open_workspace
 
 DUE = NOW + timedelta(minutes=1)
-INVENTED = ReminderContextReply(reason=None, text="You promised your sister a 30-minute run.")
+INVENTED = ReminderContextReply(reason="because you promised your sister a 30-minute run")
 ACTIONS = [
     ("activity", "10-minute walk", [WALK, WALK_AGREEMENT]),
     ("practice", "Box breathing", [BREATHING, "Do box breathing before meetings."]),
@@ -72,7 +72,7 @@ def test_every_action_reminder_names_the_step_and_why_it_matters(
         assert item["kind"] == kind
         card = item["card"]
         assert card["text"] == name
-        assert card["context"] == REPLIES[name].text
+        assert card["context"] == SENTENCES[name]
 
         [request] = moodi.fake.requests
         assert name in request["step"]
@@ -91,7 +91,7 @@ def test_a_session_reminder_prepares_the_person_for_the_appointment(recordings_d
         moodi.now = NOW.replace(hour=22, minute=30)
         session = moodi.tick()["session"]
         assert session["text"] == "Your next session is tomorrow."
-        assert session["context"] == REPLIES[None].text
+        assert session["context"] == SENTENCES[None]
         [request] = moodi.fake.requests
         assert request["sources"] == [TOPIC] and "step" not in request
         assert moodi.request("POST", f"/reminders/session/{session['id']}/open") == session
@@ -138,7 +138,7 @@ def test_an_unreviewed_summary_is_never_used(recordings_dir):
         ([TimeoutError("PRIVATE PROVIDER ERROR")], 1),
         ([RuntimeError("PRIVATE PROVIDER ERROR")], 1),
         ([INVENTED, INVENTED], 2),
-        ([ReminderContextReply(reason=None, text=None)], 1),
+        ([ReminderContextReply(reason=None)], 1),
     ],
     ids=["timeout", "provider-error", "ungrounded", "nothing-to-add"],
 )
@@ -186,7 +186,7 @@ def test_an_ungrounded_sentence_gets_one_correction(recordings_dir):
     with planned(recordings_dir) as moodi:
         moodi.fake.replies = [INVENTED]
         moodi.tick(minutes=1)
-        assert moodi.card()["context"] == REPLIES["10-minute walk"].text
+        assert moodi.card()["context"] == SENTENCES["10-minute walk"]
         first, second = moodi.fake.requests
         assert "correction" not in first
         assert second["correction"] and "sister" not in second["correction"]
@@ -231,13 +231,51 @@ def test_each_repeat_gets_its_own_sentence(recordings_dir, kind):
     with planned(recordings_dir, kind, repeat="daily") as moodi:
         moodi.tick(minutes=1)
         first = moodi.card()
-        moodi.fake.replies = [ReminderContextReply(reason=None, text="Ready to begin?")]
+        moodi.fake.replies = [ReminderContextReply(reason=None)]
         moodi.tick(days=1)
         second = moodi.card()
         assert second["id"] != first["id"]
-        assert second["context"] == "Ready to begin?"
-        assert "previous_text" not in moodi.fake.requests[0]
-        assert moodi.fake.requests[1]["previous_text"] == first["context"]
+        assert second["context"] == ACTION_CONTEXT
+
+
+def test_a_removed_detail_is_not_sent_again_with_the_next_repeat(recordings_dir):
+    with planned(recordings_dir, repeat="daily") as moodi:
+        moodi.review_summary({WALK_AGREEMENT: "Take a walk to plan a surprise party."})
+        moodi.fake.replies = [ReminderContextReply(reason="to plan a surprise party")]
+        moodi.tick(minutes=1)
+        assert "surprise party" in moodi.card()["context"]
+        moodi.review_summary({WALK_AGREEMENT: None})
+        moodi.tick(days=1)
+        _, request = moodi.fake.requests
+        assert "surprise" not in json.dumps(request)
+        assert request.keys() == {"model", "store", "step", "sources"}
+
+
+@pytest.mark.parametrize(
+    ("excerpt", "reason", "sources"),
+    [
+        ("I don't want to feel rushed.", "I don't want to feel rushed", []),
+        ("I want to talk to Alex.", "talk to Alex", ["I want to talk to Alex."]),
+        ("I'll walk to talk to Alex.", "to talk to Alex", ["I'll walk to talk to Alex."]),
+    ],
+    ids=["reversal", "reviewed-name", "name"],
+)
+def test_an_unclear_or_named_reason_shows_neutral_wording(
+    recordings_dir, caplog, excerpt, reason, sources
+):
+    caplog.set_level(logging.INFO, logger="moodi")
+    fake = ReminderContextClient(excerpts={"C1": excerpt})
+    fake.replies = [ReminderContextReply(reason=reason)] * 2
+    with planned(recordings_dir, fake=fake) as moodi:
+        moodi.review_summary({WALK_AGREEMENT: None})
+        moodi.tick(minutes=1)
+        assert moodi.card()["context"] == ACTION_CONTEXT
+        assert [request["sources"] for request in fake.requests] == (
+            [sources] * 2 if sources else []
+        )
+        for request in fake.requests[1:]:
+            assert "Alex" not in request["correction"]
+    assert "Alex" not in caplog.text and "rushed" not in caplog.text
 
 
 def test_moving_a_repeat_after_it_went_out_waits_for_the_next_day(recordings_dir):
@@ -247,7 +285,7 @@ def test_moving_a_repeat_after_it_went_out_waits_for_the_next_day(recordings_dir
         assert moodi.tick(hours=1)["reminders"] == []
         assert len(moodi.fake.requests) == 1
         moodi.tick(days=1)
-        assert moodi.card()["context"] == REPLIES["10-minute walk"].text
+        assert moodi.card()["context"] == SENTENCES["10-minute walk"]
         assert len(moodi.fake.requests) == 2
 
 
@@ -259,13 +297,13 @@ def test_a_legacy_recurring_reminder_is_contextual_too(recordings_dir):
         rule = {"time": "15:01", "time_zone": "UTC", "cadence": "daily"}
         moodi.request("PUT", path, {"expected_revision": 0, "rule": rule})
         moodi.tick(minutes=1)
-        assert moodi.card()["context"] == REPLIES["Box breathing"].text
+        assert moodi.card()["context"] == SENTENCES["Box breathing"]
 
 
 def test_a_change_to_the_reviewed_reason_withdraws_the_sentence(recordings_dir):
     with planned(recordings_dir) as moodi:
         moodi.tick(minutes=1)
-        assert moodi.card()["context"] == REPLIES["10-minute walk"].text
+        assert moodi.card()["context"] == SENTENCES["10-minute walk"]
         moodi.review_summary({WALK_AGREEMENT: None})
         assert moodi.card()["context"] == ACTION_CONTEXT
         assert len(moodi.fake.requests) == 1
@@ -353,17 +391,12 @@ def test_sensitive_agreements_are_not_sent_for_wording(recordings_dir):
     fake = ReminderContextClient(
         excerpts={"C1": "I'll take a walk instead of skipping my medication."}
     )
-    fake.replies = [
-        ReminderContextReply(
-            reason="to give yourself a pause",
-            text="You chose a 10-minute walk to give yourself a pause.",
-        )
-    ]
+    fake.replies = [ReminderContextReply(reason="to give yourself a pause")]
     with planned(recordings_dir, fake=fake) as moodi:
         moodi.tick(minutes=1)
         [request] = fake.requests
         assert request["sources"] == [WALK_AGREEMENT]
-        assert moodi.card()["context"] == "You chose a 10-minute walk to give yourself a pause."
+        assert "to give yourself a pause" in moodi.card()["context"]
     settings = {"title": "Ask about dose", "exact_task": "Ask about my medication dose"}
     with planned(recordings_dir / "other", "todo", settings=settings) as moodi:
         moodi.tick(minutes=1)
@@ -434,7 +467,7 @@ def test_context_stays_with_its_owner(tmp_path):
         mine.schedule("activity", DUE)
         theirs.book_session(DUE + timedelta(hours=24))
         mine.now = theirs.now = DUE
-        assert mine.tick()["reminders"][0]["card"]["context"] == REPLIES["10-minute walk"].text
+        assert mine.tick()["reminders"][0]["card"]["context"] == SENTENCES["10-minute walk"]
         feed = theirs.tick()
         assert feed["reminders"] == []
         assert feed["session"]["context"] == SESSION_CONTEXT

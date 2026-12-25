@@ -16,11 +16,9 @@ type ReminderContextOutcome = Literal[
 ]
 
 
-# Structured output is written in schema order. The reason comes first, so the sentence can
-# only build on words the model has already found in the agreement.
+# The model only points at the person's own words. Moodi writes the sentence around them.
 class ReminderContextReply(StrictModel):
     reason: str | None = Field(max_length=300)
-    text: str | None = Field(max_length=160)
 
 
 class ReminderContextRecord(StrictModel):
