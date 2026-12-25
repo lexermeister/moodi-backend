@@ -506,3 +506,67 @@ def test_wave_label_check_in_uses_the_users_words_without_requesting_a_number(gu
     assert wave(client, path, "Skip", "I felt relieved today\nYes, relieved")["changed"]
     (entry,) = runner.tools.actions.list_entries(action.id)
     assert entry.values.mood_label == "relieved" and entry.values.mood_value is None
+
+
+def test_wave_archives_after_five_idle_minutes_without_losing_transcript(guest, monkeypatch):  # noqa: F811
+    from datetime import timedelta
+
+    from app.services import wave_agent
+
+    client, fake, runner = guest
+    current = datetime(2026, 9, 21, 12, tzinfo=UTC)
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return current.astimezone(tz)
+
+    monkeypatch.setattr(wave_agent, "datetime", Clock)
+    mock_wave(fake, lambda facts: answer("reply_wave", question="Thanks for telling me."))
+    run_id = uuid4()
+    path = f"/api/demo/agent/wave/{run_id}"
+    payload = {"time_zone": "Europe/Belgrade", "sequence": 1, "message": "I tried a new route."}
+    first = client.post(path, json=payload)
+    assert first.status_code == 200
+    assert datetime.fromisoformat(first.json()["archive_after"]) == current + timedelta(minutes=5)
+
+    current += timedelta(minutes=4, seconds=59)
+    second = client.post(path, json=payload | {"sequence": 2, "message": "I took a short walk."})
+    assert second.status_code == 200
+    assert datetime.fromisoformat(second.json()["archive_after"]) == current + timedelta(minutes=5)
+
+    current += timedelta(minutes=5)
+    retired = client.post(path, json=payload | {"sequence": 3, "message": "This needs a new chat."})
+    assert retired.status_code == 409
+    assert retired.json()["detail"] == {"code": "wave_chat_archived"}
+    stored = runner._read(run_id)
+    assert stored.wave_archive_after == current
+    assert [(item.role, item.text) for item in stored.wave_transcript] == [
+        ("user", "I tried a new route."),
+        ("assistant", "Thanks for telling me."),
+        ("user", "I took a short walk."),
+        ("assistant", "Thanks for telling me."),
+    ]
+    assert "short walk" not in client.get(path).text
+
+    fresh = client.post(f"/api/wave/{uuid4()}", json={**payload, "message": "New chat"})
+    assert fresh.status_code == 200
+
+
+def test_wave_keeps_messages_older_than_the_model_context_window(guest):  # noqa: F811
+    client, fake, runner = guest
+    mock_wave(fake, lambda facts: answer("reply_wave", question="I hear you."))
+    run_id = uuid4()
+    for sequence in range(1, 27):
+        result = client.post(
+            f"/api/wave/{run_id}",
+            json={
+                "time_zone": "Europe/Belgrade",
+                "sequence": sequence,
+                "message": f"Message {sequence}",
+            },
+        )
+        assert result.status_code == 200
+    transcript = runner._read(run_id).wave_transcript
+    assert len(transcript) == 52
+    assert transcript[0].text == "Message 1" and transcript[-2].text == "Message 26"

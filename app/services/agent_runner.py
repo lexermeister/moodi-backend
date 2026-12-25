@@ -1,3 +1,4 @@
+from datetime import datetime
 from pathlib import Path
 from threading import RLock
 from time import monotonic
@@ -16,7 +17,7 @@ from app.schemas.agent import (
     ReviewTarget,
     WaveTarget,
 )
-from app.schemas.wave import PendingWaveMood, PendingWaveReport
+from app.schemas.wave import PendingWaveMood, PendingWaveReport, WaveTranscriptMessage
 from app.services.actions import ActionService
 from app.services.agent_tools import ReviewState, ReviewTools, Schedule, StaleDraft
 from app.services.transcription import OpenAIReviewPlanner
@@ -40,6 +41,9 @@ class StoredRun(BaseModel):
     wave_report: PendingWaveReport | None = None
     wave_mood: PendingWaveMood | None = None
     wave_sequence: int | None = None
+    # Private conversation state. Inspector responses return only the snapshot.
+    wave_transcript: list[WaveTranscriptMessage] | None = None
+    wave_archive_after: datetime | None = None
 
     def event(self, kind, turn: int, **kwargs) -> AgentEvent:
         events = self.snapshot.events

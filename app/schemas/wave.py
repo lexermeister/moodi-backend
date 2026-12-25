@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, datetime
 from typing import Literal
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -29,6 +29,12 @@ type WaveOperation = Literal[
 class WaveMessage(StrictModel):
     role: Literal["user", "assistant"]
     text: str = Field(min_length=1, max_length=1500)
+
+
+class WaveTranscriptMessage(StrictModel):
+    role: Literal["user", "assistant"]
+    text: str
+    at: datetime
 
 
 class WaveTurn(StrictModel):
@@ -105,6 +111,7 @@ class WaveDecision(StrictModel):
 
 class WaveReply(StrictModel):
     message: str
+    archive_after: datetime | None = None
     waiting: bool = False
     changed: bool = False
     can_skip: bool = False

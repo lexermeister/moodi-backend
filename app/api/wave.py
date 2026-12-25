@@ -6,7 +6,7 @@ from fastapi import APIRouter, HTTPException, Request, Response
 
 from app.api.workspace_sessions import workspace_services
 from app.schemas.wave import WaveReply, WaveTurn
-from app.services.wave_agent import WaveAgent
+from app.services.wave_agent import WaveAgent, WaveChatArchivedError
 
 router = APIRouter(prefix="/wave", tags=["wave"])
 
@@ -26,6 +26,8 @@ def run_wave_turn(
     agent = WaveAgent(services, run_id, payload)
     try:
         run = agent.reserve()
+    except WaveChatArchivedError as error:
+        raise HTTPException(409, {"code": "wave_chat_archived"}) from error
     except ValueError as error:
         raise HTTPException(409, "Wave already handled that message") from error
     response.headers["Cache-Control"] = "no-store"

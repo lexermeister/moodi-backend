@@ -1,8 +1,9 @@
 """Route Wave requests through the same workspace services as the guided screens."""
 
 import re
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from time import monotonic
+from typing import Literal
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
@@ -24,7 +25,14 @@ from app.schemas.reminders import (
     TodoReminderRule,
     TodoReminderUpdate,
 )
-from app.schemas.wave import PendingWaveMood, PendingWaveReport, WaveDecision, WaveReply, WaveTurn
+from app.schemas.wave import (
+    PendingWaveMood,
+    PendingWaveReport,
+    WaveDecision,
+    WaveReply,
+    WaveTranscriptMessage,
+    WaveTurn,
+)
 from app.services.actions import ActionError
 from app.services.agent_runner import StoredRun
 from app.services.wave_mood import SKIP_MOOD_DETAILS, THANKS, collect_mood, save_mood
@@ -55,6 +63,13 @@ TARGET_OPERATIONS = {
     "open_wave_action",
     "update_wave_reminder",
 }
+WAVE_IDLE_TIMEOUT = timedelta(minutes=5)
+
+
+class WaveChatArchivedError(Exception):
+    """The conversation passed its inactivity cutoff and cannot accept more messages."""
+
+
 CANCEL = re.compile(
     r"^(?:please )?(?:don.t log(?: (?:it|that|anything))?|leave it unlogged|"
     r"skip logging|no need to log(?: it)?|(?:no[, ]+)?(?:i was )?just sharing)(?: please)?[.!]?$",
@@ -91,6 +106,21 @@ class WaveAgent:
         self.mood_to_save: MoodAction | None = None
         self.mood_to_summarize: MoodEntry | None = None
 
+    @staticmethod
+    def record_message(run: StoredRun, role: Literal["user", "assistant"], text: str) -> None:
+        now = datetime.now(UTC)
+        run.wave_archive_after = now + WAVE_IDLE_TIMEOUT
+        if run.wave_transcript is None:
+            run.wave_transcript = []
+        run.wave_transcript.append(WaveTranscriptMessage(role=role, text=text, at=now))
+
+    def finish_reply(self, run: StoredRun, reply: WaveReply) -> WaveReply:
+        self.record_message(run, "assistant", reply.message)
+        reply.archive_after = run.wave_archive_after
+        run.snapshot.status = "waiting_for_user" if reply.waiting else "completed"
+        self.runner._publish(run)
+        return reply
+
     def reserve(self):
         with self.runner.lock:
             sequence = self.request.sequence
@@ -98,6 +128,8 @@ class WaveAgent:
                 run = self.runner._read(self.run_id)
                 if not isinstance(run.target, WaveTarget) or run.snapshot.status == "running":
                     raise ValueError("Wave turn already handled")
+                if run.wave_archive_after and run.wave_archive_after <= datetime.now(UTC):
+                    raise WaveChatArchivedError
                 if sequence is None:
                     if run.wave_sequence is not None or run.snapshot.status != "waiting_for_user":
                         raise ValueError("Wave turn already handled")
@@ -131,6 +163,10 @@ class WaveAgent:
                 ),
                 count=len(self.request.history),
             )
+            if self.request.activity_action_id:
+                run.wave_archive_after = datetime.now(UTC) + WAVE_IDLE_TIMEOUT
+            else:
+                self.record_message(run, "user", self.request.message)
             self.runner._publish(run)
             return run
 
@@ -165,9 +201,9 @@ class WaveAgent:
             call.state = "succeeded"
             call.elapsed_ms = round((monotonic() - started) * 1000)
             run.event("observation", turn, outcome="wave_already_saved", based_on=call.id)
-            run.snapshot.status = "completed"
-            self.runner._publish(run)
-            return WaveReply(message="You’ve already logged this activity today.")
+            return self.finish_reply(
+                run, WaveReply(message="You’ve already logged this activity today.")
+            )
         run.wave_mood = None
         run.wave_report = PendingWaveReport(
             action_id=action.id,
@@ -187,9 +223,7 @@ class WaveAgent:
             "observation", turn, outcome="wave_report_pending", based_on=call.id
         )
         run.event("verification", turn, outcome="wave_report_pending", based_on=observation.id)
-        run.snapshot.status = "waiting_for_user"
-        self.runner._publish(run)
-        return WaveReply(message=message, waiting=True, can_skip=True)
+        return self.finish_reply(run, WaveReply(message=message, waiting=True, can_skip=True))
 
     def run_turn(self, run: StoredRun):
         self.run = run
@@ -198,12 +232,12 @@ class WaveAgent:
             was_mood = run.wave_mood is not None
             run.wave_mood = None
             run.wave_report = None
-            run.snapshot.status = "completed"
             turn = run.snapshot.events[-1].turn if run.snapshot.events else 0
             run.event("verification", turn, outcome="wave_left_unlogged")
-            self.runner._publish(run)
             reply = "Of course. I’ll leave it unlogged."
-            return WaveReply(message=f"{reply} {THANKS}" if was_mood else reply)
+            return self.finish_reply(
+                run, WaveReply(message=f"{reply} {THANKS}" if was_mood else reply)
+            )
         deadline = monotonic() + 15
         allowed = set(BASE)
         if run.wave_report:
@@ -408,14 +442,18 @@ class WaveAgent:
                             reply.message += "\n\n" + summary
                     reply.message += "\n\n" + THANKS
                     run.event("verification", turn, outcome="wave_saved")
-                run.snapshot.status = "waiting_for_user" if reply.waiting else "completed"
-                self.runner._publish(run)
-                return reply
+                return self.finish_reply(run, reply)
         except TimeoutError:
-            self.runner._stop(run, "limit")
+            reason = "limit"
         except Exception:
-            self.runner._stop(run, "unavailable")
-        return WaveReply(message="I couldn’t finish that. Try again.")
+            reason = "unavailable"
+        else:
+            reason = "limit"
+        reply = WaveReply(message="I couldn’t finish that. Try again.")
+        self.record_message(run, "assistant", reply.message)
+        reply.archive_after = run.wave_archive_after
+        self.runner._stop(run, reason)
+        return reply
 
     def read(self, reminders=False):
         self.inventory = [
