@@ -20,7 +20,7 @@ from app.schemas.mood_preparation import (
 )
 from app.schemas.mood_reminders import MoodReminderDecision
 from app.schemas.pre_session_insights import GeneratedPreSessionBrief
-from app.schemas.reminder_context import ReminderContextReply
+from app.schemas.reminder_context import ReminderContextCheck, ReminderContextReply
 from app.schemas.report_notes import ReportNoteSummary
 from app.schemas.session_insights import SessionInsightsResult, TodoWordingResult
 from app.schemas.wave import WaveDecision
@@ -175,6 +175,13 @@ class OpenAIMoodPreparationGenerator:
     ) -> ReminderContextReply:
         return self._generate(
             recording_id, prompt, input_data, ReminderContextReply, max_tokens=250, timeout=8.0
+        )
+
+    def check_reminder_context(
+        self, recording_id: UUID, prompt: str, input_data: dict[str, object]
+    ) -> ReminderContextCheck:
+        return self._generate(
+            recording_id, prompt, input_data, ReminderContextCheck, max_tokens=100, timeout=8.0
         )
 
     def _generate[Reply: BaseModel](

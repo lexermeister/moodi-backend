@@ -16,11 +16,7 @@ from zoneinfo import ZoneInfo
 
 from app.core.logging import get_logger
 from app.schemas.actions import ActivityAction, PracticeAction, TodoAction
-from app.schemas.reminder_context import (
-    MAX_CONTEXT_ATTEMPTS,
-    ReminderContextOutcome,
-    ReminderContextRecord,
-)
+from app.schemas.reminder_context import ReminderContextOutcome, ReminderContextRecord
 from app.services.actions import (
     ActionError,
     ActionNotFoundError,
@@ -39,6 +35,7 @@ from app.services.transcription import MoodPreparationProviderError, OpenAIMoodP
 
 logger = get_logger("services.reminder_context")
 PROMPT = "reminder_context_v1.txt"
+CHECK_PROMPT = "reminder_context_check_v1.txt"
 ACTION_CONTEXT = "You added this to your plan. Ready to take that step?"
 SESSION_CONTEXT = "Take a moment to review what you want to bring."
 # Two provider requests have to finish before the reminder's delivery window closes.
@@ -61,7 +58,7 @@ class ReminderSources:
 
     @property
     def fingerprint(self) -> str:
-        content = json.dumps([PROMPT, self.payload()], ensure_ascii=False)
+        content = json.dumps([PROMPT, CHECK_PROMPT, self.payload()], ensure_ascii=False)
         return hashlib.sha256(content.encode()).hexdigest()
 
 
@@ -78,9 +75,9 @@ class ReminderContextService:
         self.reviews = reviews
         self.generator = generator
         self.enabled = enabled
-        self.prompt = (Path(__file__).resolve().parents[1] / "prompts" / PROMPT).read_text(
-            encoding="utf-8"
-        )
+        prompts = Path(__file__).resolve().parents[1] / "prompts"
+        self.prompt = (prompts / PROMPT).read_text(encoding="utf-8")
+        self.check_prompt = (prompts / CHECK_PROMPT).read_text(encoding="utf-8")
         self.lock = Lock()
 
     def prepare_action(
@@ -270,49 +267,43 @@ class ReminderContextService:
         still_current: Callable[[], bool],
     ) -> None:
         previous = self._load(path)
-        same = previous is not None and previous.reminder_id == reminder_id
-        if same and previous.outcome and previous.fingerprint == sources.fingerprint:
+        if previous and previous.reminder_id == reminder_id:
             return
-        payload = sources.payload()
-        attempts = previous.provider_attempts if same else 0
-        while attempts < MAX_CONTEXT_ATTEMPTS:
-            attempts += 1
-            record = ReminderContextRecord(
-                reminder_id=reminder_id,
-                recording_id=sources.recording_id,
-                fingerprint=sources.fingerprint,
-                provider_attempts=attempts,
-            )
-            # Count the request before sending it, so a restart cannot repeat it without limit.
-            if not self._save(path, record, still_current):
-                return
-            outcome, text, correction = self._generate(sources, payload)
-            finished = outcome != "invalid_response" or attempts == MAX_CONTEXT_ATTEMPTS
-            if finished:
-                record = record.model_copy(update={"outcome": outcome, "text": text})
-                self._save(path, record, still_current)
-            logger.info(
-                "event=reminder_context_prepared reminder_id=%s recording_id=%s outcome=%s "
-                "attempt=%s",
-                reminder_id,
-                sources.recording_id,
-                outcome,
-                attempts,
-            )
-            if finished:
-                return
-            payload["correction"] = correction
+        record = ReminderContextRecord(
+            reminder_id=reminder_id,
+            recording_id=sources.recording_id,
+            fingerprint=sources.fingerprint,
+        )
+        # Claim the occurrence before the first request, so a restart cannot repeat it.
+        if not self._save(path, record, still_current):
+            return
+        outcome, text = self._generate(sources)
+        record = record.model_copy(update={"outcome": outcome, "text": text})
+        self._save(path, record, still_current)
+        logger.info(
+            "event=reminder_context_prepared reminder_id=%s recording_id=%s outcome=%s",
+            reminder_id,
+            sources.recording_id,
+            outcome,
+        )
 
-    def _generate(
-        self, sources: ReminderSources, payload: dict[str, object]
-    ) -> tuple[ReminderContextOutcome, str | None, str | None]:
+    def _generate(self, sources: ReminderSources) -> tuple[ReminderContextOutcome, str | None]:
+        """Write one friendly line, then ask separately whether it still means the same."""
         try:
             reply = self.generator.generate_reminder_context(
-                sources.recording_id, self.prompt, payload
+                sources.recording_id, self.prompt, sources.payload()
             )
             text = grounded_text(reply, sources.quotes, step=sources.step)
+            if text is None:
+                return "nothing_to_add", None
+            step = {"step": sources.step} if sources.step else {}
+            check = self.generator.check_reminder_context(
+                sources.recording_id,
+                self.check_prompt,
+                {**step, "reason": reply.reason, "text": text},
+            )
         except MoodPreparationProviderError as error:
-            return error.reason, None, "Return the reason field."
-        except UngroundedReminderError as error:
-            return "invalid_response", None, str(error)
-        return ("ready" if text else "nothing_to_add"), text, None
+            return error.reason, None
+        except UngroundedReminderError:
+            return "invalid_response", None
+        return ("ready", text) if check.confirmed else ("not_confirmed", None)

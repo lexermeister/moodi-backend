@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 
 from app.core.config import Settings
 from app.main import create_app
-from app.schemas.reminder_context import ReminderContextReply
+from app.schemas.reminder_context import ReminderContextCheck, ReminderContextReply
 from app.schemas.session_insights import (
     ActivityMention,
     EnjoyableActivityCandidate,
@@ -32,18 +32,22 @@ WALK_AGREEMENT = "Take a 10-minute walk after work to give yourself a pause."
 TOPIC = "How the evening walks went."
 FOCUS = "Work has been taking over your evenings."
 
-REPLIES = {
-    "10-minute walk": ReminderContextReply(reason="to make space for myself"),
-    "Box breathing": ReminderContextReply(reason="so I can settle"),
-    "Email manager": ReminderContextReply(reason="because I want calmer evenings"),
-    None: ReminderContextReply(reason="How the evening walks went"),
-}
 SENTENCES = {
-    "10-minute walk": "You chose this to make space for yourself. Ready to take that step?",
-    "Box breathing": "You chose this so you can settle. Ready to take that step?",
-    "Email manager": "You chose this because you want calmer evenings. Ready to take that step?",
-    None: "You wanted to talk about how the evening walks went.",
+    "10-minute walk": "You wanted a little space that's just for you. This walk could be it.",
+    "Box breathing": "This is your moment to settle. Ready to breathe?",
+    "Email manager": "Calmer evenings sounded good to you. This email could be a step toward them.",
+    None: "The evening walks were on your mind. Worth talking through how they went.",
 }
+REASONS = {
+    "10-minute walk": "to make space for myself",
+    "Box breathing": "so I can settle",
+    "Email manager": "because I want calmer evenings",
+    None: "How the evening walks went",
+}
+REPLIES = {
+    name: ReminderContextReply(reason=REASONS[name], text=text) for name, text in SENTENCES.items()
+}
+APPROVED = ReminderContextCheck(same_meaning=True, nothing_added=True, names_nobody=True, kind=True)
 
 
 def step_name(payload: dict[str, Any]) -> str | None:
@@ -51,13 +55,18 @@ def step_name(payload: dict[str, Any]) -> str | None:
 
 
 class ReminderContextClient(FakeOpenAIClient):
-    """`replies` is consumed first. An exception is raised and a callable runs mid-request."""
+    """`replies` and `verdicts` are consumed first, then every line is written and approved.
+
+    An exception is raised and a callable runs mid-request.
+    """
 
     def __init__(self, *, excerpts: dict[str, str] | None = None) -> None:
         super().__init__()
         self.excerpts = {"C1": WALK, "C2": BREATHING, "C3": EMAIL} | (excerpts or {})
         self.requests: list[dict[str, Any]] = []
         self.replies: list[Any] = []
+        self.checks: list[dict[str, Any]] = []
+        self.verdicts: list[Any] = []
         parse = self.responses.parse
         self.transcriptions.create = lambda **_: SimpleNamespace(
             text="A fictional session.",
@@ -78,18 +87,21 @@ class ReminderContextClient(FakeOpenAIClient):
                 return SimpleNamespace(
                     output_parsed=self.insights(source), _request_id="fictional-insights"
                 )
-            if kwargs["text_format"] is not ReminderContextReply:
+            if kwargs["text_format"] not in (ReminderContextReply, ReminderContextCheck):
                 return parse(**kwargs)
             payload = json.loads(kwargs["input"][1]["content"])
-            self.requests.append({"model": kwargs["model"], "store": kwargs["store"], **payload})
-            reply = self.replies.pop(0) if self.replies else None
+            writing = kwargs["text_format"] is ReminderContextReply
+            seen, queued = (
+                (self.requests, self.replies) if writing else (self.checks, self.verdicts)
+            )
+            seen.append({"model": kwargs["model"], "store": kwargs["store"], **payload})
+            reply = queued.pop(0) if queued else None
             if callable(reply):
                 reply = reply()
-            if isinstance(reply, Exception):
+            if isinstance(reply, BaseException):
                 raise reply
-            return SimpleNamespace(
-                output_parsed=reply or REPLIES[step_name(payload)], _request_id="fictional-context"
-            )
+            usual = REPLIES[step_name(payload)] if writing else APPROVED
+            return SimpleNamespace(output_parsed=reply or usual, _request_id="fictional-context")
 
         self.responses.parse = parse_context
 
