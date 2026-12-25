@@ -14,6 +14,7 @@ from app.schemas.reminders import (
     RecurringReminderUpdate,
     reminder_id_for_day,
 )
+from app.services.action_schedule import alert_occurrence
 from app.services.actions import ActionError, ActionNotFoundError, ActionService, ActionStorageError
 from app.services.activity_attempts import ActivityAttemptError, ActivityAttemptService
 from app.services.practice_attempts import PracticeAttemptError, PracticeAttemptService
@@ -76,19 +77,26 @@ class RecurringReminderService:
 
     def _occurrence(
         self, action: RecurringAction, now: datetime
-    ) -> tuple[RecurringReminderRecord, date, ReminderWindow] | None:
+    ) -> tuple[PublishedRecurringReminder | None, date, ReminderWindow, str] | None:
         if (
             not self.enabled
             or action.state != "active"
             or not self.actions.reminder_preferences().actions
-        ):
-            return None
-        record = self.actions.load_recurring_reminder(action.id)
-        if (
-            record is None
-            or record.rule.state != "enabled"
             or not self.actions.action_is_confirmed(action)
         ):
+            return None
+        schedule = action.schedule
+        if schedule and schedule.alert != "legacy":
+            occurrence = alert_occurrence(schedule, now)
+            if occurrence is None:
+                return None
+            day, window = occurrence
+            zone = schedule.time_zone
+            if schedule.alert == "custom" and schedule.date is None and schedule.custom:
+                zone = schedule.custom.time_zone
+            return action.schedule_publication, day, window, zone
+        record = self.actions.load_recurring_reminder(action.id)
+        if record is None or record.rule.state != "enabled":
             return None
         rule = record.rule
         zone = ZoneInfo(rule.time_zone)
@@ -96,7 +104,7 @@ class RecurringReminderService:
         schedule = ReminderSchedule(rule.cadence, rule.weekly_weekday, rule.time, zone, None, None)
         window = schedule.window(day) if schedule.includes(day) else None
         return (
-            (record, day, window)
+            (record.published, day, window, rule.time_zone)
             if window and window.scheduled_at <= now < window.expires_at
             else None
         )
@@ -124,11 +132,26 @@ class RecurringReminderService:
         occurrence = self._occurrence(action, now)
         if occurrence is None:
             return
-        record, day, window = occurrence
+        published, day, window, zone = occurrence
         if (
             now >= window.deadline(DELIVERY_WINDOW)
-            or (record.published is not None and record.published.local_date == day)
-            or self._logged(action, day, ZoneInfo(record.rule.time_zone))
+            or (published is not None and published.local_date == day)
+            or self._logged(action, day, ZoneInfo(zone))
+        ):
+            return
+        if action.schedule and action.schedule.alert != "legacy":
+            self.actions.publish_action_schedule(
+                action,
+                PublishedRecurringReminder(
+                    local_date=day, published_at=now, scheduled_at=window.scheduled_at
+                ),
+            )
+            return
+        record = self.actions.load_recurring_reminder(action.id)
+        if (
+            record is None
+            or record.published != published
+            or self._occurrence(action, now) != occurrence
         ):
             return
         updated = record.model_copy(
@@ -141,12 +164,15 @@ class RecurringReminderService:
         occurrence = self._occurrence(action, now)
         if occurrence is None:
             return None
-        record, day, window = occurrence
+        published, day, window, zone = occurrence
         if (
-            record.published is None
-            or record.published.local_date != day
-            or now < record.published.published_at
-            or self._logged(action, day, ZoneInfo(record.rule.time_zone))
+            published is None
+            or published.local_date != day
+            or (
+                published.scheduled_at is not None and published.scheduled_at != window.scheduled_at
+            )
+            or now < published.published_at
+            or self._logged(action, day, ZoneInfo(zone))
         ):
             return None
         return RecurringReminderCard(
@@ -159,9 +185,9 @@ class RecurringReminderService:
             )
             or action.settings.exact_task,
             expires_at=window.expires_at,
-            published_at=record.published.published_at,
+            published_at=published.published_at,
             local_date=day,
-            time_zone=record.rule.time_zone,
+            time_zone=zone,
         )
 
     def feed(self) -> list[tuple[RecurringActionKind, RecurringReminderCard]]:

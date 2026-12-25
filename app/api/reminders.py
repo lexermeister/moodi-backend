@@ -6,11 +6,20 @@ from pydantic import SecretStr
 
 from app.api.actions import _raise_action_error
 from app.api.workspace_sessions import workspace_services
-from app.schemas.actions import ActivityAction, MoodEntry, PracticeAction, TodoAction
+from app.schemas.action_schedule import ActionScheduleUpdate
+from app.schemas.actions import (
+    Action,
+    ActivityAction,
+    MoodAction,
+    MoodEntry,
+    PracticeAction,
+    TodoAction,
+)
 from app.schemas.mood_reminders import MoodReminderCard
 from app.schemas.reminders import (
     RecurringActionKind,
     RecurringReminderCard,
+    RecurringReminderRule,
     RecurringReminderSettings,
     RecurringReminderUpdate,
     ReminderCategory,
@@ -29,6 +38,16 @@ from app.services.actions import ActionError, ActionNotFoundError
 from app.services.mood_reminders import MoodReminderExpiredError
 
 router = APIRouter(tags=["reminders"])
+
+
+class ActionScheduleSettings(StrictModel):
+    action: Action
+    confirmed: bool
+    available: bool
+    editable: bool
+    category_enabled: bool
+    revision: int
+    legacy_alert: RecurringReminderRule | None = None
 
 
 class CheckInReminder(StrictModel):
@@ -146,6 +165,80 @@ def list_todo_reminder_targets(request: Request, response: Response) -> list[Tod
         return service.configurable_todos()
     except ActionError as error:
         _raise_action_error(error, event="todo_reminder_targets_failed")
+
+
+def _schedule_context(request: Request, action: Action):
+    services = workspace_services(request)
+    if isinstance(action, MoodAction):
+        service = services.mood_reminder_service
+        return (
+            service.enabled and action.settings.configuration.input_kind == "numeric_0_10",
+            "check_ins",
+            service.now(),
+        )
+    service = (
+        services.todo_reminder_service
+        if isinstance(action, TodoAction)
+        else services.recurring_reminder_service
+    )
+    return service.enabled, "actions", service.now()
+
+
+def _schedule_settings(request: Request, action: Action) -> ActionScheduleSettings:
+    actions = workspace_services(request).action_service
+    available, category, _ = _schedule_context(request, action)
+    legacy = (
+        actions.load_recurring_reminder(action.id)
+        if isinstance(action, (ActivityAction, PracticeAction))
+        else None
+    )
+    return ActionScheduleSettings(
+        action=action,
+        legacy_alert=legacy.rule if legacy else None,
+        confirmed=actions.action_is_confirmed(action),
+        available=available,
+        editable=action.state == "active"
+        and not (isinstance(action, TodoAction) and action.completed_at),
+        category_enabled=getattr(actions.reminder_preferences(), category),
+        revision=action.revision,
+    )
+
+
+@router.get("/actions/{action_id}/action-schedule")
+def get_action_schedule(
+    action_id: UUID, request: Request, response: Response
+) -> ActionScheduleSettings:
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        return _schedule_settings(
+            request, workspace_services(request).action_service.load_action(action_id)
+        )
+    except ActionError as error:
+        _raise_action_error(error, event="action_schedule_read_failed")
+
+
+@router.put("/actions/{action_id}/action-schedule")
+def update_action_schedule(
+    action_id: UUID,
+    payload: ActionScheduleUpdate,
+    request: Request,
+    response: Response,
+) -> ActionScheduleSettings:
+    response.headers["Cache-Control"] = "no-store"
+    actions = workspace_services(request).action_service
+    try:
+        available, _, now = _schedule_context(request, actions.load_action(action_id))
+        return _schedule_settings(
+            request,
+            actions.update_action_schedule(
+                action_id,
+                payload,
+                available=available,
+                now=now,
+            ),
+        )
+    except ActionError as error:
+        _raise_action_error(error, event="action_schedule_update_failed")
 
 
 @router.get("/actions/{action_id}/todo-reminder")

@@ -49,6 +49,8 @@ _ACTION_OPERATIONS = {
     "action_candidate_review_load_failed": "load the proposed action review",
     "action_candidate_resolution_failed": "resolve the proposed action against existing actions",
     "actions_list_failed": "list actions",
+    "action_schedule_read_failed": "load the action schedule",
+    "action_schedule_update_failed": "save the action schedule",
     "action_load_failed": "load the action",
     "action_delete_failed": "delete the action and its associated data",
     "todo_completion_failed": "complete the to-do",

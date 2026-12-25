@@ -93,6 +93,7 @@ class RecurringReminderUpdate(StrictModel):
 class PublishedRecurringReminder(StrictModel):
     local_date: date
     published_at: AwareDatetime
+    scheduled_at: AwareDatetime | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class RecurringReminderRecord(StrictModel):

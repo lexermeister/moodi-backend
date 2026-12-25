@@ -6,6 +6,7 @@ from zoneinfo import ZoneInfo
 from app.core.logging import get_logger
 from app.schemas.actions import TodoAction
 from app.schemas.reminders import TodoReminderCard, TodoReminderSettings, TodoReminderUpdate
+from app.services.action_schedule import one_off_alert
 from app.services.actions import ActionNotFoundError, ActionService
 from app.services.reminder_scheduler import one_off_window
 
@@ -81,7 +82,11 @@ class TodoReminderService:
             or not self.actions.action_is_confirmed(action)
         ):
             return None
-        window = one_off_window(rule.date, rule.time, ZoneInfo(rule.time_zone))
+        window = (
+            one_off_alert(action.schedule)
+            if action.schedule
+            else one_off_window(rule.date, rule.time, ZoneInfo(rule.time_zone))
+        )
         if window is None or now >= window.expires_at:
             return None
         return TodoReminderCard(

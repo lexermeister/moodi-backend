@@ -2,6 +2,7 @@ from datetime import date, timedelta
 from zoneinfo import ZoneInfo
 
 from app.schemas.actions import MoodAction
+from app.services.action_schedule import occurrence_schedule
 from app.services.reminder_scheduler import ReminderSchedule
 
 
@@ -16,6 +17,9 @@ def schedule_dates(action: MoodAction) -> tuple[date | None, date | None]:
 
 def reminder_schedule(action: MoodAction) -> ReminderSchedule | None:
     settings = action.settings
+    if action.schedule:
+        clock = action.schedule.time or action.schedule.date_only_time
+        return occurrence_schedule(action.schedule, clock) if clock else None
     if not (settings.cadence and settings.preferred_check_in_time and settings.preferred_time_zone):
         return None
     start, end = schedule_dates(action)
