@@ -1,4 +1,4 @@
-"""Capture the guided activity and practice outcome fields in a Wave conversation."""
+"""Capture guided action outcome fields in a Wave conversation."""
 
 from uuid import uuid4
 
@@ -83,6 +83,33 @@ def collect_report(
                 pieces.append("how tense you felt before and after (0–10)")
         question = f"Want to add {' or '.join(pieces)}? You can also say ‘just log it’."
     return pending, WaveReply(message=question, waiting=True, can_skip=True)
+
+
+def collect_todo_report(
+    pending: PendingWaveReport, decision: WaveDecision, message: str
+) -> tuple[PendingWaveReport, WaveReply | None]:
+    # The planner can select a quote from the current message. It cannot write the note.
+    note = decision.report.notes if decision.report and not decision.skip_details else None
+    if not note or not note.strip() or note not in message:
+        note = pending.details.notes
+    outcome = decision.outcome or pending.outcome
+    pending = pending.model_copy(
+        update={"outcome": outcome, "details": WaveReportDetails(notes=note)}
+    )
+    if outcome is None or outcome == "stopped_early":
+        return pending, WaveReply(
+            message="Did you finish the to-do, do part of it, or leave it undone?",
+            waiting=True,
+            can_skip=True,
+        )
+    if outcome == "completed" or note or decision.skip_details:
+        return pending, None
+    pending.asked_details = True
+    return pending, WaveReply(
+        message="Want to add a note? You can also say ‘just log it’.",
+        waiting=True,
+        can_skip=True,
+    )
 
 
 def save_report(action, service, pending, attempt_day, name: str) -> ReportResult:

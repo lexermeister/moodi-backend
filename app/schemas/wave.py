@@ -72,11 +72,12 @@ type ReportOutcome = Literal["completed", "partly_completed", "skipped", "stoppe
 class PendingWaveReport(StrictModel):
     action_id: UUID
     action_revision: int
-    kind: Literal["activity", "practice"]
+    kind: Literal["activity", "practice", "todo"]
     day: date
     activity: str | None = None
     outcome: ReportOutcome | None = None
     asked_details: bool = False
+    expected_outcome_id: UUID | None = None
     details: WaveReportDetails = Field(default_factory=WaveReportDetails)
 
 
@@ -103,6 +104,7 @@ class WaveDecision(StrictModel):
     mood_consent: Literal["yes", "no"] | None = None
     activity: str | None = Field(default=None, max_length=200)
     day_offset: Literal[-1, 0, 1] | None = None
+    todo_date: date | None = None
     time: str | None = Field(default=None, pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")
     question: str | None = Field(default=None, max_length=160)
     report: WaveReportDetails | None = None
