@@ -69,6 +69,8 @@ class TodoReminderCard(StrictModel):
     title: str | None = None
     expires_at: AwareDatetime
     published_at: AwareDatetime | None = None
+    local_date: date | None = Field(default=None, exclude_if=lambda value: value is None)
+    time_zone: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 type RecurringActionKind = Literal["activity", "practice"]

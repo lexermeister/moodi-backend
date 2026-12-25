@@ -10,6 +10,7 @@ from app.core.config import Settings
 from app.main import create_app
 from app.schemas.action_schedule import ActionSchedule
 from app.schemas.mood_reminders import MoodReminderDecision
+from app.schemas.pre_session_insights import PreSessionRequest
 from app.services.action_schedule import action_alert_window
 from tests.test_action_review_reminders import review_fixture, use_clock
 from tests.test_actions import generate_candidate
@@ -72,7 +73,7 @@ def test_date_only_and_relative_todo_alerts_remain_distinct(recordings_dir):
             f"{path}/action-schedule",
             json={
                 "expected_revision": action["revision"],
-                "schedule": action["schedule"] | {"repeat": "daily"},
+                "schedule": action["schedule"] | {"repeat": "daily", "date": None},
             },
         )
         assert invalid.status_code == 422
@@ -271,3 +272,100 @@ def test_wall_time_and_day_before_on_dst_transitions():
     assert action_alert_window(next_day, next_day.date).scheduled_at == datetime(
         2027, 3, 28, 7, tzinfo=UTC
     )
+
+
+def test_repeating_todos_keep_independent_completions_and_alerts(recordings_dir):
+    config = Settings(
+        recordings_dir=recordings_dir, openai_api_key="mock", mood_reminders_enabled=True
+    )
+    with TestClient(create_app(config, FakeOpenAIClient())) as client:
+        state = client.app.state
+        path, confirmation, context, day, action = review_schedule(
+            client,
+            "todo",
+            schedule_fields={"repeat": "daily", "time": "00:15", "alert": "before_60"},
+        )
+        now = local_clock(day - timedelta(days=1), 23, 15)
+        use_clock(state, lambda: now)
+        completion = f"{path}/completion/{day.isoformat()}"
+        assert client.put(completion).status_code == 409
+        state.reminder_scheduler.tick()
+        assert client.get("/reminders").json()["reminders"] == []
+        client.put(confirmation, json=context).raise_for_status()
+        end = day + timedelta(days=1)
+        action = save(client, path, action, end_date=end.isoformat())
+        assert client.put(f"{path}/completion").status_code == 409
+        assert client.put(f"{path}/completion/{end.isoformat()}").status_code == 409
+        state.reminder_scheduler.tick()
+        state.reminder_scheduler.tick()
+        [first] = client.get("/reminders").json()["reminders"]
+        assert first["kind"] == "todo"
+        assert first["card"]["local_date"] == day.isoformat()
+        action_id = action["id"]
+        opened = f"/reminders/todo/{action_id}/{first['card']['id']}/open"
+        assert client.post(opened).status_code == 200
+        completed = client.put(completion).raise_for_status().json()
+        assert completed["completed_at"] is None
+        assert completed["revision"] == action["revision"]
+        assert len(completed["occurrence_completions"]) == 1
+        assert client.put(completion).json() == completed
+        assert client.post(opened).status_code == 410
+        assert client.get("/reminders").json()["reminders"] == []
+        now += timedelta(days=1)
+        state.reminder_scheduler.tick()
+        [second] = client.get("/reminders").json()["reminders"]
+        assert second["card"]["local_date"] == end.isoformat()
+        assert second["card"]["id"] != first["card"]["id"]
+        completed = client.put(f"{path}/completion/{end.isoformat()}").raise_for_status().json()
+        assert [entry["local_date"] for entry in completed["occurrence_completions"]] == [
+            day.isoformat(),
+            end.isoformat(),
+        ]
+        assert completed["completed_at"] is None
+        now += timedelta(days=1)
+        state.reminder_scheduler.tick()
+        assert client.get("/reminders").json()["reminders"] == []
+        assert (
+            client.put(f"{path}/completion/{(end + timedelta(days=1)).isoformat()}").status_code
+            == 409
+        )
+        action = save(client, path, completed, alert="off")
+        assert action["occurrence_completions"] == completed["occurrence_completions"]
+        evidence = state.pre_session_insights_service._evidence(
+            PreSessionRequest(time_zone="Europe/Belgrade"), now
+        ).evidence
+        todo_evidence = [entry for entry in evidence if entry["kind"] == "todo_completion"]
+        assert [entry["date"] for entry in todo_evidence] == [day.isoformat(), end.isoformat()]
+        assert len({entry["id"] for entry in todo_evidence}) == 2
+
+    with TestClient(create_app(config, FakeOpenAIClient())) as client:
+        assert (
+            client.get(path).json()["occurrence_completions"] == completed["occurrence_completions"]
+        )
+
+
+def test_repeating_todo_weekly_day_and_no_reminder(recordings_dir):
+    config = Settings(
+        recordings_dir=recordings_dir, openai_api_key="mock", mood_reminders_enabled=True
+    )
+    with TestClient(create_app(config, FakeOpenAIClient())) as client:
+        path, confirmation, context, day, action = review_schedule(
+            client, "todo", schedule_fields={"repeat": "weekly", "alert": "off"}
+        )
+        client.put(confirmation, json=context).raise_for_status()
+        now = local_clock(day, 12)
+        use_clock(client.app.state, lambda: now)
+        assert client.put(f"{path}/completion/{day.isoformat()}").is_success
+        now += timedelta(days=1)
+        assert (
+            client.put(f"{path}/completion/{(day + timedelta(days=1)).isoformat()}").status_code
+            == 409
+        )
+        now += timedelta(days=6)
+        second = (
+            client.put(f"{path}/completion/{(day + timedelta(days=7)).isoformat()}")
+            .raise_for_status()
+            .json()
+        )
+        assert len(second["occurrence_completions"]) == 2
+        assert client.get("/reminders").json()["reminders"] == []

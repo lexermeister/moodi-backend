@@ -3,7 +3,7 @@ from typing import Literal
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import Field, model_validator
+from pydantic import AwareDatetime, Field, model_validator
 
 from app.schemas.action_schedule import ActionSchedule
 from app.schemas.mood_preparation import (
@@ -210,6 +210,11 @@ class TodoDueDateRequest(StrictModel):
     expected_revision: int = Field(ge=1)
 
 
+class TodoOccurrenceCompletion(StrictModel):
+    local_date: date
+    completed_at: AwareDatetime
+
+
 class TodoAction(ScheduledAction):
     id: UUID
     type: Literal["todo"]
@@ -227,6 +232,12 @@ class TodoAction(ScheduledAction):
     created_at: datetime
     revision: int = Field(ge=1)
     completed_at: datetime | None = None
+    occurrence_completions: list[TodoOccurrenceCompletion] = Field(
+        default_factory=list, exclude_if=lambda value: not value
+    )
+    schedule_publication: PublishedRecurringReminder | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     reminder: TodoReminder | None = Field(default=None, exclude_if=lambda value: value is None)
 
 

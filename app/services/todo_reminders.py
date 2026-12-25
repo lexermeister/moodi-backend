@@ -5,8 +5,13 @@ from zoneinfo import ZoneInfo
 
 from app.core.logging import get_logger
 from app.schemas.actions import TodoAction
-from app.schemas.reminders import TodoReminderCard, TodoReminderSettings, TodoReminderUpdate
-from app.services.action_schedule import one_off_alert
+from app.schemas.reminders import (
+    TodoReminderCard,
+    TodoReminderSettings,
+    TodoReminderUpdate,
+    reminder_id_for_day,
+)
+from app.services.action_schedule import alert_occurrence, one_off_alert
 from app.services.actions import ActionNotFoundError, ActionService
 from app.services.reminder_scheduler import one_off_window
 
@@ -29,15 +34,28 @@ class TodoReminderService:
             for action in self.actions.list_actions()
             if isinstance(action, TodoAction)
             and not action.completed_at
-            and action.reminder
-            and action.reminder.state == "enabled"
-            and action.reminder.published_at is None
+            and (
+                (
+                    action.schedule
+                    and action.schedule.repeat
+                    and action.schedule.alert not in ("off", "legacy")
+                )
+                or (
+                    action.reminder
+                    and action.reminder.state == "enabled"
+                    and action.reminder.published_at is None
+                )
+            )
         )
 
     def run(self, target_id: UUID) -> None:
         if not self.enabled:
             return
         try:
+            action = self.actions.load_todo(target_id)
+            if action.schedule and action.schedule.repeat:
+                self.actions.publish_todo_occurrence(target_id, self.now())
+                return
             reminder = self.actions.publish_todo_reminder(target_id, self.now())
         except ActionNotFoundError:
             return
@@ -70,6 +88,8 @@ class TodoReminderService:
         )
 
     def card(self, action: TodoAction, now: datetime) -> TodoReminderCard | None:
+        if action.schedule and action.schedule.repeat:
+            return self._recurring_card(action, now)
         rule = action.reminder
         if (
             not self.enabled
@@ -96,6 +116,40 @@ class TodoReminderService:
             title=action.title,
             expires_at=window.expires_at,
             published_at=rule.published_at,
+        )
+
+    def _recurring_card(self, action: TodoAction, now: datetime) -> TodoReminderCard | None:
+        schedule = action.schedule
+        published = action.schedule_publication
+        if (
+            not self.enabled
+            or not schedule
+            or not published
+            or action.completed_at
+            or not self.actions.reminder_preferences().actions
+            or not self.actions.action_is_confirmed(action)
+        ):
+            return None
+        occurrence = alert_occurrence(schedule, now)
+        if occurrence is None:
+            return None
+        day, window = occurrence
+        if (
+            published.local_date != day
+            or published.scheduled_at != window.scheduled_at
+            or now < published.published_at
+            or any(entry.local_date == day for entry in action.occurrence_completions)
+        ):
+            return None
+        return TodoReminderCard(
+            id=reminder_id_for_day(action.id, day),
+            action_id=action.id,
+            title=action.title,
+            text=action.title or action.settings.exact_task,
+            local_date=day,
+            time_zone=schedule.time_zone,
+            published_at=published.published_at,
+            expires_at=window.expires_at,
         )
 
     def feed(self) -> list[TodoReminderCard]:
