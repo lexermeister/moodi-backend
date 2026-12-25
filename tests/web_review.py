@@ -45,13 +45,28 @@ def make_review_site(
         mock_check_in_models(provider)
 
         def wave_choice(facts):
+            text = facts["message"]
+            if text.startswith("History check "):
+                return answer("reply_wave", question="Saw " + text.lower() + ".")
+            if text == "What did I rate it?":
+                assert any(item["text"] == "Four out of ten" for item in facts["history"])
+                return answer("reply_wave", question="You rated it four.")
             if facts["message"] == "Prepare my next session":
                 return answer("open_wave_brief")
+            if facts["pending_mood"]:
+                if text == "Yes please":
+                    return answer("continue_wave_mood", mood_consent="yes")
+                if text == "Four out of ten":
+                    return answer("continue_wave_mood", mood_value=4)
             if not facts["observations"]:
                 return answer("read_wave_actions")
             if facts["message"] == "I finished it":
                 return answer("clarify_wave", question="Which action did you finish?")
-            return answer("log_wave_mood", matches=[0], mood_value=4, day_offset=0)
+            if facts["message"] == "I called my sister":
+                return answer("complete_wave_action", outcome="completed")
+            if facts["message"] == "I just wanted to tell you":
+                return answer("reply_wave", question="Thanks for telling me.")
+            return answer("log_wave_mood", matches=[0], mood_feeling="relieved", day_offset=0)
 
         mock_wave(provider, wave_choice)
         # Pause only the second guest's proposal while the other tab saves Skip.

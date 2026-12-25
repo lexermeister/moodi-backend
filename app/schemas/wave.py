@@ -1,3 +1,4 @@
+from datetime import date
 from typing import Literal
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -12,6 +13,7 @@ type WaveOperation = Literal[
     "show_wave_actions",
     "complete_wave_action",
     "log_wave_mood",
+    "continue_wave_mood",
     "open_wave_action",
     "update_wave_reminder",
     "open_wave_reminders",
@@ -19,13 +21,25 @@ type WaveOperation = Literal[
     "open_wave_review",
     "open_wave_brief",
     "clarify_wave",
+    "reply_wave",
+    "continue_wave_report",
 ]
+
+
+class WaveMessage(StrictModel):
+    role: Literal["user", "assistant"]
+    text: str = Field(min_length=1, max_length=1500)
 
 
 class WaveTurn(StrictModel):
     message: str = Field(min_length=1, max_length=1500, pattern=r"\S")
+    sequence: int | None = Field(default=None, ge=1, le=2_147_483_647)
+    activity_action_id: UUID | None = None
+    history: list[WaveMessage] = Field(default_factory=list, max_length=50)
     previous: str | None = Field(default=None, max_length=3000)
     time_zone: str = Field(min_length=1, max_length=120)
+    previous_reply: str | None = Field(default=None, max_length=600)
+    cancel: bool = False
 
     @field_validator("time_zone")
     @classmethod
@@ -37,22 +51,63 @@ class WaveTurn(StrictModel):
         return value
 
 
+class WaveReportDetails(StrictModel):
+    actual_minutes: float | None = Field(default=None, ge=0, le=1440, allow_inf_nan=False)
+    how_it_went: str | None = Field(default=None, min_length=1, max_length=2000)
+    feelings_after: str | None = Field(default=None, min_length=1, max_length=1000)
+    notes: str | None = Field(default=None, min_length=1, max_length=2000)
+    tension_before: int | None = Field(default=None, ge=0, le=10, strict=True)
+    tension_after: int | None = Field(default=None, ge=0, le=10, strict=True)
+
+
+type ReportOutcome = Literal["completed", "partly_completed", "skipped", "stopped_early"]
+
+
+class PendingWaveReport(StrictModel):
+    action_id: UUID
+    action_revision: int
+    kind: Literal["activity", "practice"]
+    day: date
+    activity: str | None = None
+    outcome: ReportOutcome | None = None
+    asked_details: bool = False
+    details: WaveReportDetails = Field(default_factory=WaveReportDetails)
+
+
+class PendingWaveMood(StrictModel):
+    action_id: UUID
+    action_revision: int
+    day: date
+    consented: bool = False
+    value: int | None = Field(default=None, ge=0, le=10)
+    label: str | None = Field(default=None, max_length=120)
+    feeling: str | None = Field(default=None, max_length=500)
+    context: str | None = Field(default=None, max_length=1500)
+    asked_details: bool = False
+
+
 class WaveDecision(StrictModel):
     choice: WaveOperation
-    matches: list[int] = Field(max_length=8)
-    outcome: Literal["completed", "partly_completed", "skipped", "stopped_early"] | None
-    mood_value: int | None = Field(ge=0, le=10, strict=True)
-    mood_label: str | None = Field(max_length=120)
-    activity: str | None = Field(max_length=200)
-    day_offset: Literal[-1, 0, 1] | None
-    time: str | None = Field(pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")
-    question: str | None = Field(max_length=160)
+    matches: list[int] = Field(default_factory=list, max_length=8)
+    outcome: ReportOutcome | None = None
+    mood_value: int | None = Field(default=None, ge=0, le=10, strict=True)
+    mood_label: str | None = Field(default=None, max_length=120)
+    mood_feeling: str | None = Field(default=None, max_length=500)
+    mood_context: str | None = Field(default=None, max_length=1500)
+    mood_consent: Literal["yes", "no"] | None = None
+    activity: str | None = Field(default=None, max_length=200)
+    day_offset: Literal[-1, 0, 1] | None = None
+    time: str | None = Field(default=None, pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")
+    question: str | None = Field(default=None, max_length=160)
+    report: WaveReportDetails | None = None
+    skip_details: bool = False
 
 
 class WaveReply(StrictModel):
     message: str
     waiting: bool = False
     changed: bool = False
+    can_skip: bool = False
     destination: (
         Literal["recording", "review", "brief", "reminders", "mood", "activity", "practice", "todo"]
         | None

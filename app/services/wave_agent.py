@@ -3,33 +3,32 @@
 import re
 from datetime import datetime, timedelta
 from time import monotonic
-from uuid import UUID, uuid4
+from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from starlette.datastructures import State
 
 from app.schemas.actions import (
     ActivityAction,
-    ConfirmMoodEntryRequest,
     MoodAction,
+    MoodEntry,
     PracticeAction,
     TodoAction,
 )
-from app.schemas.activity_attempts import (
-    ActivityAttemptData,
-    ActivitySelection,
-    SaveActivityAttemptRequest,
-)
-from app.schemas.agent import AgentSnapshot, Outcome, WaveTarget
-from app.schemas.practice_attempts import PracticeAttemptData, SavePracticeAttemptRequest
+from app.schemas.activity_attempts import ActivityAttempt
+from app.schemas.agent import AgentSnapshot, DecisionBasis, Outcome, WaveTarget
+from app.schemas.practice_attempts import PracticeAttempt
 from app.schemas.reminders import (
     RecurringReminderRule,
     RecurringReminderUpdate,
     TodoReminderRule,
     TodoReminderUpdate,
 )
-from app.schemas.wave import WaveDecision, WaveReply, WaveTurn
+from app.schemas.wave import PendingWaveMood, PendingWaveReport, WaveDecision, WaveReply, WaveTurn
+from app.services.actions import ActionError
 from app.services.agent_runner import StoredRun
+from app.services.wave_mood import SKIP_MOOD_DETAILS, THANKS, collect_mood, save_mood
+from app.services.wave_report import collect_report, save_report
 
 KINDS = {
     "todo": "To-do",
@@ -49,7 +48,22 @@ DESTINATIONS = {
     "open_wave_brief": ("brief", "Opening your next-session brief."),
     "open_wave_reminders": ("reminders", "Opening reminders."),
 }
-BASE = {"read_wave_actions", "read_wave_reminders", "clarify_wave", *DESTINATIONS}
+BASE = {"read_wave_actions", "read_wave_reminders", "clarify_wave", "reply_wave", *DESTINATIONS}
+TARGET_OPERATIONS = {
+    "complete_wave_action",
+    "log_wave_mood",
+    "open_wave_action",
+    "update_wave_reminder",
+}
+CANCEL = re.compile(
+    r"^(?:please )?(?:don.t log(?: (?:it|that|anything))?|leave it unlogged|"
+    r"skip logging|no need to log(?: it)?|(?:no[, ]+)?(?:i was )?just sharing)(?: please)?[.!]?$",
+    re.IGNORECASE,
+)
+SKIP_DETAILS = re.compile(
+    r"\b(?:just (?:log|save) it|skip(?: the)? details|no details|log it as is)[.!]?$",
+    re.IGNORECASE,
+)
 
 
 def label(action):
@@ -73,19 +87,24 @@ class WaveAgent:
         self.today = datetime.now(self.zone).date()
         self.inventory = []
         self.observations = {}
+        self.report_to_summarize: ActivityAttempt | PracticeAttempt | None = None
+        self.mood_to_save: MoodAction | None = None
+        self.mood_to_summarize: MoodEntry | None = None
 
     def reserve(self):
         with self.runner.lock:
+            sequence = self.request.sequence
             if self.runner._path(self.run_id).exists():
                 run = self.runner._read(self.run_id)
-                if (
-                    not isinstance(run.target, WaveTarget)
-                    or run.snapshot.status != "waiting_for_user"
-                ):
+                if not isinstance(run.target, WaveTarget) or run.snapshot.status == "running":
                     raise ValueError("Wave turn already handled")
-                run.snapshot.status = "running"
-                self.trigger = run.snapshot.events[-1].id
-                run.event("input", run.snapshot.events[-1].turn, outcome="reply_received")
+                if sequence is None:
+                    if run.wave_sequence is not None or run.snapshot.status != "waiting_for_user":
+                        raise ValueError("Wave turn already handled")
+                elif run.wave_sequence is None or sequence <= run.wave_sequence:
+                    raise ValueError("Wave turn already handled")
+                waiting = run.snapshot.status == "waiting_for_user"
+                self.trigger = run.snapshot.events[-1].id if waiting else None
             else:
                 if self.request.previous:
                     raise ValueError("Wave turn no longer exists")
@@ -95,74 +114,237 @@ class WaveAgent:
                     snapshot=AgentSnapshot(run_id=self.run_id, goal="wave"),
                 )
                 self.trigger = None
+            run.owner = self.runner.owner
+            run.wave_sequence = sequence
+            run.snapshot.status = "running"
+            turn = run.snapshot.events[-1].turn if run.snapshot.events else 0
+            run.event(
+                "input",
+                turn,
+                based_on=self.trigger,
+                outcome=(
+                    "wave_activity_selected"
+                    if self.request.activity_action_id
+                    else "reply_received"
+                    if self.trigger
+                    else "wave_message_received"
+                ),
+                count=len(self.request.history),
+            )
             self.runner._publish(run)
             return run
 
+    def decision_basis(self, choice, revise) -> DecisionBasis:
+        if choice in {"continue_wave_report", "continue_wave_mood"}:
+            return "resume_report"
+        if revise:
+            return "user_clarified"
+        if choice in {"read_wave_actions", "read_wave_reminders"}:
+            return "workspace_lookup"
+        return "tool_results" if self.observations else "new_request"
+
+    def start_activity_report(self, run: StoredRun, action_id: UUID) -> WaveReply:
+        turn = run.snapshot.events[-1].turn + 1
+        call = run.event(
+            "tool_call",
+            turn,
+            choice="open_wave_action",
+            state="running",
+            based_on=run.snapshot.events[-1].id,
+        )
+        self.runner._publish(run)
+        started = monotonic()
+        action = self.actions.load_action(action_id)
+        if not isinstance(action, ActivityAction) or action.state != "active":
+            raise ValueError("Activity unavailable")
+        attempts = self.services.activity_attempt_service.list_attempts(action.id)
+        if any(
+            item.status == "confirmed" and self.attempt_day(item) == self.today for item in attempts
+        ):
+            run.wave_report = None
+            call.state = "succeeded"
+            call.elapsed_ms = round((monotonic() - started) * 1000)
+            run.event("observation", turn, outcome="wave_already_saved", based_on=call.id)
+            run.snapshot.status = "completed"
+            self.runner._publish(run)
+            return WaveReply(message="You’ve already logged this activity today.")
+        run.wave_mood = None
+        run.wave_report = PendingWaveReport(
+            action_id=action.id,
+            action_revision=action.revision,
+            kind="activity",
+            day=self.today,
+            activity=action.settings.agreed_activity,
+        )
+        message = (
+            "How did your activity go? Tell me what you did and how it felt."
+            if action.settings.agreed_activity
+            else "What did you do? You can tell me how it went, too."
+        )
+        call.state = "succeeded"
+        call.elapsed_ms = round((monotonic() - started) * 1000)
+        observation = run.event(
+            "observation", turn, outcome="wave_report_pending", based_on=call.id
+        )
+        run.event("verification", turn, outcome="wave_report_pending", based_on=observation.id)
+        run.snapshot.status = "waiting_for_user"
+        self.runner._publish(run)
+        return WaveReply(message=message, waiting=True, can_skip=True)
+
     def run_turn(self, run: StoredRun):
+        self.run = run
+        message = self.request.message.strip()
+        if self.request.cancel or CANCEL.fullmatch(message):
+            was_mood = run.wave_mood is not None
+            run.wave_mood = None
+            run.wave_report = None
+            run.snapshot.status = "completed"
+            turn = run.snapshot.events[-1].turn if run.snapshot.events else 0
+            run.event("verification", turn, outcome="wave_left_unlogged")
+            self.runner._publish(run)
+            reply = "Of course. I’ll leave it unlogged."
+            return WaveReply(message=f"{reply} {THANKS}" if was_mood else reply)
         deadline = monotonic() + 15
         allowed = set(BASE)
+        if run.wave_report:
+            allowed.add("continue_wave_report")
+        if run.wave_mood:
+            allowed.add("continue_wave_mood")
         try:
+            if self.request.activity_action_id:
+                return self.start_activity_report(run, self.request.activity_action_id)
             for _ in range(3):
                 remaining = deadline - monotonic()
                 if remaining <= 0:
                     raise TimeoutError
-                decision = self.runner.planner.decide_wave(
-                    {
-                        "message": self.request.message,
-                        "previous_messages": self.request.previous,
-                        "today": self.today.isoformat(),
-                        "allowed": sorted(allowed),
-                        "observations": self.observations,
-                    },
-                    timeout=remaining,
+                skip_details = run.wave_report and SKIP_DETAILS.fullmatch(message)
+                skip_mood_details = (
+                    run.wave_mood
+                    and run.wave_mood.asked_details
+                    and SKIP_MOOD_DETAILS.fullmatch(message)
                 )
+                if skip_mood_details:
+                    decision = WaveDecision(choice="continue_wave_mood", skip_details=True)
+                elif skip_details:
+                    decision = WaveDecision(choice="continue_wave_report", skip_details=True)
+                else:
+                    decision = self.runner.planner.decide_wave(
+                        {
+                            "message": self.request.message,
+                            "history": [item.model_dump() for item in self.request.history],
+                            "previous_messages": self.request.previous,
+                            "previous_reply": self.request.previous_reply,
+                            "pending_mood": run.wave_mood.model_dump(
+                                mode="json",
+                                exclude={"action_id", "action_revision"},
+                            )
+                            if run.wave_mood
+                            else None,
+                            "pending_report": run.wave_report.model_dump(
+                                mode="json",
+                                exclude={
+                                    "action_id",
+                                    "action_revision",
+                                },
+                            )
+                            if run.wave_report
+                            else None,
+                            "today": self.today.isoformat(),
+                            "allowed": sorted(allowed),
+                            "observations": self.observations,
+                        },
+                        timeout=remaining,
+                    )
                 if monotonic() >= deadline:
                     raise TimeoutError
                 choice = decision.choice
                 if choice not in allowed:
                     raise ValueError("Unavailable Wave operation")
                 turn = run.snapshot.events[-1].turn + 1 if run.snapshot.events else 1
-                revise = self.trigger and choice not in {"read_wave_actions", "read_wave_reminders"}
-                event = run.event(
-                    "replan" if revise else "decision",
-                    turn,
-                    choice=choice,
-                    based_on=self.trigger
-                    if revise
-                    else (run.snapshot.events[-1].id if run.snapshot.events else None),
-                )
-                if revise:
-                    self.trigger = None
-                matches = (
-                    self.matches(decision.matches, choice)
-                    if choice
-                    in {
-                        "complete_wave_action",
-                        "log_wave_mood",
-                        "open_wave_action",
-                        "update_wave_reminder",
+                parent = run.snapshot.events[-1].id if run.snapshot.events else None
+                if not (skip_details or skip_mood_details):
+                    revise = self.trigger and choice not in {
+                        "read_wave_actions",
+                        "read_wave_reminders",
                     }
-                    else None
-                )
-                if matches is not None and len(matches) != 1:
-                    reply = self.ask_match(matches)
-                    run.event(
-                        "observation",
+                    event = run.event(
+                        "replan" if revise else "decision",
                         turn,
-                        outcome="wave_clarification_pending" if reply.waiting else "wave_no_match",
-                        based_on=event.id,
+                        choice=choice,
+                        based_on=self.trigger if revise else parent,
+                        basis=self.decision_basis(choice, revise),
                     )
-                elif choice != "clarify_wave":
+                    parent = event.id
+                    if revise:
+                        self.trigger = None
+                target = None
+                needs_target = choice in TARGET_OPERATIONS
+                if needs_target:
                     call = run.event(
-                        "tool_call", turn, choice=choice, state="running", based_on=event.id
+                        "tool_call",
+                        turn,
+                        choice="resolve_wave_match",
+                        state="running",
+                        based_on=parent,
                     )
                     self.runner._publish(run)
                     started = monotonic()
-                    reply, outcome = self.execute(decision, matches[0] if matches else None)
+                    matches = self.matches(decision.matches, choice)
+                    count = len(matches)
+                    outcome = (
+                        "wave_multiple_matches"
+                        if count > 1
+                        else "wave_one_match"
+                        if count == 1
+                        else "wave_no_match"
+                    )
                     call.state = "succeeded"
                     call.elapsed_ms = round((monotonic() - started) * 1000)
-                    run.event("observation", turn, outcome=outcome, based_on=call.id)
+                    parent = run.event(
+                        "observation",
+                        turn,
+                        outcome=outcome,
+                        count=count,
+                        based_on=call.id,
+                    ).id
                     self.runner._publish(run)
+                    if count == 1:
+                        target = matches[0]
+                        turn += 1
+                if needs_target and target is None:
+                    if choice == "log_wave_mood" and not matches:
+                        reply = WaveReply(
+                            message=(
+                                "Thanks for telling me. There’s no active mood check-in right now. "
+                                "Is there anything else you’d like to share?"
+                            )
+                        )
+                    else:
+                        reply = self.ask_match(matches)
+                elif choice not in {"clarify_wave", "reply_wave"}:
+                    call = run.event(
+                        "tool_call",
+                        turn,
+                        choice=choice,
+                        state="running",
+                        based_on=parent,
+                        basis="target_verified" if target else None,
+                    )
+                    self.runner._publish(run)
+                    started = monotonic()
+                    reply, outcome = self.execute(decision, target)
+                    call.state = "succeeded"
+                    call.elapsed_ms = round((monotonic() - started) * 1000)
+                    count = (
+                        len(self.inventory)
+                        if choice in {"read_wave_actions", "read_wave_reminders"}
+                        else None
+                    )
+                    run.event("observation", turn, outcome=outcome, based_on=call.id, count=count)
+                    self.runner._publish(run)
+                    if reply is None and self.mood_to_save:
+                        turn += 1
+                        reply = self.finish_mood(run, turn, self.mood_to_save)
                     if reply is None:
                         allowed.discard(choice)
                         allowed.update(
@@ -178,14 +360,55 @@ class WaveAgent:
                         continue
                 else:
                     reply = WaveReply(
-                        message=decision.question or "What would you like me to update?",
-                        waiting=True,
+                        message=decision.question
+                        or (
+                            "Tell me a little more?"
+                            if choice == "clarify_wave"
+                            else "Thanks for telling me."
+                        ),
+                        waiting=choice == "clarify_wave" or bool(run.wave_report or run.wave_mood),
+                        can_skip=bool(run.wave_report or run.wave_mood)
+                        or (choice == "clarify_wave" and len(decision.matches) > 1),
                     )
-                run.snapshot.status = "waiting_for_user" if reply.waiting else "completed"
                 if reply.waiting:
-                    run.event("verification", turn, outcome="wave_clarification_pending")
+                    wait = (
+                        "wave_report_pending" if run.wave_report else "wave_clarification_pending"
+                    )
+                    if run.wave_mood:
+                        wait = (
+                            outcome
+                            if choice in {"log_wave_mood", "continue_wave_mood", "open_wave_action"}
+                            and outcome
+                            in {
+                                "wave_mood_consent_pending",
+                                "wave_mood_rating_pending",
+                                "wave_mood_details_pending",
+                            }
+                            else "wave_mood_details_pending"
+                            if run.wave_mood.consented
+                            else "wave_mood_consent_pending"
+                        )
+                    run.event("verification", turn, outcome=wait)
                 elif reply.changed:
+                    report = self.report_to_summarize
+                    note = (
+                        report.notes
+                        if isinstance(report, PracticeAttempt)
+                        else (report.how_it_went if isinstance(report, ActivityAttempt) else None)
+                    )
+                    if report and note and note.strip():
+                        turn += 1
+                        summary = self.summarize_report(run, turn, report)
+                        if summary:
+                            reply.message += "\n\n" + summary
+                    if self.mood_to_summarize and self.mood_to_summarize.values.summary_input():
+                        turn += 1
+                        summary = self.summarize_mood(run, turn, self.mood_to_summarize)
+                        if summary:
+                            reply.message += "\n\n" + summary
+                    reply.message += "\n\n" + THANKS
                     run.event("verification", turn, outcome="wave_saved")
+                run.snapshot.status = "waiting_for_user" if reply.waiting else "completed"
                 self.runner._publish(run)
                 return reply
         except TimeoutError:
@@ -261,6 +484,12 @@ class WaveAgent:
             return WaveReply(message=message, destination=destination), "wave_opened"
         if choice == "show_wave_actions":
             return self.overview(), "wave_actions_found"
+        if choice == "continue_wave_mood" and self.run.wave_mood:
+            action = self.actions.load_mood_action(self.run.wave_mood.action_id)
+            return self.log_mood(action, decision)
+        if choice == "continue_wave_report" and self.run.wave_report:
+            action = self.actions.load_action(self.run.wave_report.action_id)
+            return self.report(action, decision)
 
         if target is None:
             raise ValueError("Action required")
@@ -269,20 +498,33 @@ class WaveAgent:
             return WaveReply(message="That action is no longer active."), "wave_already_saved"
         if choice == "update_wave_reminder":
             return self.update_reminder(action, decision)
-        if choice == "log_wave_mood" and isinstance(action, MoodAction):
+        if choice in {"log_wave_mood", "open_wave_action"} and isinstance(action, MoodAction):
             return self.log_mood(action, decision)
+        if isinstance(action, (ActivityAction, PracticeAction)) and choice in {
+            "complete_wave_action",
+            "open_wave_action",
+        }:
+            return self.report(action, decision)
         if choice == "complete_wave_action":
             return self.complete(action, decision)
         return self.open_action(action)
 
     def ask_match(self, candidates):
-        if not self.inventory:
-            return WaveReply(message="I couldn’t find an existing action to update.")
+        if not candidates:
+            return WaveReply(
+                message=(
+                    "Thanks for telling me. Is that in your plan, or did you just want to share?"
+                ),
+                waiting=True,
+            )
         names = " or ".join(f"{label(action)} ({KINDS[action.type]})" for action in candidates[:4])
-        question = (
-            f"Which one did you mean: {names}?" if candidates else "Which action did you mean?"
-        )
-        return WaveReply(message=question, waiting=True)
+        if all(
+            label(action).casefold() == label(candidates[0]).casefold() for action in candidates
+        ):
+            kinds = list(dict.fromkeys(KINDS[action.type] for action in candidates))
+            if len(kinds) == len(candidates):
+                names = " or ".join(f"your {kind}" for kind in kinds)
+        return WaveReply(message=f"Did you mean {names}?", waiting=True, can_skip=True)
 
     def matches(self, indices, choice):
         if any(index < 0 or index >= len(self.inventory) for index in indices):
@@ -353,108 +595,204 @@ class WaveAgent:
         return attempt.relevant_date or attempt.created_at.astimezone(self.zone).date()
 
     def complete(self, action, decision):
-        if decision.outcome is None or decision.day_offset == 1:
+        if not isinstance(action, TodoAction) or (
+            decision.outcome != "completed" or decision.day_offset not in (None, 0)
+        ):
             return self.open_action(action)
-        if isinstance(action, TodoAction):
-            if decision.outcome != "completed" or decision.day_offset == -1:
-                return self.open_action(action)
-            if action.completed_at:
+        if action.completed_at:
+            return WaveReply(message=f"{label(action)} is already complete."), "wave_already_saved"
+        self.actions.complete_todo(action.id)
+        return WaveReply(message=f"Marked {label(action)} complete.", changed=True), "wave_saved"
+
+    def report(self, action, decision):
+        pending = self.run.wave_report
+        if not isinstance(action, (ActivityAction, PracticeAction)) or action.state != "active":
+            self.run.wave_report = None
+            return WaveReply(
+                message="That plan has changed, so I’ll leave it unlogged."
+            ), "wave_left_unlogged"
+        if pending and (
+            pending.action_id != action.id or pending.action_revision != action.revision
+        ):
+            self.run.wave_report = None
+            return WaveReply(
+                message="That plan has changed, so I’ll leave it unlogged."
+            ), "wave_left_unlogged"
+        if pending is None:
+            self.run.wave_mood = None
+            if decision.skip_details and not SKIP_DETAILS.search(self.request.message.strip()):
+                decision = decision.model_copy(update={"skip_details": False})
+            if decision.day_offset == 1:
                 return WaveReply(
-                    message=f"{label(action)} is already complete."
-                ), "wave_already_saved"
-            self.actions.complete_todo(action.id)
-        elif isinstance(action, (ActivityAction, PracticeAction)):
-            day = self.today + timedelta(days=decision.day_offset or 0)
-            service = self.attempt_service(action)
-            selection = None
-            if isinstance(action, ActivityAction):
-                name = action.settings.agreed_activity or decision.activity
-                if not name:
-                    return self.open_action(action)
-                selection = ActivitySelection(
-                    origin="agreed" if action.settings.agreed_activity else "own_idea",
-                    label=name,
-                    source_ids=action.source_ids if action.settings.agreed_activity else [],
-                )
-            with service._lock:
-                attempts = [
-                    item
-                    for item in service.list_attempts(action.id)
-                    if self.attempt_day(item) == day
-                ]
-                if selection:
-                    attempts = [
-                        item
-                        for item in attempts
-                        if item.selection.label.casefold() == selection.label.casefold()
-                    ]
-                if any(item.status == "confirmed" for item in attempts):
-                    name = selection.label if selection else label(action)
-                    return WaveReply(
-                        message=f"{name} is already logged for that day."
-                    ), "wave_already_saved"
-                if len(attempts) > 1:
-                    return self.open_action(action)
-                draft = attempts[0] if attempts else None
-                fields = ActivityAttemptData if selection else PracticeAttemptData
-                values = draft.model_dump(include=set(fields.model_fields)) if draft else {}
-                if selection and not draft:
-                    values["selection"] = selection
-                values.update(status="confirmed", outcome=decision.outcome, relevant_date=day)
-                model = SaveActivityAttemptRequest if selection else SavePracticeAttemptRequest
-                service.save_attempt(
-                    action.id,
-                    draft.id if draft else uuid4(),
-                    model(
-                        **values,
-                        action_revision=action.revision,
-                        expected_revision=draft.revision if draft else 0,
-                    ),
-                )
-            if selection:
-                return WaveReply(message=f"Logged {selection.label}.", changed=True), "wave_saved"
-        else:
-            return self.open_action(action)
-        message = (
-            f"Marked {label(action)} complete."
-            if isinstance(action, TodoAction)
-            else f"Logged {label(action)}."
+                    message="Did you already do that, or are you planning it for tomorrow?",
+                    waiting=True,
+                ), "wave_clarification_pending"
+            pending = PendingWaveReport(
+                action_id=action.id,
+                action_revision=action.revision,
+                kind="activity" if isinstance(action, ActivityAction) else "practice",
+                day=self.today + timedelta(days=decision.day_offset or 0),
+                activity=action.settings.agreed_activity
+                if isinstance(action, ActivityAction)
+                else None,
+            )
+        pending, question = collect_report(action, pending, decision)
+        self.run.wave_report = pending
+        if question:
+            return question, "wave_report_pending"
+        reply, outcome, self.report_to_summarize = save_report(
+            action,
+            self.attempt_service(action),
+            pending,
+            self.attempt_day,
+            pending.activity or label(action),
         )
-        return WaveReply(message=message, changed=True), "wave_saved"
+        self.run.wave_report = None
+        return reply, outcome
+
+    def summarize_report(
+        self, run: StoredRun, turn: int, attempt: ActivityAttempt | PracticeAttempt
+    ) -> str | None:
+        practice = isinstance(attempt, PracticeAttempt)
+        call = run.event(
+            "tool_call",
+            turn,
+            choice="summarize_wave_practice" if practice else "summarize_wave_activity",
+            state="running",
+            based_on=run.snapshot.events[-1].id,
+        )
+        self.runner._publish(run)
+        started = monotonic()
+        if isinstance(attempt, PracticeAttempt):
+            summary = self.services.practice_attempt_service.attach_note_summary(
+                attempt
+            ).notes_summary
+            outcome = "wave_practice_summarized" if summary else "wave_practice_note_kept"
+        else:
+            summary = self.services.activity_attempt_service.attach_note_summary(
+                attempt
+            ).how_it_went_summary
+            outcome = "wave_activity_summarized" if summary else "wave_activity_note_kept"
+        call.state = "succeeded"
+        call.elapsed_ms = round((monotonic() - started) * 1000)
+        run.event("observation", turn, based_on=call.id, outcome=outcome)
+        return summary
 
     def mood_day(self, action):
         zone = ZoneInfo(action.settings.preferred_time_zone or self.request.time_zone)
         return datetime.now(zone).date()
 
-    def log_mood(self, action, decision):
-        config = action.settings.configuration
-        if decision.day_offset not in (None, 0):
-            return self.open_action(action)
-        if config.scale and decision.mood_value is not None:
-            changes = {"mood_value": decision.mood_value, "scale_id": config.scale.id}
-        elif config.input_kind == "label" and decision.mood_label:
-            changes = {"mood_label": decision.mood_label}
-        else:
-            return self.open_action(action)
-        entry = self.actions.open_daily(action.id, self.request.time_zone)
-        if entry.status == "confirmed":
-            return WaveReply(message="You’ve already logged today’s mood."), "wave_already_saved"
-        if (
-            entry.values.mood_value is not None
-            or entry.values.mood_label is not None
-            or entry.values.current_step != "mood"
+    def log_mood(self, action: MoodAction, decision: WaveDecision):
+        pending = self.run.wave_mood
+        day = self.mood_day(action)
+        if pending and (
+            pending.action_id != action.id
+            or pending.action_revision != action.revision
+            or pending.day != day
+            or action.state != "active"
         ):
-            return self.open_action(action)
-        self.actions.confirm_entry(
-            action.id,
-            entry.id,
-            ConfirmMoodEntryRequest(
-                values=entry.values.model_copy(update=changes),
-                expected_revision=entry.revision,
-                idempotency_key=str(self.run_id),
-            ),
+            self.run.wave_mood = None
+            return WaveReply(
+                message="That check-in has changed, so I’ve left it unsaved."
+            ), "wave_left_unlogged"
+        if pending is None:
+            if decision.day_offset not in (None, 0):
+                return WaveReply(
+                    message="Are you talking about today’s mood?", waiting=True, can_skip=True
+                ), "wave_clarification_pending"
+            if (action.settings.start_date and day < action.settings.start_date) or (
+                action.settings.end_date and day > action.settings.end_date
+            ):
+                return WaveReply(
+                    message=("That mood plan isn’t open today. Anything else you’d like to share?")
+                ), "wave_left_unlogged"
+            if any(
+                entry.status == "confirmed"
+                for entry in self.actions.list_entries(action.id, day, day)
+            ):
+                return WaveReply(
+                    message="Today’s mood is already logged. Anything else you’d like to share?"
+                ), "wave_already_saved"
+            self.run.wave_report = None
+        draft = pending or PendingWaveMood(
+            action_id=action.id,
+            action_revision=action.revision,
+            day=day,
         )
-        return WaveReply(message="Logged today’s mood.", changed=True), "wave_saved"
+        self.run.wave_mood, reply, outcome = collect_mood(
+            action,
+            draft,
+            decision,
+            self.request.message.strip(),
+            first=pending is None,
+        )
+        if reply is None:
+            self.mood_to_save = action
+            outcome = "wave_mood_ready"
+        return reply, outcome
+
+    def finish_mood(self, run: StoredRun, turn: int, action: MoodAction) -> WaveReply:
+        pending = run.wave_mood
+        assert pending is not None
+        call = run.event(
+            "tool_call",
+            turn,
+            choice="save_wave_mood",
+            state="running",
+            based_on=run.snapshot.events[-1].id,
+        )
+        self.runner._publish(run)
+        started = monotonic()
+        saved, reason = save_mood(
+            self.actions,
+            action,
+            pending,
+            self.request.time_zone,
+            f"{self.run_id}:{run.wave_sequence}",
+        )
+        run.wave_mood = None
+        call.state = "succeeded"
+        call.elapsed_ms = round((monotonic() - started) * 1000)
+        run.event(
+            "observation",
+            turn,
+            based_on=call.id,
+            outcome="wave_saved" if saved else "wave_left_unlogged",
+        )
+        self.mood_to_summarize = saved
+        return WaveReply(message=reason or "Logged today’s mood.", changed=saved is not None)
+
+    def summarize_mood(self, run: StoredRun, turn: int, entry: MoodEntry) -> str | None:
+        call = run.event(
+            "tool_call",
+            turn,
+            choice="summarize_entry",
+            state="running",
+            based_on=run.snapshot.events[-1].id,
+        )
+        self.runner._publish(run)
+        started = monotonic()
+        text = None
+        try:
+            saved = self.services.mood_preparation_service.summarize(
+                entry.action_id,
+                entry.id,
+                entry.revision,
+                retry=False,
+            )
+            if saved.ai_summary and saved.ai_summary.status == "ready":
+                text = saved.ai_summary.text
+        except ActionError:
+            pass
+        call.state = "succeeded"
+        call.elapsed_ms = round((monotonic() - started) * 1000)
+        run.event(
+            "observation",
+            turn,
+            based_on=call.id,
+            outcome="summary_ready" if text else "entry_saved",
+        )
+        return text
 
     def update_reminder(self, action, decision):
         if isinstance(action, TodoAction):

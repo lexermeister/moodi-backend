@@ -56,6 +56,7 @@ from app.services.transcript_store import TranscriptStore
 from app.services.transcription import (
     OpenAIMoodPreparationGenerator,
     OpenAIPreSessionGenerator,
+    OpenAIReportNoteSummarizer,
     OpenAIReviewPlanner,
     OpenAISessionInsightsGenerator,
     OpenAITodoWordingGenerator,
@@ -138,8 +139,18 @@ def configure_workspace_services(
                 transcription_client,
             ),
         )
-    state.activity_attempt_service = ActivityAttemptService(directory, action_service)
-    state.practice_attempt_service = PracticeAttemptService(directory, action_service)
+    report_note_summarizer = OpenAIReportNoteSummarizer(
+        settings.openai_api_key,
+        settings.openai_mood_preparation_model,
+        "none",
+        transcription_client,
+    )
+    state.activity_attempt_service = ActivityAttemptService(
+        directory, action_service, report_note_summarizer.summarize
+    )
+    state.practice_attempt_service = PracticeAttemptService(
+        directory, action_service, report_note_summarizer.summarize
+    )
     state.pre_session_insights_service = PreSessionInsightsService(
         storage,
         state.session_insights_review_service,

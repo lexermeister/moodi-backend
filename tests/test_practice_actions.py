@@ -31,6 +31,15 @@ def candidate(**changes):
 def test_review_confirmation_attempt_api_and_history(recordings_dir: Path):
     item = candidate()
     with configured_client(recordings_dir, FakeOpenAIClient()) as client:
+        calls = []
+
+        def summarize(note):
+            calls.append(note)
+            if note == "Interrupted":
+                raise TimeoutError
+            return "I felt unsettled and stopped."
+
+        client.app.state.practice_attempt_service.summarize_note = summarize
         recording = upload_recording(client)
         client.app.state.action_service.insights_service = SimpleNamespace(
             load_completed=lambda _: SimpleNamespace(
@@ -68,9 +77,11 @@ def test_review_confirmation_attempt_api_and_history(recordings_dir: Path):
             "expected_revision": 0,
             "status": "draft",
             "relevant_date": "2026-11-25",
+            "notes": "I got restless so I stopped before the end.",
         }
         draft = client.put(path, json=payload)
         assert draft.status_code == 200, draft.text
+        assert not calls and "notes_summary" not in draft.json()
         assert client.put(path, json=payload).json() == draft.json()
         payload.update(
             status="confirmed",
@@ -83,7 +94,10 @@ def test_review_confirmation_attempt_api_and_history(recordings_dir: Path):
         assert saved.status_code == 200, saved.text
         assert saved.json()["actual_minutes"] is None
         assert saved.json()["tension_before"] == 0
+        assert saved.json()["notes"] == payload["notes"]
+        assert saved.json()["notes_summary"] == "I felt unsettled and stopped."
         assert client.put(path, json=payload).json() == saved.json()
+        assert calls == [payload["notes"]]
         assert client.get(path).json() == saved.json()
         assert client.get(f"/actions/{action['id']}/practice-attempts").json()["attempts"] == [
             saved.json()
@@ -91,6 +105,8 @@ def test_review_confirmation_attempt_api_and_history(recordings_dir: Path):
         payload.update(notes="Interrupted", expected_revision=2)
         amended = client.put(path, json=payload).json()
         assert amended["history"][-1]["tension_after"] == 8
+        assert amended["history"][-1]["notes_summary"] == saved.json()["notes_summary"]
+        assert amended["notes"] == "Interrupted" and "notes_summary" not in amended
         assert amended["revision"] == 3
         payload.update(notes="stale", expected_revision=1)
         assert client.put(path, json=payload).status_code == 409

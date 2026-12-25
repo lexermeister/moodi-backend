@@ -58,11 +58,17 @@ class SaveActivityAttemptRequest(ActivityAttemptData):
 
 
 class ActivityAttemptVersion(ActivityAttemptData):
+    how_it_went_summary: str | None = Field(
+        default=None, max_length=360, exclude_if=lambda v: v is None
+    )
     revision: int = Field(ge=1)
     saved_at: datetime
 
 
 class ActivityAttempt(ActivityAttemptData):
+    how_it_went_summary: str | None = Field(
+        default=None, max_length=360, exclude_if=lambda v: v is None
+    )
     id: UUID
     action_id: UUID
     action_revision: int = Field(ge=1)

@@ -215,3 +215,67 @@ def test_activity_attempt_api_round_trip(recordings_dir: Path) -> None:
         ]
         assert client.delete(f"/actions/{action_id}").status_code == 204
         assert not (recordings_dir / "actions" / "entries" / action_id).exists()
+
+
+def test_confirmed_activity_note_gets_a_summary_without_changing_the_original(tmp_path):
+    active = action()
+    calls = []
+
+    def summarize(note):
+        calls.append(note)
+        return f"Summary of {note}"
+
+    service = ActivityAttemptService(
+        tmp_path,
+        SimpleNamespace(load_action=lambda _: active),
+        summarize,
+    )
+    attempt_id = uuid4()
+    selection = ActivitySelection(origin="own_idea", label="Walk")
+    original = "I almost stayed in, but went around the block after lunch."
+    draft_request = request(selection).model_copy(update={"how_it_went": original})
+    draft = service.save_attempt(active.id, attempt_id, draft_request)
+    assert calls == [] and draft.how_it_went_summary is None
+
+    confirmation = request(
+        selection, status="confirmed", revision=draft.revision, outcome="completed"
+    )
+    confirmation = confirmation.model_copy(update={"how_it_went": original})
+    saved = service.save_attempt(active.id, attempt_id, confirmation)
+    assert saved.how_it_went == original and saved.how_it_went_summary == f"Summary of {original}"
+    assert saved.revision == 2
+    assert service.save_attempt(active.id, attempt_id, confirmation) == saved
+    assert calls == [original]
+
+    edit = confirmation.model_copy(
+        update={
+            "how_it_went": "I went around two blocks.",
+            "expected_revision": saved.revision,
+        }
+    )
+    edited = service.save_attempt(active.id, attempt_id, edit)
+    assert edited.how_it_went_summary == "Summary of I went around two blocks."
+    assert edited.history[-1].how_it_went_summary == saved.how_it_went_summary
+    assert service.get_attempt(active.id, attempt_id) == edited
+
+
+def test_activity_note_save_survives_summary_failure(tmp_path):
+    active = action()
+
+    def summarize(_):
+        raise TimeoutError
+
+    service = ActivityAttemptService(
+        tmp_path,
+        SimpleNamespace(load_action=lambda _: active),
+        summarize,
+    )
+    selection = ActivitySelection(origin="own_idea", label="Walk")
+    confirmed = request(selection, status="confirmed", outcome="completed")
+    saved = service.save_attempt(
+        active.id,
+        uuid4(),
+        confirmed.model_copy(update={"how_it_went": "I walked to the park."}),
+    )
+    assert saved.how_it_went == "I walked to the park." and saved.how_it_went_summary is None
+    assert service.get_attempt(active.id, saved.id) == saved

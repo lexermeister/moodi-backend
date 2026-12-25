@@ -29,9 +29,23 @@ class WaveTarget(StrictModel):
     goal: Literal["wave"] = "wave"
 
 
+type DecisionBasis = Literal[
+    "workspace_lookup",
+    "new_request",
+    "tool_results",
+    "user_clarified",
+    "resume_report",
+    "target_verified",
+]
+
+
 type Choice = (
     WaveOperation
     | Literal[
+        "resolve_wave_match",
+        "summarize_wave_activity",
+        "summarize_wave_practice",
+        "save_wave_mood",
         "read_check_ins",
         "read_agreement",
         "open_today",
@@ -107,6 +121,20 @@ type Outcome = Literal[
     "unavailable",
     "wave_actions_found",
     "wave_no_match",
+    "wave_message_received",
+    "wave_activity_selected",
+    "wave_activity_summarized",
+    "wave_activity_note_kept",
+    "wave_practice_summarized",
+    "wave_practice_note_kept",
+    "wave_one_match",
+    "wave_multiple_matches",
+    "wave_report_pending",
+    "wave_mood_consent_pending",
+    "wave_mood_rating_pending",
+    "wave_mood_details_pending",
+    "wave_mood_ready",
+    "wave_left_unlogged",
     "wave_reminders_found",
     "wave_already_saved",
     "wave_saved",
@@ -123,6 +151,7 @@ class AgentEvent(StrictModel):
     previous: Choice | None = None
     outcome: Outcome | None = None
     based_on: int | None = None
+    basis: DecisionBasis | None = None
     state: Literal["running", "succeeded", "failed", "abandoned"] = "succeeded"
     count: int | None = Field(default=None, ge=0)
     tool: Literal["finish_reflection", "generate_brief", "prepare_check_in"] | None = None

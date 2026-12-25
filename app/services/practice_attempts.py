@@ -1,11 +1,13 @@
 import json
 import os
+from collections.abc import Callable
 from contextlib import suppress
 from datetime import UTC, datetime
 from pathlib import Path
 from threading import RLock
 from uuid import UUID, uuid4
 
+from app.core.logging import get_logger
 from app.schemas.actions import PracticeAction
 from app.schemas.practice_attempts import (
     PracticeAttempt,
@@ -14,6 +16,8 @@ from app.schemas.practice_attempts import (
     SavePracticeAttemptRequest,
 )
 from app.services.actions import ActionService
+
+logger = get_logger("services.practice_attempts")
 
 
 class PracticeAttemptError(Exception):
@@ -37,9 +41,15 @@ class PracticeAttemptStorageError(PracticeAttemptError):
 
 
 class PracticeAttemptService:
-    def __init__(self, directory: Path, action_service: ActionService) -> None:
+    def __init__(
+        self,
+        directory: Path,
+        action_service: ActionService,
+        summarize_note: Callable[[str], str] | None = None,
+    ) -> None:
         self.root = directory / "actions" / "entries"
         self.action_service = action_service
+        self.summarize_note = summarize_note
         self._lock = RLock()
 
     def list_attempts(self, action_id: UUID) -> list[PracticeAttempt]:
@@ -64,6 +74,17 @@ class PracticeAttemptService:
         return self._read(path, action_id, attempt_id)
 
     def save_attempt(
+        self,
+        action_id: UUID,
+        attempt_id: UUID,
+        request: SavePracticeAttemptRequest,
+        *,
+        summarize: bool = True,
+    ) -> PracticeAttempt:
+        attempt = self._save_attempt(action_id, attempt_id, request)
+        return self.attach_note_summary(attempt) if summarize else attempt
+
+    def _save_attempt(
         self, action_id: UUID, attempt_id: UUID, request: SavePracticeAttemptRequest
     ) -> PracticeAttempt:
         with self._lock:
@@ -86,7 +107,10 @@ class PracticeAttemptService:
                 history = [
                     *existing.history,
                     PracticeAttemptVersion(
-                        **current_values, revision=existing.revision, saved_at=existing.updated_at
+                        **current_values,
+                        revision=existing.revision,
+                        saved_at=existing.updated_at,
+                        notes_summary=existing.notes_summary,
                     ),
                 ]
                 created_at = existing.created_at
@@ -107,10 +131,43 @@ class PracticeAttemptService:
                 action_revision=action.revision,
                 revision=revision,
                 created_at=created_at,
+                notes_summary=(
+                    existing.notes_summary
+                    if existing and existing.notes == values["notes"]
+                    else None
+                ),
                 updated_at=now,
                 history=history,
             )
             self._write(path, attempt)
+            return attempt
+
+    def attach_note_summary(self, attempt: PracticeAttempt) -> PracticeAttempt:
+        note = (attempt.notes or "").strip()
+        if (
+            not self.summarize_note
+            or not note
+            or attempt.status != "confirmed"
+            or attempt.notes_summary
+        ):
+            return attempt
+        try:
+            summary = self.summarize_note(note).strip()
+            if not summary or len(summary) > 360:
+                return attempt
+            with self._lock:
+                path = self._path(attempt.action_id, attempt.id)
+                saved = self._read(path, attempt.action_id, attempt.id)
+                if saved.revision != attempt.revision or saved.notes != attempt.notes:
+                    return attempt
+                if saved.notes_summary:
+                    return saved
+                updated = saved.model_copy(update={"notes_summary": summary})
+                self._write(path, updated)
+                return updated
+        except Exception:
+            # A summary is optional. The original note has already been durably saved.
+            logger.info("event=practice_note_summary_unavailable")
             return attempt
 
     def _practice_action(self, action_id: UUID) -> PracticeAction:
