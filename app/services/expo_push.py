@@ -23,13 +23,15 @@ class ExpoPush:
         )
         self.transport = transport
 
-    def send(self, token: str, reminder_id: UUID, expires_at: int) -> PushResult:
+    def send(
+        self, token: str, reminder_id: UUID, expires_at: int, *, title: str = "Moodi"
+    ) -> PushResult:
         try:
             response = self._post(
                 "send",
                 {
                     "to": token,
-                    "title": "Moodi",
+                    "title": title,
                     "body": "You have a reminder in Moodi.",
                     "data": {"reminderId": str(reminder_id)},
                     "expiration": expires_at,
