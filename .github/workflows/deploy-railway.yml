@@ -1,0 +1,113 @@
+name: Deploy Moodi to Railway
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: moodi-production
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    outputs:
+      backend_sha: ${{ steps.revisions.outputs.backend_sha }}
+      mobile_sha: ${{ steps.revisions.outputs.mobile_sha }}
+    steps:
+      # Snapshot the latest pair when the serialized run starts, not when it queues.
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          path: backend
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: lexermeister/moodi-mobile
+          ref: main
+          path: mobile
+          persist-credentials: false
+      - name: Record release commits
+        id: revisions
+        shell: bash
+        run: |
+          echo "backend_sha=$(git -C backend rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "mobile_sha=$(git -C mobile rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Backend checks
+        working-directory: backend
+        run: |
+          uv sync --locked
+          uv run --locked pytest -q
+          uv run --locked ruff check .
+          uv run --locked ruff format --check .
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: mobile/apps/mobile/package-lock.json
+      - name: Mobile checks
+        working-directory: mobile/apps/mobile
+        run: |
+          npm ci
+          npm test
+          npm run typecheck
+          npm run lint
+      - name: Export Expo web for guests and invited users
+        working-directory: mobile/apps/mobile
+        env:
+          EXPO_NO_DOTENV: "1"
+          EXPO_PUBLIC_WORKSPACES: "1"
+          EXPO_PUBLIC_PRIVATE_ACCESS: "1"
+          EXPO_PUBLIC_API_URL: ""
+          EXPO_PUBLIC_SUPABASE_URL: ${{ vars.EXPO_PUBLIC_SUPABASE_URL }}
+          EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ${{ vars.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY }}
+        run: |
+          test -n "$EXPO_PUBLIC_SUPABASE_URL"
+          [[ "$EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY" == sb_publishable_* ]]
+          npm run build:web
+      - name: Package Railway upload contexts
+        run: bash backend/deploy/railway/package-release.sh mobile/apps/mobile/dist "$RUNNER_TEMP/moodi-release"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: moodi-release
+          path: ${{ runner.temp }}/moodi-release
+          retention-days: 2
+          if-no-files-found: error
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.build.outputs.backend_sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: moodi-release
+          path: ${{ runner.temp }}/moodi-release
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install pinned Railway CLI
+        run: npm install --global @railway/cli@5.91.2
+      - name: Deploy private then workspaces
+        env:
+          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+          BACKEND_SHA: ${{ needs.build.outputs.backend_sha }}
+          MOBILE_SHA: ${{ needs.build.outputs.mobile_sha }}
+        run: bash deploy/railway/deploy-release.sh "$RUNNER_TEMP/moodi-release" "$BACKEND_SHA" "$MOBILE_SHA"

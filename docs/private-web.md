@@ -224,3 +224,33 @@ Walk through the guest sample, A's recording and note, B's empty library, and A 
 guest reset. Review retention and sign-out with Mason before planning any release. To withdraw
 the feature, serve the already tested workspace-only web export and remove the private route.
 Keep the private volume isolated and intact pending the approved retention decision.
+
+### Automatic Railway releases
+
+The backend repository's `Deploy Moodi to Railway` workflow runs on pushes to
+`main` and on manual dispatch. The mobile repository's `Request Moodi Railway
+deployment` workflow dispatches that central workflow when its `main` changes.
+Both current main branches are checked out together in the serialized workflow;
+backend and mobile tests, lint, and the Expo web export must pass before uploads.
+The private service is refreshed if its last successful CI release is not the same
+backend commit. Workspaces is uploaded only after private is healthy. The pipeline
+verifies the public health route, unauthorized private route, and exact web entry
+checksum. The standalone `moodi-backend` service retains its existing Railway
+GitHub `main` source; it is not uploaded a second time by this workflow.
+
+Repository settings (do not commit the credentials):
+
+- Backend Actions secret `RAILWAY_TOKEN`: a Railway project token scoped to the
+  existing production environment. Rotate or revoke it in Railway project settings.
+- Backend Actions variables `EXPO_PUBLIC_SUPABASE_URL` and
+  `EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY`: the existing public web client values,
+  never a service-role or secret key.
+- Mobile Actions secret `DEPLOY_DISPATCH_TOKEN`: a fine-grained token limited to
+  the backend repository with Actions read/write permission, renewed before expiry.
+
+Use only the production `main` branch for manual dispatch. CI never uploads
+local `.env` files, credentials, or local recordings. It does not edit service
+variables, mount paths, or existing data. Do not run a concurrent manual Railway
+upload while an automated release is in progress. If a deployment fails, the
+workflow stops and reports the exact Railway deployment status; inspect Railway
+and Actions before retrying. Production continues to be for fictional data only.
