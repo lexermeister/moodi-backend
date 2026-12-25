@@ -492,24 +492,54 @@ def test_unreadable_context_never_blocks_the_feed(recordings_dir):
         assert moodi.card()["context"] == ACTION_CONTEXT
 
 
-def capture_pushes(moodi):
+def capture_pushes(moodi, *, details=True):
     pushes = []
 
     def provider(request):
+        if request.url.path.endswith("/getReceipts"):
+            return httpx.Response(200, json={"data": {}})
         pushes.append(json.loads(request.content))
         return httpx.Response(200, json={"data": {"status": "ok", "id": "ticket"}})
 
     moodi.services.push_reminders.provider = ExpoPush(None, transport=httpx.MockTransport(provider))
     token = {"token": "ExpoPushToken[fictional-token]"}
-    moodi.request("PUT", f"/reminders/push/devices/{uuid4()}", token, 204)
+    device = f"/reminders/push/devices/{uuid4()}"
+    moodi.request("PUT", device, token, 204)
+    if details:
+        saved = moodi.request("PUT", f"{device}/details", {"enabled": True})
+        assert saved == {"available": True, "registered": True, "details": True}
+        assert moodi.request("GET", device) == saved
     return pushes
+
+
+@pytest.mark.parametrize("kind", ["activity", "practice", "todo"])
+def test_an_iphone_notification_is_discreet_by_default(recordings_dir, kind):
+    with planned(recordings_dir, kind) as moodi:
+        pushes = capture_pushes(moodi, details=False)
+        moodi.book_session(DUE + timedelta(hours=24))
+        moodi.tick(minutes=1)
+        assert [(push["title"], push["body"]) for push in pushes] == [
+            ("Moodi", "You have a reminder in Moodi.")
+        ] * 2
+
+
+def test_turning_details_off_applies_to_the_next_notification(recordings_dir):
+    with planned(recordings_dir, repeat="daily") as moodi:
+        pushes = capture_pushes(moodi)
+        moodi.tick(minutes=1)
+        device = moodi.services.push_reminders
+        with device._db() as db:
+            [phone] = db.execute("SELECT installation FROM devices").fetchone()
+        moodi.request("PUT", f"/reminders/push/devices/{phone}/details", {"enabled": False})
+        moodi.tick(days=1)
+        assert [push["title"] for push in pushes] == ["10-minute walk", "Moodi"]
 
 
 @pytest.mark.parametrize(
     ("kind", "name"),
     [("activity", "10-minute walk"), ("practice", "Box breathing"), ("todo", "Email manager")],
 )
-def test_an_iphone_notification_says_what_is_due_and_why(recordings_dir, caplog, kind, name):
+def test_a_detailed_notification_says_what_is_due_and_why(recordings_dir, caplog, kind, name):
     caplog.set_level(logging.DEBUG)
     with planned(recordings_dir, kind) as moodi:
         pushes = capture_pushes(moodi)
@@ -538,7 +568,7 @@ def test_an_iphone_notification_says_what_is_due_and_why(recordings_dir, caplog,
         assert private not in caplog.text.casefold()
 
 
-def test_a_notification_shows_neutral_wording_when_a_line_is_not_confirmed(recordings_dir):
+def test_a_detailed_notification_is_neutral_when_a_line_is_not_confirmed(recordings_dir):
     with planned(recordings_dir) as moodi:
         pushes = capture_pushes(moodi)
         moodi.fake.verdicts = [verdict(same_meaning=False)]

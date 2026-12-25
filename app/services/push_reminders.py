@@ -26,6 +26,9 @@ RECEIPT_DELAY = timedelta(minutes=15)
 RECEIPT_TTL = timedelta(hours=24)
 HISTORY_TTL = timedelta(days=7)
 MAX_DEVICES = 8
+# Other people may see a locked screen, so this is all a notification says by default.
+DISCREET_TITLE = "Moodi"
+DISCREET_BODY = "You have a reminder in Moodi."
 
 
 class PushCard(Protocol):
@@ -39,15 +42,20 @@ class PushCard(Protocol):
     def context(self) -> str: ...
 
 
-# On iPhone the notification is the whole reminder, so it says what is due and why. Other people
-# may see it on a locked screen, so anything without a suitable name keeps this general wording.
 @dataclass(frozen=True)
 class PushOccurrence:
+    """What is due and why, for an iPhone that shows details."""
+
     id: UUID
     published_at: datetime
     expires_at: datetime
-    title: str = "Moodi"
-    body: str = "You have a reminder in Moodi."
+    title: str = DISCREET_TITLE
+    body: str = DISCREET_BODY
+
+
+def _shows_details(device: sqlite3.Row) -> bool:
+    # The column is missing until a registration saved before this setting is next updated.
+    return bool(dict(device).get("details"))
 
 
 class PushReminders:
@@ -90,7 +98,8 @@ class PushReminders:
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS devices (
                     installation TEXT PRIMARY KEY, owner TEXT NOT NULL, token TEXT NOT NULL UNIQUE,
-                    generation TEXT NOT NULL, registered_at REAL NOT NULL, expires_at REAL NOT NULL
+                    generation TEXT NOT NULL, registered_at REAL NOT NULL, expires_at REAL NOT NULL,
+                    details INTEGER NOT NULL DEFAULT 0
                 );
                 CREATE INDEX IF NOT EXISTS devices_owner_idx ON devices (owner);
                 CREATE TABLE IF NOT EXISTS deliveries (
@@ -101,17 +110,37 @@ class PushReminders:
                 );
                 CREATE INDEX IF NOT EXISTS deliveries_owner_idx ON deliveries (owner, status);
             """)
+            # Registrations saved before this setting existed.
+            db.execute("BEGIN IMMEDIATE")
+            columns = {column["name"] for column in db.execute("PRAGMA table_info(devices)")}
+            if "details" not in columns:
+                db.execute("ALTER TABLE devices ADD COLUMN details INTEGER NOT NULL DEFAULT 0")
+
+    def _device(self, installation: UUID) -> sqlite3.Row | None:
+        if not self.enabled or not self.database.is_file():
+            return None
+        with self._db() as db:
+            return db.execute(
+                "SELECT * FROM devices WHERE owner = ? AND installation = ? AND expires_at > ?",
+                (self.owner, str(installation), self.now().timestamp()),
+            ).fetchone()
 
     def registered(self, installation: UUID) -> bool:
-        if not self.enabled or not self.database.is_file():
-            return False
+        return self._device(installation) is not None
+
+    def shows_details(self, installation: UUID) -> bool:
+        device = self._device(installation)
+        return device is not None and _shows_details(device)
+
+    def set_details(self, installation: UUID, enabled: bool) -> None:
+        """Belongs to one iPhone, and ends with its registration."""
+        if self._device(installation) is None:
+            return
+        self._prepare()
         with self._db() as db:
-            return (
-                db.execute(
-                    "SELECT 1 FROM devices WHERE owner = ? AND installation = ? AND expires_at > ?",
-                    (self.owner, str(installation), self.now().timestamp()),
-                ).fetchone()
-                is not None
+            db.execute(
+                "UPDATE devices SET details = ? WHERE owner = ? AND installation = ?",
+                (enabled, self.owner, str(installation)),
             )
 
     def register(self, installation: UUID, token: str, *, renew_only: bool = False) -> None:
@@ -147,7 +176,9 @@ class PushReminders:
                 raise ActionValidationError("Too many push devices", reason="push_device_limit")
             db.execute(
                 """
-                INSERT INTO devices VALUES (?, ?, ?, ?, ?, ?)
+                INSERT INTO devices
+                    (installation, owner, token, generation, registered_at, expires_at)
+                VALUES (?, ?, ?, ?, ?, ?)
                 ON CONFLICT(installation) DO UPDATE SET
                     token = excluded.token,
                     generation = CASE WHEN token = excluded.token THEN generation
@@ -229,7 +260,7 @@ class PushReminders:
         with self._db() as db:
             db.execute("BEGIN IMMEDIATE")
             active = db.execute(
-                "SELECT 1 FROM devices WHERE installation = ? AND owner = ? "
+                "SELECT * FROM devices WHERE installation = ? AND owner = ? "
                 "AND generation = ? AND expires_at > ?",
                 (installation, self.owner, generation, now.timestamp()),
             ).fetchone()
@@ -269,8 +300,8 @@ class PushReminders:
             device["token"],
             item.id,
             int(item.expires_at.timestamp()),
-            title=ready.title,
-            body=ready.body,
+            title=ready.title if _shows_details(active) else DISCREET_TITLE,
+            body=ready.body if _shows_details(active) else DISCREET_BODY,
         )
         delay = RECEIPT_DELAY if result.ticket else timedelta(seconds=30 * claimed["attempts"])
         next_at = now + delay

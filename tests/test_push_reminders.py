@@ -1,4 +1,6 @@
 import json
+import sqlite3
+from contextlib import closing
 from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
 from uuid import uuid4
@@ -42,10 +44,11 @@ def test_shared_scheduler_delivers_a_session_once_and_cleans_up_invalid_tokens(r
         state.session_reminder_service.now = lambda: now
         state.push_reminders.now = lambda: now
         state.push_reminders.provider = ExpoPush(None, transport=httpx.MockTransport(provider))
-        assert client.get(path).json() == {"available": True, "registered": False}
+        off = {"available": True, "registered": False, "details": False}
+        assert client.get(path).json() == off
         assert client.put(path, json={"token": "bad"}).status_code == 422
         assert client.put(path, json={"token": TOKEN}).status_code == 204
-        assert client.get(path).json() == {"available": True, "registered": True}
+        assert client.get(path).json() == {**off, "registered": True}
         assert (
             client.put(
                 "/reminders/session/appointment",
@@ -78,8 +81,8 @@ def test_shared_scheduler_delivers_a_session_once_and_cleans_up_invalid_tokens(r
                 "/--/api/v2/push/send",
                 {
                     "to": TOKEN,
-                    "title": "Your next session is tomorrow.",
-                    "body": "Take a moment to review what you want to bring.",
+                    "title": "Moodi",
+                    "body": "You have a reminder in Moodi.",
                     "data": {"reminderId": card["id"]},
                     "expiration": int((now + timedelta(days=1)).timestamp()),
                 },
@@ -98,12 +101,12 @@ def test_shared_scheduler_delivers_a_session_once_and_cleans_up_invalid_tokens(r
         now += timedelta(minutes=15)
         state.reminder_scheduler.tick()
         assert calls[-1] == ("/--/api/v2/push/getReceipts", {"ids": ["ticket-1"]})
-        assert client.get(path).json() == {"available": True, "registered": False}
+        assert client.get(path).json() == off
         assert client.put(path + "/refresh", json={"token": TOKEN}).status_code == 204
         assert not client.get(path).json()["registered"]
 
 
-def test_private_wording_stays_out_of_notifications(tmp_path):
+def test_private_wording_stays_out_of_detailed_notifications(tmp_path):
     now = datetime(2027, 1, 2, 15, tzinfo=UTC)
     sent = []
 
@@ -133,7 +136,9 @@ def test_private_wording_stays_out_of_notifications(tmp_path):
         enabled=True,
         now=lambda: now,
     )
-    pushes.register(uuid4(), TOKEN)
+    installation = uuid4()
+    pushes.register(installation, TOKEN)
+    pushes.set_details(installation, True)
     pushes.tick()
     general = ("Moodi", "You have a reminder in Moodi.")
     assert sent == [
@@ -143,6 +148,75 @@ def test_private_wording_stays_out_of_notifications(tmp_path):
         general,
         general,
     ]
+
+
+def push_service(database, sent, owner="workspace"):
+    """One mood check-in is always ready, so every tick for a new device sends one push."""
+    now = datetime(2027, 1, 2, 15, tzinfo=UTC)
+    check_in = SimpleNamespace(
+        id=uuid4(), published_at=now, local_date=date(2027, 1, 2), time_zone="UTC"
+    )
+
+    def provider(request):
+        sent.append(json.loads(request.content)["title"])
+        return httpx.Response(200, json={"data": {"status": "ok", "id": "ticket"}})
+
+    empty = SimpleNamespace(feed=lambda: [], card=lambda: None)
+    return PushReminders(
+        database,
+        owner,
+        ExpoPush(None, transport=httpx.MockTransport(provider)),
+        SimpleNamespace(feed=lambda: SimpleNamespace(reminders=[check_in])),
+        empty,
+        empty,
+        empty,
+        enabled=True,
+        now=lambda: now,
+    )
+
+
+def test_details_belong_to_one_iphone_and_start_off(tmp_path):
+    pushes = push_service(tmp_path / "push.sqlite3", [])
+    phone, other = uuid4(), uuid4()
+    pushes.set_details(phone, True)
+    assert not pushes.shows_details(phone)  # An iPhone without notifications has no setting.
+    pushes.register(phone, TOKEN)
+    pushes.register(other, "ExpoPushToken[other-token]")
+    assert not pushes.shows_details(phone)
+    pushes.set_details(phone, True)
+    assert pushes.shows_details(phone) and not pushes.shows_details(other)
+    pushes.register(phone, "ExpoPushToken[rotated-token]", renew_only=True)
+    assert pushes.shows_details(phone)
+    pushes.unregister(phone)
+    pushes.register(phone, TOKEN)
+    assert not pushes.shows_details(phone)
+
+
+def test_another_workspace_on_the_same_iphone_starts_discreet(tmp_path):
+    first = push_service(tmp_path / "push.sqlite3", [])
+    second = push_service(tmp_path / "push.sqlite3", [], owner="another-workspace")
+    phone = uuid4()
+    first.register(phone, TOKEN)
+    first.set_details(phone, True)
+    second.set_details(phone, False)
+    assert first.shows_details(phone) and not second.shows_details(phone)
+    second.register(phone, TOKEN)
+    assert not first.shows_details(phone) and not second.shows_details(phone)
+
+
+def test_a_registration_saved_before_this_setting_stays_discreet_until_changed(tmp_path):
+    database, sent, phone = tmp_path / "push.sqlite3", [], uuid4()
+    push_service(database, sent).register(phone, TOKEN)
+    with closing(sqlite3.connect(database)) as db, db:
+        db.execute("ALTER TABLE devices DROP COLUMN details")
+    pushes = push_service(database, sent)
+    assert pushes.registered(phone) and not pushes.shows_details(phone)
+    pushes.tick()
+    assert sent == ["Moodi"]
+    pushes.set_details(phone, True)
+    assert pushes.shows_details(phone)
+    push_service(database, sent).tick()
+    assert sent == ["Moodi", "Time for your check-in"]
 
 
 def test_registration_scoped_to_one_owner_and_refresh_cannot_undo_logout(recordings_dir):
