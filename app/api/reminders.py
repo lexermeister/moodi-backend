@@ -2,6 +2,7 @@ from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Request, Response
+from pydantic import SecretStr
 
 from app.api.actions import _raise_action_error
 from app.api.workspace_sessions import workspace_services
@@ -246,3 +247,54 @@ def open_session_reminder(reminder_id: UUID, request: Request) -> SessionReminde
     except ActionError as error:
         _raise_action_error(error, event="session_reminder_failed")
     raise HTTPException(status_code=410, detail="This session reminder is no longer available.")
+
+
+class PushDeviceSettings(StrictModel):
+    available: bool
+    registered: bool
+
+
+class RegisterPushDevice(StrictModel):
+    token: SecretStr
+
+
+@router.get("/reminders/push/devices/{installation}")
+def get_push_device(installation: UUID, request: Request, response: Response) -> PushDeviceSettings:
+    service = workspace_services(request).push_reminders
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        return PushDeviceSettings(
+            available=service.enabled, registered=service.registered(installation)
+        )
+    except ActionError as error:
+        _raise_action_error(error, event="push_device_failed")
+
+
+@router.put("/reminders/push/devices/{installation}", status_code=204)
+def register_push_device(installation: UUID, payload: RegisterPushDevice, request: Request) -> None:
+    service = workspace_services(request).push_reminders
+    if not service.enabled:
+        raise HTTPException(409, "iPhone push reminders are unavailable.")
+    try:
+        service.register(installation, payload.token.get_secret_value())
+    except ActionError as error:
+        _raise_action_error(error, event="push_device_failed")
+
+
+@router.put("/reminders/push/devices/{installation}/refresh", status_code=204)
+def refresh_push_device(installation: UUID, payload: RegisterPushDevice, request: Request) -> None:
+    service = workspace_services(request).push_reminders
+    if not service.enabled:
+        raise HTTPException(409, "iPhone push reminders are unavailable.")
+    try:
+        service.register(installation, payload.token.get_secret_value(), renew_only=True)
+    except ActionError as error:
+        _raise_action_error(error, event="push_device_failed")
+
+
+@router.delete("/reminders/push/devices/{installation}", status_code=204)
+def unregister_push_device(installation: UUID, request: Request) -> None:
+    try:
+        workspace_services(request).push_reminders.unregister(installation)
+    except ActionError as error:
+        _raise_action_error(error, event="push_device_failed")

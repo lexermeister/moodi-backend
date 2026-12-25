@@ -53,6 +53,7 @@ _ACTION_OPERATIONS = {
     "action_delete_failed": "delete the action and its associated data",
     "todo_completion_failed": "complete the to-do",
     "session_reminder_failed": "access the session reminder",
+    "push_device_failed": "update the push device",
     "reminder_feed_failed": "load reminders",
     "reminder_open_failed": "open the reminder",
     "reminder_preferences_read_failed": "load reminder preferences",

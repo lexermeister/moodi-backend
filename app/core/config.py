@@ -111,6 +111,8 @@ class Settings(BaseSettings):
     openai_insights_model: str = "gpt-6-luna"
     openai_mood_preparation_model: str = "gpt-6-luna"
     mood_reminders_enabled: bool = False
+    ios_push_enabled: bool = False
+    expo_push_access_token: SecretStr | None = None
     mood_reminder_test_token: SecretStr | None = None
     openai_insights_reasoning_effort: Literal["none", "low", "medium", "high", "xhigh", "max"] = (
         "none"

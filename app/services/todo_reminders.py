@@ -90,6 +90,7 @@ class TodoReminderService:
             text=action.title or action.settings.exact_task,
             title=action.title,
             expires_at=window.expires_at,
+            published_at=rule.published_at,
         )
 
     def feed(self) -> list[TodoReminderCard]:

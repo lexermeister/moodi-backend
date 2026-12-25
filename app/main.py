@@ -33,12 +33,14 @@ from app.core.config import Settings, get_settings
 from app.core.logging import configure_logging, get_logger
 from app.services.actions import ActionService
 from app.services.activity_attempts import ActivityAttemptService
+from app.services.expo_push import ExpoPush
 from app.services.mood_preparation import MoodPreparationService
 from app.services.mood_reminders import MoodReminderService
 from app.services.practice_attempts import PracticeAttemptService
 from app.services.pre_session_insights import PreSessionInsightsService
 from app.services.private_accounts import MARKER, PrivateAccounts, reject_private_storage
 from app.services.private_history import PrivateHistory
+from app.services.push_reminders import PushReminders
 from app.services.recording_storage import RecordingStorage
 from app.services.recurring_reminders import RecurringReminderService
 from app.services.reminder_scheduler import ReminderScheduler
@@ -166,11 +168,29 @@ def configure_workspace_services(
     state.session_reminder_service = SessionReminderService(
         action_service, enabled=settings.mood_reminders_enabled
     )
+    private_root = settings.private_data_dir
+    push_root = private_root if private_root else action_service.root
+    state.push_reminders = PushReminders(
+        push_root / "reminder-push.sqlite3",
+        str(directory),
+        ExpoPush(settings.expo_push_access_token),
+        reminder_service,
+        state.todo_reminder_service,
+        state.recurring_reminder_service,
+        state.session_reminder_service,
+        enabled=settings.ios_push_enabled
+        and settings.mood_reminders_enabled
+        and (
+            settings.private_mode
+            or (settings.workspace_origin is None and settings.app_env == "development")
+        ),
+    )
     state.reminder_scheduler = ReminderScheduler(
         reminder_service,
         state.todo_reminder_service,
         state.recurring_reminder_service,
         state.session_reminder_service,
+        after_tick=state.push_reminders.tick,
     )
 
 

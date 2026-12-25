@@ -159,6 +159,7 @@ class RecurringReminderService:
             )
             or action.settings.exact_task,
             expires_at=window.expires_at,
+            published_at=record.published.published_at,
             local_date=day,
             time_zone=record.rule.time_zone,
         )

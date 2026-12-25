@@ -20,8 +20,11 @@ class ReminderSource(Protocol):
 
 
 class ReminderScheduler:
-    def __init__(self, *sources: ReminderSource) -> None:
+    def __init__(
+        self, *sources: ReminderSource, after_tick: Callable[[], None] | None = None
+    ) -> None:
         self.sources = sources
+        self.after_tick = after_tick
 
     def tick(self) -> None:
         for source in self.sources:
@@ -35,6 +38,14 @@ class ReminderScheduler:
                         )
             except Exception as error:
                 logger.warning("event=reminder_source_failed error_type=%s", type(error).__name__)
+
+        if self.after_tick:
+            try:
+                self.after_tick()
+            except Exception as error:
+                logger.warning(
+                    "event=reminder_push_tick_failed error_type=%s", type(error).__name__
+                )
 
     async def watch(self, stop: asyncio.Event) -> None:
         while not stop.is_set():

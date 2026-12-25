@@ -68,6 +68,7 @@ class TodoReminderCard(StrictModel):
     text: str
     title: str | None = None
     expires_at: AwareDatetime
+    published_at: AwareDatetime | None = None
 
 
 type RecurringActionKind = Literal["activity", "practice"]
@@ -138,4 +139,5 @@ class SessionReminderSettings(SessionReminderUpdate):
 class SessionReminderCard(StrictModel):
     id: UUID
     expires_at: AwareDatetime
+    published_at: AwareDatetime | None = None
     kind: Literal["session"] = "session"

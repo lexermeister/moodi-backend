@@ -109,5 +109,7 @@ class SessionReminderService:
             return None
         starts = self.starts_at(current)
         if starts and self.now() < starts:
-            return SessionReminderCard(id=current.id, expires_at=starts)
+            return SessionReminderCard(
+                id=current.id, expires_at=starts, published_at=current.published_at
+            )
         return None
