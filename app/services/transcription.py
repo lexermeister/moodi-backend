@@ -11,6 +11,7 @@ from openai import APITimeoutError, OpenAI
 from pydantic import BaseModel, ValidationError
 
 from app.core.logging import get_logger
+from app.schemas.agent import AgentDecision
 from app.schemas.mood_preparation import (
     GeneratedMoodReflection,
     GeneratedMoodSummary,
@@ -355,6 +356,26 @@ class _OpenAIInsightsClient:
 
         self.client = OpenAI(api_key=self.api_key, timeout=INSIGHTS_PROVIDER_TIMEOUT, max_retries=0)
         return self.client
+
+
+class OpenAIReviewPlanner(_OpenAIInsightsClient):
+    prompt = (Path(__file__).parents[1] / "prompts" / "session_agent_v1.txt").read_text(
+        encoding="utf-8"
+    )
+
+    def decide(self, facts: dict, timeout: float) -> AgentDecision:
+        response = self._get_client().responses.parse(
+            model=self.model,
+            reasoning={"effort": self.reasoning_effort},
+            input=[
+                {"role": "system", "content": self.prompt},
+                {"role": "user", "content": json.dumps(facts)},
+            ],
+            text_format=AgentDecision,
+            store=False,
+            timeout=timeout,
+        )
+        return AgentDecision.model_validate(response.output_parsed)
 
 
 class OpenAISessionInsightsGenerator(_OpenAIInsightsClient):

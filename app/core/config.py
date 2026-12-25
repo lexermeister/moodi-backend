@@ -22,6 +22,7 @@ class Settings(BaseSettings):
     demo_transcripts_enabled: bool = True
     workspace_origin: AnyHttpUrl | None = None
     workspace_web_dir: Path | None = None
+    agent_inspector_enabled: bool = False
     therapist_review_demo_enabled: bool = False
     workspace_session_days: int = Field(default=7, ge=1, le=30)
 

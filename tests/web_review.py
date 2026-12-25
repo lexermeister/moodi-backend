@@ -7,6 +7,7 @@ import sys
 from contextlib import asynccontextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Event
 
 import uvicorn
 from starlette.applications import Starlette
@@ -18,7 +19,27 @@ from tests.test_session_insights import FakeOpenAIClient
 from tests.therapist_review_fixture import fictional_review_provider
 
 
-def make_review_site(root: Path, dist: Path, port: int, *, therapist_review: bool = False):
+def make_review_site(
+    root: Path, dist: Path, port: int, *, therapist_review: bool = False, agent: bool = False
+):
+    if agent:
+        from tests.test_agent import PlannerFixture
+
+        provider = PlannerFixture()
+        provider.choices = ["resolve_actions", "review_setup"] * 2 + ["read_review_state", "finish"]
+        # Pause only the second guest's proposal while the other tab saves Skip.
+        confirmed = Event()
+        parse = provider.responses.parse
+
+        def respond(**kwargs):
+            result = parse(**kwargs)
+            if len(provider.facts) == 4:
+                assert confirmed.wait(12)
+            return result
+
+        provider.responses.parse = respond
+    else:
+        provider = fictional_review_provider() if therapist_review else FakeOpenAIClient()
     demo = create_app(
         Settings(
             _env_file=None,
@@ -26,9 +47,10 @@ def make_review_site(root: Path, dist: Path, port: int, *, therapist_review: boo
             workspace_web_dir=dist,
             recordings_dir=root / "demo",
             therapist_review_demo_enabled=therapist_review,
+            agent_inspector_enabled=agent,
             openai_api_key="fictional",
         ),
-        fictional_review_provider() if therapist_review else FakeOpenAIClient(),
+        provider,
     )
     private = app_for(root / "private")
 
@@ -45,6 +67,13 @@ def make_review_site(root: Path, dist: Path, port: int, *, therapist_review: boo
             return await server(scope, receive, send)
         target = private if scope["path"].startswith("/private-api/") else demo
         await target(scope, receive, send)
+        if (
+            agent
+            and len(provider.facts) == 4
+            and scope["method"] == "PUT"
+            and scope["path"].endswith("/actions/confirmation")
+        ):
+            confirmed.set()
 
     return dispatch
 
@@ -54,7 +83,10 @@ async def exercise(dist: Path):
         sock.bind(("127.0.0.1", int(os.environ.get("MOODI_REVIEW_PORT", "0"))))
         port = sock.getsockname()[1]
         therapist_review = os.environ.get("MOODI_REVIEW_THERAPIST") == "1"
-        site = make_review_site(Path(directory), dist, port, therapist_review=therapist_review)
+        agent = os.environ.get("MOODI_REVIEW_AGENT") == "1"
+        site = make_review_site(
+            Path(directory), dist, port, therapist_review=therapist_review, agent=agent
+        )
         server = uvicorn.Server(uvicorn.Config(site, access_log=False))
         task = asyncio.create_task(server.serve(sockets=[sock]))
         try:
@@ -67,6 +99,8 @@ async def exercise(dist: Path):
                 await task
                 return 0
             script = "check_therapist_review.cjs" if therapist_review else "check_private_web.cjs"
+            if agent:
+                script = "check_agent.cjs"
             runner = dist.parent / "scripts" / script
             process = await asyncio.create_subprocess_exec("node", str(runner), str(port))
             return await process.wait()

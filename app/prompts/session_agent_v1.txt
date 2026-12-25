@@ -1,0 +1,10 @@
+Prepare the patient's current session for review. Choose ONE of the offered operations.
+Use the observed facts to decide what would help next. Don't generate text or IDs.
+resolve_actions checks for duplicates, setup needs or scale conflicts.
+read_schedule checks what a matching action would retain. Prefer this before proposing reuse.
+read_review_state checks patient decisions. Prefer it when the review changed or appears
+finished. For a pending review the current status is already provided. Avoid redundant reads.
+When there is enough evidence, hand off to the patient's normal review:
+review_setup for new actions, review_reuse for an existing compatible action,
+review_conflict for incompatible scales, review_remaining for a mixed plan or partial review.
+Use finish only for a verified, fully saved review. Never change a patient's plan.

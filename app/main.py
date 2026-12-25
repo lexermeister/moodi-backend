@@ -14,6 +14,7 @@ from starlette.datastructures import State
 from app.api import (
     actions,
     activity_attempts,
+    agent,
     demo_reset,
     demo_transcripts,
     health,
@@ -33,6 +34,8 @@ from app.core.config import Settings, get_settings
 from app.core.logging import configure_logging, get_logger
 from app.services.actions import ActionService
 from app.services.activity_attempts import ActivityAttemptService
+from app.services.agent_runner import AgentRunner
+from app.services.agent_tools import ReviewTools
 from app.services.expo_push import ExpoPush
 from app.services.mood_preparation import MoodPreparationService
 from app.services.mood_reminders import MoodReminderService
@@ -53,6 +56,7 @@ from app.services.transcript_store import TranscriptStore
 from app.services.transcription import (
     OpenAIMoodPreparationGenerator,
     OpenAIPreSessionGenerator,
+    OpenAIReviewPlanner,
     OpenAISessionInsightsGenerator,
     OpenAITodoWordingGenerator,
     TranscriptionClient,
@@ -123,6 +127,17 @@ def configure_workspace_services(
         content_lock=content_lock,
     )
     state.action_service = action_service
+    if settings.workspace_origin and settings.agent_inspector_enabled:
+        state.agent_runner = AgentRunner(
+            directory,
+            ReviewTools(action_service, state.session_insights_review_service),
+            OpenAIReviewPlanner(
+                settings.openai_api_key,
+                settings.openai_insights_model,
+                settings.openai_insights_reasoning_effort,
+                transcription_client,
+            ),
+        )
     state.activity_attempt_service = ActivityAttemptService(directory, action_service)
     state.practice_attempt_service = PracticeAttemptService(directory, action_service)
     state.pre_session_insights_service = PreSessionInsightsService(
@@ -356,6 +371,8 @@ def create_app(
                     response.headers[name] = value
             return response
 
+        if application_settings.agent_inspector_enabled:
+            routes.include_router(agent.router)
         routes.include_router(demo_transcripts.router)
         if application_settings.therapist_review_enabled:
             routes.include_router(therapist_reviews.patient_router)

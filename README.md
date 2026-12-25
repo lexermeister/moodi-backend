@@ -919,3 +919,45 @@ with the configured `OPENAI_API_KEY` and `MOOD_REMINDERS_ENABLED=true`. The auto
 web review fixture uses fixed responses and temporary fictional data.
 
 The in-app notification design is described in the [reminder implementation plan](docs/reminder-implementation-plan.md).
+
+### Competition guest demo
+
+Use the matching `codex/competition-agent-mvp` branch in both repositories.
+From the backend checkout, with the usual backend key configured, run
+
+```bash
+(cd ../moodi-mobile/apps/mobile && EXPO_NO_DOTENV=1 EXPO_PUBLIC_WORKSPACES=1 EXPO_PUBLIC_AGENT_INSPECTOR=1 npm run build:web)
+AGENT_INSPECTOR_ENABLED=true WORKSPACE_ORIGIN=http://127.0.0.1:8317 \
+  WORKSPACE_WEB_DIR="$(cd ../moodi-mobile/apps/mobile/dist && pwd)" \
+  RECORDINGS_DIR="$(mktemp -d)" MOOD_REMINDERS_ENABLED=false \
+  uv run uvicorn app.main:app --host 127.0.0.1 --port 8317 --no-access-log
+```
+
+Open [the demo](http://127.0.0.1:8317/moodi) at least 1,024 px wide. Select
+**Start with Moodi → Use a sample transcript → Daily mood check-in**. The inspector
+begins after the insights draft is ready. Expand a row to see its tool and duration.
+Review the summary and choose Add or Skip in the phone. Add an ongoing check-in
+and repeat the sample to see how Moodi handles a match. A second tab in the
+same profile can watch the run. If a decision changes during planning, the
+inspector marks the stale step with a dash and shows the revised plan.
+
+The planner sees status codes and counts. Each choice is checked against the
+current guest's saved data. Only three read tools are available. Each pass allows
+four decisions, three calls and 20 seconds. While paused, the server checks
+saved reviews without calling the model. The inspector cannot write to a plan.
+Reloading resumes the same draft. A process interruption allows a fresh pass.
+Use one server process. The guest workspace owns and expires the run files.
+To disable the feature, unset the server flag and restart. Native, private and
+uploaded sessions are excluded.
+
+For a browser check with mocked OpenAI responses, use an export built above
+and run `MOODI_REVIEW_AGENT=1 uv run python -m tests.web_review ../moodi-mobile/apps/mobile/dist`.
+Chrome and Playwright must be available to the mobile check script. This
+exercises ordinary review, a concurrent Skip in another tab, and reload.
+
+For an optional paid live planner rehearsal, run
+`uv run python -m scripts.evaluate_session_agent`. It creates temporary fictional
+workspaces with fixture insights, reviews prior actions through the normal API
+and reports the choices and timings for new, matching, incompatible and interrupted
+reviews. The conflict uses a label-based check-in versus a numeric 0–10 scale.
+Only the rehearsal injects a Skip during the schedule read.

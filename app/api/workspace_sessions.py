@@ -14,6 +14,7 @@ CHANGED_HEADER = "X-Moodi-Workspace-Changed"
 
 
 class WorkspaceSessionResponse(BaseModel):
+    agent_inspector: bool = False
     workspace_id: str
     expires_at: int
 
@@ -68,7 +69,9 @@ def open_session(request: Request, response: Response) -> WorkspaceSessionRespon
     session, token = registry(request).resume(request.cookies.get(COOKIE))
     set_cookie(response, session, token)
     return WorkspaceSessionResponse(
-        workspace_id=session.workspace_id, expires_at=session.expires_at
+        workspace_id=session.workspace_id,
+        expires_at=session.expires_at,
+        agent_inspector=request.app.state.settings.agent_inspector_enabled,
     )
 
 
