@@ -20,6 +20,17 @@ from tests.therapist_review_fixture import fictional_review_provider
 from tests.wave_chat_fixture import SEED_PATH, seed_workspace, wave_provider
 
 
+def source_newer_than(dist: Path):
+    """The latest app file changed since this web build, or None. The app is the folder above."""
+    built = (dist / "index.html").stat().st_mtime
+    app = dist.parent
+    files = [app / "package.json", app / "app.json"]
+    for folder in ("src", "assets"):
+        files += (app / folder).rglob("*")
+    newer = [path for path in files if path.is_file() and path.stat().st_mtime > built]
+    return max(newer, key=lambda path: path.stat().st_mtime, default=None)
+
+
 def make_review_site(
     root: Path,
     dist: Path,
@@ -133,6 +144,14 @@ def make_review_site(
 
 
 async def exercise(dist: Path):
+    if changed := source_newer_than(dist):
+        # An old build fails checks for things the app already does, and passes others by luck.
+        print(
+            f"This web build is older than {changed.relative_to(dist.parent)}."
+            " Build it again, then repeat the check.",
+            file=sys.stderr,
+        )
+        return 1
     with TemporaryDirectory(prefix="moodi-fictional-") as directory, socket.socket() as sock:
         sock.bind(("127.0.0.1", int(os.environ.get("MOODI_REVIEW_PORT", "0"))))
         port = sock.getsockname()[1]
