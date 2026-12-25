@@ -104,7 +104,9 @@ class PreSessionInsightsService:
         # A fixed number of locks also bounds memory for requests with different recordings.
         self.locks = [Lock() for _ in range(16)]
         prompts = Path(__file__).resolve().parents[1] / "prompts"
-        self.prompt = (prompts / "pre_session_insights_v2.txt").read_text(encoding="utf-8")
+        self.prompt = (prompts / "pre_session_insights_v3.txt").read_text(encoding="utf-8")
+        # Earlier prompts identify the saved briefs that can be carried forward.
+        self.previous_prompt = (prompts / "pre_session_insights_v2.txt").read_text(encoding="utf-8")
         self.legacy_prompt = (prompts / "pre_session_insights_v1.txt").read_text(encoding="utf-8")
 
     def generate(self, request: PreSessionRequest, now: datetime | None = None) -> PreSessionBrief:
@@ -165,7 +167,16 @@ class PreSessionInsightsService:
             return None
         if cached.fingerprint == fingerprint:
             return cached
+        # Earlier prompts did not check these notes for safety concerns.
+        if any(
+            item.get(field)
+            for item in interval.evidence
+            for field in ("how_it_went", "feelings_after", "notes")
+        ):
+            return None
         # Preserve saved edits when the old brief covered exactly the same source evidence.
+        if cached.fingerprint == self._fingerprint(interval, self.previous_prompt):
+            return self._migrate_cache(path, cached, fingerprint)
         # To-do completion is new evidence and requires a fresh narrative.
         if any(item["kind"] == "todo_completion" for item in interval.evidence):
             return None
@@ -184,6 +195,12 @@ class PreSessionInsightsService:
         )
         if cached.fingerprint != legacy_key:
             return None
+        return self._migrate_cache(path, cached, fingerprint)
+
+    @staticmethod
+    def _migrate_cache(
+        path: Path, cached: CachedPreSessionBrief, fingerprint: str
+    ) -> CachedPreSessionBrief:
         migrated = cached.model_copy(update={"fingerprint": fingerprint})
         ActionService._atomic_write(path, migrated.model_dump(mode="json"))
         return migrated
@@ -215,11 +232,11 @@ class PreSessionInsightsService:
             self._validate(generated, evidence)
         return generated
 
-    def _fingerprint(self, interval: IntervalEvidence) -> str:
+    def _fingerprint(self, interval: IntervalEvidence, prompt: str | None = None) -> str:
         return self._digest(
             [
                 self.generator.model,
-                self.prompt,
+                prompt or self.prompt,
                 interval.period["session_date"],
                 interval.period["period_start"],
                 interval.evidence,

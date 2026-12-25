@@ -1,6 +1,7 @@
 import hashlib
 import re
 from datetime import UTC, date, datetime, timedelta
+from itertools import pairwise
 from pathlib import Path
 from uuid import UUID
 from zoneinfo import ZoneInfo
@@ -9,7 +10,9 @@ from app.core.logging import get_logger
 from app.schemas.actions import MoodAction, MoodEntry
 from app.schemas.mood_preparation import (
     MAX_REFLECTION_QUESTIONS,
+    MAX_SUMMARY_LENGTH,
     GeneratedMoodReflection,
+    GeneratedMoodSummary,
     MoodContextReference,
     MoodOpening,
     MoodPreparationFailure,
@@ -26,7 +29,9 @@ from app.services.transcription import MoodPreparationProviderError, OpenAIMoodP
 logger = get_logger("services.mood_preparation")
 DATE_TOKEN = re.compile(r"\{\{[dD]ate:(\d{4}-\d{2}-\d{2})\}\}")
 
-REFLECTION_SUPPORT = {
+# People see these words after a disclosure in an opening, a reflection or a recap. The model only
+# decides which one applies, so it never writes crisis or medication guidance itself.
+SUPPORT_MESSAGES = {
     "self_harm": (
         "I'm glad you told me. Please contact a trusted friend or family member. "
         "If nobody is available, seek urgent mental health care. If you might hurt yourself, "
@@ -127,9 +132,20 @@ class MoodPreparationService:
                     update={"provider_attempts": preparation.provider_attempts + 1}
                 )
                 prompt = self.adaptive_prompt if entry.adaptive else self.prompt
-                opening = self.generator.generate(action.recording_id, prompt, context)
+                generated = self.generator.generate(action.recording_id, prompt, context)
                 stage = "validation"
+                if generated.support is not None:
+                    # The app has neutral wording for the rating and any question left out here.
+                    opening = MoodOpening(
+                        introduction=SUPPORT_MESSAGES[generated.support],
+                        reflection_prompt=None,
+                        source_ids=[],
+                    )
+                    break
                 try:
+                    if generated.introduction is None:
+                        raise ValueError("Empty opening")
+                    opening = MoodOpening.model_validate(generated.model_dump(exclude={"support"}))
                     opening = self.normalize_dates(opening, context["current_local_date"])
                     self.validate(
                         opening,
@@ -162,7 +178,7 @@ class MoodPreparationService:
                 cited.update(question.source_ids)
             used = [reference for reference in references if reference.id in cited]
             previous = preparation.opening
-            if previous is not None:
+            if previous is not None and generated.support is None:
                 # Add the newly requested questions without rewriting existing visible content.
                 opening = previous.model_copy(update={"questions": opening.questions})
                 used = list(
@@ -224,16 +240,13 @@ class MoodPreparationService:
         assert reflection is not None
         answers = entry.values.reflection_answers
         if answers:
-            latest = reflection_words(answers[-1].answer)
-            if latest in CLOSING_REPLIES or any(
-                reflection_words(answer.answer) == latest for answer in answers[:-1]
-            ):
-                closed = reflection.model_copy(
-                    update={
-                        "status": "ready",
-                        "reply": MoodReflectionReply(kind="finish", text=None, source_ids=[]),
-                    }
-                )
+            immediate = None
+            if support := self.repeated_support(answers):
+                immediate = MoodReflectionReply(kind="question", text=support, source_ids=[])
+            elif reflection_words(answers[-1].answer) in CLOSING_REPLIES:
+                immediate = MoodReflectionReply(kind="finish", text=None, source_ids=[])
+            if immediate is not None:
+                closed = reflection.model_copy(update={"status": "ready", "reply": immediate})
                 return self.actions.finish_reflection(action_id, entry_id, closed)
         action = self.actions.load_action(action_id)
         assert isinstance(action, MoodAction)
@@ -336,12 +349,9 @@ class MoodPreparationService:
             generated = self.generator.generate_mood_summary(
                 recording_id, self.summary_prompt, entry.values.summary_input()
             )
-            text = generated.text.strip()
-            if not text or "{{" in text or "}}" in text:
-                raise MoodPreparationProviderError(
-                    "Invalid summary text", reason="invalid_response"
-                )
-            summary = summary.model_copy(update={"status": "ready", "text": text})
+            summary = summary.model_copy(
+                update={"status": "ready", "text": self.summary_text(generated)}
+            )
         except MoodPreparationProviderError as error:
             logger.warning(
                 "Mood summary unavailable. | event=mood_summary_unavailable "
@@ -352,6 +362,36 @@ class MoodPreparationService:
             )
             summary = summary.model_copy(update={"status": "unavailable"})
         return self.actions.finish_summary(action_id, entry_id, summary)
+
+    @staticmethod
+    def summary_text(generated: GeneratedMoodSummary) -> str:
+        recap = (generated.text or "").strip()
+        usable = bool(recap) and "{{" not in recap and "}}" not in recap
+        if generated.support is not None:
+            message = SUPPORT_MESSAGES[generated.support]
+            combined = f"{recap} {message}"
+            if (
+                generated.support == "medication_change"
+                and usable
+                and len(combined) <= MAX_SUMMARY_LENGTH
+            ):
+                return combined
+            return message
+        if not usable:
+            raise MoodPreparationProviderError("Invalid summary text", reason="invalid_response")
+        return recap
+
+    @staticmethod
+    def repeated_support(answers: list[MoodReflectionAnswer]) -> str | None:
+        """Return the support already shown for these same words, so it never depends on a retry."""
+        latest = reflection_words(answers[-1].answer)
+        for earlier, following in pairwise(answers):
+            if (
+                reflection_words(earlier.answer) == latest
+                and following.question in SUPPORT_MESSAGES.values()
+            ):
+                return following.question
+        return None
 
     @classmethod
     def validate_reflection(
@@ -366,8 +406,13 @@ class MoodPreparationService:
         if reply.support is not None:
             # Use the existing visible reply on clients, including at the normal question limit.
             return MoodReflectionReply(
-                kind="question", text=REFLECTION_SUPPORT[reply.support], source_ids=[current_id]
+                kind="question", text=SUPPORT_MESSAGES[reply.support], source_ids=[current_id]
             )
+        if answers:
+            latest_answer = reflection_words(answers[-1].answer)
+            if any(reflection_words(answer.answer) == latest_answer for answer in answers[:-1]):
+                # A repeat adds nothing to ask about once the safety check has passed.
+                return MoodReflectionReply(kind="finish", text=None, source_ids=[])
         ids = set(reply.source_ids)
         if len(ids) != len(reply.source_ids) or not ids <= {ref.id for ref in references}:
             raise ReflectionValidationError(

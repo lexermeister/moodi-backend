@@ -5,10 +5,17 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.schemas.mood_preparation import MoodOpening
-from app.schemas.session_insights import SessionInsightsResult, TodoCandidate, TodoWordingResult
+from app.schemas.mood_preparation import GeneratedMoodOpening
+from app.schemas.session_insights import (
+    TODO_POINT_LENGTH,
+    SessionInsightsResult,
+    TodoCandidate,
+    TodoWording,
+    TodoWordingResult,
+)
 from app.services import demo_transcripts
 from app.services.actions import ActionStorageError
+from app.services.session_insights import SessionInsightsService
 from tests.test_mood_setup import setup_request
 from tests.test_session_insights import FakeOpenAIClient, configured_client, upload_recording
 
@@ -31,9 +38,9 @@ def todo_client(*, timing: str = "by Friday") -> FakeOpenAIClient:
     )
 
     def parse_todos(**kwargs):
-        if kwargs["text_format"] is MoodOpening:
+        if kwargs["text_format"] is GeneratedMoodOpening:
             return SimpleNamespace(
-                output_parsed=MoodOpening(
+                output_parsed=GeneratedMoodOpening(
                     introduction="Take a moment to think back over your day.",
                     reflection_prompt=None,
                     source_ids=[],
@@ -205,13 +212,61 @@ def test_todos_share_session_review_and_remain_approved_after_completion(
         assert client.put(f"{review_url}/C3/review", json=approve).status_code == 409
 
 
-def test_todo_requires_transcript_timing(recordings_dir: Path):
-    with configured_client(recordings_dir, todo_client(timing="by Sunday")) as client:
+@pytest.mark.parametrize(
+    ("invalid", "problem"),
+    [
+        ({"timing": "by Sunday"}, "timing"),
+        ({"source_excerpt": "I will arrange a meeting."}, "source_excerpt"),
+        ({"source_excerpt": "Is there anything else to do?", "source_ids": ["S3"]}, "client"),
+        ({"source_ids": ["S999"]}, "source_ids"),
+    ],
+    ids=["timing", "paraphrased-quote", "therapist-quote", "unknown-source"],
+)
+@pytest.mark.parametrize("corrected", [True, False], ids=["corrected", "never-corrected"])
+def test_unsupported_todo_is_retried_with_feedback_then_left_out_alone(
+    recordings_dir: Path, invalid: dict, problem: str, corrected: bool
+):
+    fake = todo_client()
+    parse = fake.responses.parse
+
+    def parse_with_unsupported_todo(**kwargs):
+        response = parse(**kwargs)
+        if kwargs["text_format"] is SessionInsightsResult and not (
+            corrected and fake.responses.insights_call_count > 1
+        ):
+            result = response.output_parsed
+            result.action_candidates = [
+                item.model_copy(update=invalid)
+                if isinstance(item, TodoCandidate) and item.title == "Schedule manager meeting"
+                else item
+                for item in result.action_candidates
+            ]
+        return response
+
+    fake.responses.parse = parse_with_unsupported_todo
+    with configured_client(recordings_dir, fake) as client:
         recording = upload_recording(client)
         base = f"/recordings/{recording['id']}"
         assert client.post(f"{base}/transcription").status_code == 200
-        assert client.post(f"{base}/insights?include_todos=true", json={}).status_code == 502
-        assert not (recordings_dir / f"{recording['id']}.insights.json").exists()
+        response = client.post(f"{base}/insights?include_todos=true", json={})
+    assert response.status_code == 200, response.text
+    result = response.json()["result"]
+
+    prompts = [
+        call["input"][0]["content"]
+        for call in fake.responses.calls
+        if call["text_format"] is SessionInsightsResult
+    ]
+    assert len(prompts) == 2
+    assert problem in prompts[1].removeprefix(prompts[0])
+
+    titles = [item.get("title") for item in result["action_candidates"] if item["type"] == "todo"]
+    assert ("Schedule manager meeting" in titles) is corrected
+    assert "Send the form" in titles
+    kept_ids = {item["id"] for item in result["action_candidates"]}
+    assert set(result["sections"][0]["bullets"][0]["candidate_ids"]) <= kept_ids
+    flags = [flag["code"] for flag in result["review_flags"]]
+    assert flags == ([] if corrected else ["missing_action_detail"])
 
 
 @pytest.mark.parametrize(
@@ -386,3 +441,34 @@ def test_failed_todo_review_can_retry_with_a_new_date(
         assert reviewed.status_code == 200, reviewed.text
         assert reviewed.json()["action"]["settings"]["due_date"] == "2026-12-11"
         assert len(client.get("/actions?include_todos=true").json()["actions"]) == 1
+
+
+@pytest.mark.parametrize(
+    ("written", "shown"),
+    [
+        (
+            "Note what was said; if you could not do it, say so in as many " + "words " * 30,
+            "Note what was said.",
+        ),
+        (
+            "Note what was said, how it felt, and what " + "happened " * 30,
+            "Note what was said, how it felt.",
+        ),
+        ("Wordswithoutabreak" * 20, None),
+        ("x" * (TODO_POINT_LENGTH - 1) + ".", "x" * (TODO_POINT_LENGTH - 1) + "."),
+    ],
+    ids=["last-clause", "last-comma", "nothing-complete", "complete-at-the-limit"],
+)
+def test_point_stopped_at_the_length_limit_never_ends_mid_sentence(written, shown):
+    # The provider enforces the schema limit by stopping there, even in the middle of a sentence.
+    wording = TodoWording(
+        candidate_id="C1",
+        decision="keep",
+        title="Call the shop",
+        brief="Make one call.",
+        points=[{"label": "After", "text": written[:TODO_POINT_LENGTH]}],
+        behavior_source_id="S1",
+        behavior_excerpt="I'll call",
+    )
+    expected = "Make one call." if shown is None else f"Make one call.\n\n• After: {shown}"
+    assert SessionInsightsService._todo_text(wording) == expected

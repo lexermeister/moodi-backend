@@ -147,6 +147,8 @@ def test_leila_review_keeps_the_email_conditions_and_fixed_mood_plan(tmp_path: P
             [task] = wording_input["tasks"]
             assert task["candidate_id"] == "C2"
             assert task["preserve_task_details"] is True
+            # The app will not show this window separately, so the wording has to carry it.
+            assert task["timing"] is None
             return SimpleNamespace(
                 output_parsed=TodoWordingResult.model_validate(
                     {
@@ -155,7 +157,17 @@ def test_leila_review_keeps_the_email_conditions_and_fixed_mood_plan(tmp_path: P
                                 "candidate_id": "C2",
                                 "decision": "keep",
                                 "title": "Try a one-read parcel reply",
-                                "brief": "Send a reply after reading it once.",
+                                "brief": "Reply to one routine parcel email\nbefore we meet next. ",
+                                "points": [
+                                    {
+                                        "label": "Keep in mind",
+                                        "text": "Read your reply once, then send it yourself.",
+                                    },
+                                    {
+                                        "label": "If it doesn't come up",
+                                        "text": " Write “No opportunity.” ",
+                                    },
+                                ],
                                 "behavior_source_id": "S84",
                                 "behavior_excerpt": "One read of my own reply",
                             }
@@ -236,7 +248,13 @@ def test_leila_review_keeps_the_email_conditions_and_fixed_mood_plan(tmp_path: P
         result = draft["result"]
         mood, email = result["action_candidates"]
         assert email["title"] == "Try a one-read parcel reply"
-        assert email["exact_task"] == email_plan
+        # The card is short and scannable. The full agreement stays saved behind it.
+        assert email["exact_task"] == (
+            "Reply to one routine parcel email before we meet next.\n\n"
+            "• Keep in mind: Read your reply once, then send it yourself.\n"
+            "• If it doesn't come up: Write “No opportunity.”"
+        )
+        assert email["extracted_task"] == email_plan
         assert email["timing"] is None
         [note] = result["sections"][0]["bullets"]
         assert note["text"] == medical_note

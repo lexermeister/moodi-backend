@@ -197,11 +197,20 @@ class TodoCandidate(StrictModel):
     source_ids: list[str] = Field(min_length=1)
 
 
+TODO_POINT_LENGTH = 160
+
+
+class TodoPoint(StrictModel):
+    label: Literal["Before", "After", "Write down", "Keep in mind", "If it doesn't come up"]
+    text: str = Field(min_length=1, max_length=TODO_POINT_LENGTH)
+
+
 class TodoWording(StrictModel):
     candidate_id: str
     decision: Literal["keep", "omit"]
     title: str | None = Field(max_length=44)
-    brief: str | None = Field(max_length=400)
+    brief: str | None = Field(max_length=240)
+    points: list[TodoPoint] = Field(default_factory=list, max_length=3)
     behavior_source_id: str | None
     behavior_excerpt: str | None = Field(max_length=350)
 
