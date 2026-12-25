@@ -54,8 +54,8 @@ function render({ status: state, snapshot: content }) {
   snapshot.hidden = false;
   const message = {
     pending: 'Pending review',
-    approved: 'Approved · fictional decision saved',
-    rejected: 'Rejected · fictional decision saved',
+    approved: 'Approved · Decision saved',
+    rejected: 'Rejected · Decision saved',
   };
   setStatus(state, message[state]);
 }
@@ -101,7 +101,7 @@ function confirmDecision(decision) {
   selected = { decision, token: currentToken() };
   const label = decisions[decision];
   byId('confirm-title').textContent = label + ' this summary and action plan?';
-  byId('confirm-text').textContent = 'Moodi will save this fictional decision for the shared version.';
+  byId('confirm-text').textContent = 'Your decision applies to this shared version.';
   submit.textContent = 'Confirm ' + label.toLowerCase();
   dialog.showModal();
 }
