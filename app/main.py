@@ -49,6 +49,7 @@ from app.services.private_history import PrivateHistory
 from app.services.push_reminders import PushReminders
 from app.services.recording_storage import RecordingStorage
 from app.services.recurring_reminders import RecurringReminderService
+from app.services.reminder_context import ReminderContextService
 from app.services.reminder_scheduler import ReminderScheduler
 from app.services.session_insights import SessionInsightsService
 from app.services.session_insights_review import SessionInsightsReviewService
@@ -168,16 +169,17 @@ def configure_workspace_services(
         ),
         include_demo=settings.demo_sources_enabled,
     )
+    mood_generator = OpenAIMoodPreparationGenerator(
+        settings.openai_api_key,
+        settings.openai_mood_preparation_model,
+        transcription_client,
+    )
     state.mood_preparation_service = MoodPreparationService(
         action_service,
         state.session_insights_review_service,
         state.activity_attempt_service,
         state.practice_attempt_service,
-        OpenAIMoodPreparationGenerator(
-            settings.openai_api_key,
-            settings.openai_mood_preparation_model,
-            transcription_client,
-        ),
+        mood_generator,
     )
     reminder_service = MoodReminderService(
         action_service,
@@ -185,17 +187,25 @@ def configure_workspace_services(
         enabled=settings.mood_reminders_enabled,
     )
     state.mood_reminder_service = reminder_service
+    reminder_context = ReminderContextService(
+        action_service,
+        state.session_insights_review_service,
+        mood_generator,
+        enabled=settings.contextual_reminders_enabled,
+    )
+    state.reminder_context_service = reminder_context
     state.todo_reminder_service = TodoReminderService(
-        action_service, enabled=settings.mood_reminders_enabled
+        action_service, reminder_context, enabled=settings.mood_reminders_enabled
     )
     state.recurring_reminder_service = RecurringReminderService(
         action_service,
         state.activity_attempt_service,
         state.practice_attempt_service,
+        reminder_context,
         enabled=settings.mood_reminders_enabled,
     )
     state.session_reminder_service = SessionReminderService(
-        action_service, enabled=settings.mood_reminders_enabled
+        action_service, reminder_context, enabled=settings.mood_reminders_enabled
     )
     private_root = settings.private_data_dir
     push_root = private_root if private_root else action_service.root

@@ -6,14 +6,16 @@ from zoneinfo import ZoneInfo
 from app.schemas.private_history import Schedule
 from app.schemas.reminders import SessionAppointment, SessionReminderCard, SessionReminderSettings
 from app.services.actions import ActionConflictError, ActionService, ActionStorageError
+from app.services.reminder_context import ReminderContextService
 from app.services.reminder_scheduler import DELIVERY_WINDOW, scheduled_instant
 
 
 class SessionReminderService:
     """Persist the next appointment and its preparation reminder together."""
 
-    def __init__(self, actions: ActionService, *, enabled: bool):
+    def __init__(self, actions: ActionService, context: ReminderContextService, *, enabled: bool):
         self.actions = actions
+        self.context = context
         self.enabled = enabled
         self.path = actions.root / "session-reminder.json"
         self.lock = Lock()
@@ -84,19 +86,38 @@ class SessionReminderService:
             )
         return None
 
+    def _deadline(
+        self, current: SessionReminderSettings, target_id: UUID, now: datetime
+    ) -> datetime | None:
+        """When publishing has to happen by, or None if this reminder is not due now."""
+        if not self.eligible(current) or target_id != current.id or current.published_at:
+            return None
+        starts = self.starts_at(current)
+        if starts is None:
+            return None
+        due = starts - timedelta(hours=current.lead_hours)
+        if current.eligible_from:
+            due = max(due, current.eligible_from)
+        deadline = min(due + DELIVERY_WINDOW, starts)
+        return deadline if due <= now < deadline else None
+
     def run(self, target_id: UUID) -> None:
+        now = self.now()
+        current = self.load()
+        deadline = self._deadline(current, target_id, now)
+        if deadline is None or current.appointment is None:
+            return
+        # Never hold the lock during a provider request. Saving an appointment needs it.
+        self.context.prepare_session(
+            target_id,
+            now,
+            ZoneInfo(current.appointment.time_zone),
+            deadline - now,
+            lambda: self.load().id == target_id,
+        )
         with self.lock:
-            current = self.load()
-            if not self.eligible(current) or target_id != current.id or current.published_at:
-                return
-            starts = self.starts_at(current)
-            if starts is None:
-                return
-            due = starts - timedelta(hours=current.lead_hours)
-            if current.eligible_from:
-                due = max(due, current.eligible_from)
-            now = self.now()
-            if due <= now < min(due + DELIVERY_WINDOW, starts):
+            current, now = self.load(), self.now()
+            if self._deadline(current, target_id, now):
                 published = current.model_copy(update={"published_at": now})
                 self.actions._atomic_write(self.path, published.model_dump(mode="json"))
 
@@ -107,9 +128,16 @@ class SessionReminderService:
         current = self.load()
         if not self.eligible(current) or current.id is None or current.published_at is None:
             return None
-        starts = self.starts_at(current)
-        if starts and self.now() < starts:
-            return SessionReminderCard(
-                id=current.id, expires_at=starts, published_at=current.published_at
-            )
-        return None
+        starts, now = self.starts_at(current), self.now()
+        if current.appointment is None or starts is None or now >= starts:
+            return None
+        zone = ZoneInfo(current.appointment.time_zone)
+        days = (current.appointment.date - now.astimezone(zone).date()).days
+        when = {0: "today", 1: "tomorrow"}.get(days, f"in {days} days")
+        return SessionReminderCard(
+            id=current.id,
+            text=f"Your next session is {when}.",
+            context=self.context.session_context(current.id, now, zone),
+            expires_at=starts,
+            published_at=current.published_at,
+        )

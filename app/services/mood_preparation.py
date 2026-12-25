@@ -23,9 +23,11 @@ from app.schemas.mood_preparation import (
     MoodReflectionReply,
     MoodValidationReason,
 )
+from app.schemas.session_insights_review import SessionInsightsReviewResponse
 from app.services.actions import ActionService
 from app.services.activity_attempts import ActivityAttemptService
 from app.services.practice_attempts import PracticeAttemptService
+from app.services.session_insights import SessionInsightsService
 from app.services.session_insights_review import InsightsReviewError, SessionInsightsReviewService
 from app.services.transcription import MoodPreparationProviderError, OpenAIMoodPreparationGenerator
 
@@ -90,6 +92,32 @@ CLOSING_REPLIES = {
 
 def reflection_words(text: str) -> str:
     return " ".join(re.findall(r"[^\W_]+", text.casefold().replace("’", "").replace("'", "")))
+
+
+def latest_reviewed_session(
+    reviews: SessionInsightsReviewService,
+    insights: SessionInsightsService,
+    until: date,
+    zone: ZoneInfo,
+) -> tuple[date, datetime, str, date | None, SessionInsightsReviewResponse] | None:
+    # Reviews are single-subject in this demo. Sort by session occurrence, never review edits.
+    sessions = []
+    for path in reviews.directory.glob("*.insights-review.json"):
+        recording_id = UUID(path.name.removesuffix(".insights-review.json"))
+        try:
+            review = reviews.load(recording_id)
+        except InsightsReviewError:
+            continue
+        draft = insights.load_completed(recording_id)
+        if draft is None:
+            continue
+        transcript = insights.transcript_store.load(recording_id)
+        fallback = transcript.completed_at if transcript else draft.generated_at
+        session_day = draft.session_date
+        order_day = session_day or fallback.astimezone(zone).date()
+        if order_day <= until:
+            sessions.append((order_day, fallback, str(recording_id), session_day, review))
+    return max(sessions, key=lambda item: item[:3]) if sessions else None
 
 
 class ReflectionValidationError(ValueError):
@@ -679,25 +707,10 @@ class MoodPreparationService:
                 "reference_period": action.settings.reference_period,
             },
         )
-        # Reviews are single-subject in this demo. Sort by session occurrence, never review edits.
-        sessions = []
-        for path in self.reviews.directory.glob("*.insights-review.json"):
-            recording_id = UUID(path.name.removesuffix(".insights-review.json"))
-            try:
-                review = self.reviews.load(recording_id)
-            except InsightsReviewError:
-                continue
-            draft = self.actions.insights_service.load_completed(recording_id)
-            if draft is None:
-                continue
-            transcript = self.actions.insights_service.transcript_store.load(recording_id)
-            fallback = transcript.completed_at if transcript else draft.generated_at
-            session_day = draft.session_date
-            order_day = session_day or fallback.astimezone(zone).date()
-            if order_day <= entry.values.relevant_date:
-                sessions.append((order_day, fallback, str(recording_id), session_day, review))
         cutoff = entry.values.relevant_date - timedelta(days=14)
-        latest = max(sessions, key=lambda item: item[:3]) if sessions else None
+        latest = latest_reviewed_session(
+            self.reviews, self.actions.insights_service, entry.values.relevant_date, zone
+        )
         if latest:
             cutoff, _, recording_id, session_day, review = latest
             for section in review.sections:

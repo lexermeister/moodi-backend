@@ -18,10 +18,12 @@ from app.services.action_schedule import alert_occurrence
 from app.services.actions import ActionError, ActionNotFoundError, ActionService, ActionStorageError
 from app.services.activity_attempts import ActivityAttemptError, ActivityAttemptService
 from app.services.practice_attempts import PracticeAttemptError, PracticeAttemptService
+from app.services.reminder_context import ReminderContextService
 from app.services.reminder_scheduler import DELIVERY_WINDOW, ReminderSchedule, ReminderWindow
 
 logger = get_logger("services.recurring_reminders")
 type RecurringAction = ActivityAction | PracticeAction
+type RecurringOccurrence = tuple[PublishedRecurringReminder | None, date, ReminderWindow, str]
 
 
 class RecurringReminderService:
@@ -30,6 +32,7 @@ class RecurringReminderService:
         actions: ActionService,
         activities: ActivityAttemptService,
         practices: PracticeAttemptService,
+        context: ReminderContextService,
         *,
         enabled: bool,
         now: Callable[[], datetime] | None = None,
@@ -37,6 +40,7 @@ class RecurringReminderService:
         self.actions = actions
         self.activities = activities
         self.practices = practices
+        self.context = context
         self.enabled = enabled
         self.now = now or (lambda: datetime.now(UTC))
 
@@ -75,9 +79,7 @@ class RecurringReminderService:
         record = self.actions.update_recurring_reminder(action_id, update, available=self.enabled)
         return self.settings(action_id, record)
 
-    def _occurrence(
-        self, action: RecurringAction, now: datetime
-    ) -> tuple[PublishedRecurringReminder | None, date, ReminderWindow, str] | None:
+    def _occurrence(self, action: RecurringAction, now: datetime) -> RecurringOccurrence | None:
         if (
             not self.enabled
             or action.state != "active"
@@ -123,22 +125,40 @@ class RecurringReminderService:
             for item in attempts
         )
 
-    def run(self, target_id: UUID) -> None:
-        try:
-            action = self.actions.load_recurring_action(target_id)
-        except ActionNotFoundError:
-            return
-        now = self.now()
+    def _due(self, action: RecurringAction, now: datetime) -> RecurringOccurrence | None:
+        """The occurrence to publish now. Logged progress and a published day clear it."""
         occurrence = self._occurrence(action, now)
         if occurrence is None:
-            return
+            return None
         published, day, window, zone = occurrence
         if (
             now >= window.deadline(DELIVERY_WINDOW)
             or (published is not None and published.local_date == day)
             or self._logged(action, day, ZoneInfo(zone))
         ):
+            return None
+        return occurrence
+
+    def run(self, target_id: UUID) -> None:
+        try:
+            action = self.actions.load_recurring_action(target_id)
+        except ActionNotFoundError:
             return
+        now = self.now()
+        due = self._due(action, now)
+        if due is None:
+            return
+        _, day, window, _ = due
+        self.context.prepare_action(
+            action, reminder_id_for_day(action.id, day), window.deadline(DELIVERY_WINDOW) - now
+        )
+        # Progress can be logged while the sentence is prepared. The publish methods below also
+        # refuse an action or rule that changed.
+        now = self.now()
+        occurrence = self._due(action, now)
+        if occurrence != due:
+            return
+        published, day, window, _ = occurrence
         if action.schedule and action.schedule.alert != "legacy":
             self.actions.publish_action_schedule(
                 action,
@@ -175,9 +195,11 @@ class RecurringReminderService:
             or self._logged(action, day, ZoneInfo(zone))
         ):
             return None
+        reminder_id = reminder_id_for_day(action.id, day)
         return RecurringReminderCard(
-            id=reminder_id_for_day(action.id, day),
+            id=reminder_id,
             action_id=action.id,
+            context=self.context.action_context(action, reminder_id),
             text=(
                 action.settings.agreed_activity
                 if isinstance(action, ActivityAction)
