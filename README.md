@@ -363,6 +363,10 @@ and stable bullet `item_id` values. The immutable draft is atomically saved as
 `<uuid>.insights.json`. Repeating the same request returns the cached artifact without another model
 call. A schema-valid `insufficient_source` result is returned as HTTP `200`.
 
+New summaries are short enough to read in under a minute. They always use the same headings in the
+same order: Key takeaways, What you explored, What you agreed, Other points, and For next time. Empty
+sections are left out. Summaries saved before prompt `v0.13.0` keep their original text and headings.
+
 Important insight error responses:
 
 | Status | Meaning |
