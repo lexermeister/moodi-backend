@@ -3,8 +3,9 @@ from typing import Literal
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import Field, model_validator
+from pydantic import AwareDatetime, Field, model_validator
 
+from app.schemas.action_schedule import ActionSchedule
 from app.schemas.mood_preparation import (
     MAX_REFLECTION_QUESTIONS,
     MoodPreparation,
@@ -12,7 +13,12 @@ from app.schemas.mood_preparation import (
     MoodReflectionAnswer,
     MoodSummary,
 )
-from app.schemas.reminders import RecurringReminderRule, TodoReminder, TodoReminderRule
+from app.schemas.reminders import (
+    PublishedRecurringReminder,
+    RecurringReminderRule,
+    TodoReminder,
+    TodoReminderRule,
+)
 from app.schemas.session_insights import (
     ActivityMention,
     MoodMeasurement,
@@ -90,7 +96,11 @@ class RecordMoodActionSettings(StrictModel):
         return self
 
 
-class MoodAction(StrictModel):
+class ScheduledAction(StrictModel):
+    schedule: ActionSchedule | None = Field(default=None, exclude_if=lambda value: value is None)
+
+
+class MoodAction(ScheduledAction):
     id: UUID
     type: Literal["record_mood"]
     state: Literal["active", "paused", "superseded"]
@@ -130,7 +140,7 @@ class ActivityActionSettings(StrictModel):
         return self
 
 
-class ActivityAction(StrictModel):
+class ActivityAction(ScheduledAction):
     id: UUID
     type: Literal["do_enjoyable_or_meaningful_activity"]
     state: Literal["active", "paused", "superseded"]
@@ -147,6 +157,10 @@ class ActivityAction(StrictModel):
     created_at: datetime
     revision: int = Field(ge=1)
 
+    schedule_publication: PublishedRecurringReminder | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+
 
 class PracticeActionSettings(StrictModel):
     exact_task: str = Field(min_length=1, max_length=1000)
@@ -161,7 +175,7 @@ class PracticeActionSettings(StrictModel):
     reminder_time_zone: None = None
 
 
-class PracticeAction(StrictModel):
+class PracticeAction(ScheduledAction):
     id: UUID
     type: Literal["practise_relaxation_breathing"]
     state: Literal["active", "paused", "superseded"]
@@ -173,6 +187,10 @@ class PracticeAction(StrictModel):
     settings: PracticeActionSettings
     created_at: datetime
     revision: int = Field(ge=1)
+
+    schedule_publication: PublishedRecurringReminder | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 class TodoActionSettings(StrictModel):
@@ -192,7 +210,12 @@ class TodoDueDateRequest(StrictModel):
     expected_revision: int = Field(ge=1)
 
 
-class TodoAction(StrictModel):
+class TodoOccurrenceCompletion(StrictModel):
+    local_date: date
+    completed_at: AwareDatetime
+
+
+class TodoAction(ScheduledAction):
     id: UUID
     type: Literal["todo"]
     state: Literal["active"]
@@ -209,6 +232,12 @@ class TodoAction(StrictModel):
     created_at: datetime
     revision: int = Field(ge=1)
     completed_at: datetime | None = None
+    occurrence_completions: list[TodoOccurrenceCompletion] = Field(
+        default_factory=list, exclude_if=lambda value: not value
+    )
+    schedule_publication: PublishedRecurringReminder | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     reminder: TodoReminder | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
@@ -227,6 +256,7 @@ class MoodCandidateReviewRequest(StrictModel):
         | None
     ) = None
     reminder: TodoReminderRule | RecurringReminderRule | None = None
+    schedule: ActionSchedule | None = None
 
     @model_validator(mode="after")
     def validate_disposition(self) -> "MoodCandidateReviewRequest":
@@ -234,6 +264,8 @@ class MoodCandidateReviewRequest(StrictModel):
             raise ValueError("Activation requires reviewed settings")
         if self.disposition == "reject" and self.settings is not None:
             raise ValueError("Rejected candidates cannot include settings")
+        if self.schedule is not None and (self.disposition != "activate" or self.reminder):
+            raise ValueError("Supply one reviewed schedule when adding an action")
         if self.reminder is not None and not (
             isinstance(self.reminder, TodoReminderRule)
             and isinstance(self.settings, TodoActionSettings)

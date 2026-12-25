@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections import defaultdict
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from threading import Lock
@@ -14,6 +15,7 @@ from pydantic import ValidationError
 
 from app.core.logging import get_logger
 from app.schemas.actions import MoodEntry
+from app.schemas.pre_session_facts import IntervalFacts, RecordedOutcome
 from app.schemas.pre_session_insights import (
     BriefSection,
     BriefSectionKey,
@@ -23,9 +25,10 @@ from app.schemas.pre_session_insights import (
     PreSessionRequest,
     PreSessionReviewRequest,
 )
-from app.services.actions import ActionService
+from app.services.actions import ActionConflictError, ActionNotFoundError, ActionService
 from app.services.activity_attempts import ActivityAttemptService
 from app.services.practice_attempts import PracticeAttemptService
+from app.services.pre_session_facts import action_outcome, metric_series
 from app.services.recording_storage import RecordingStorage
 from app.services.session_insights_review import (
     InsightsReviewConflictError,
@@ -54,6 +57,13 @@ MOOD_FIELDS = {
     "actions_taken",
     "session_note",
 }
+
+
+@dataclass(frozen=True)
+class IntervalEvidence:
+    period: dict[str, str | None]
+    evidence: list[dict[str, object]]
+    facts: IntervalFacts
 
 
 class BriefChangedError(Exception):
@@ -98,9 +108,11 @@ class PreSessionInsightsService:
         self.include_demo = include_demo
         # A fixed number of locks also bounds memory for requests with different recordings.
         self.locks = [Lock() for _ in range(16)]
-        self.prompt = (
-            Path(__file__).resolve().parents[1] / "prompts" / "pre_session_insights_v1.txt"
-        ).read_text(encoding="utf-8")
+        prompts = Path(__file__).resolve().parents[1] / "prompts"
+        self.prompt = (prompts / "pre_session_insights_v3.txt").read_text(encoding="utf-8")
+        # Earlier prompts identify the saved briefs that can be carried forward.
+        self.previous_prompt = (prompts / "pre_session_insights_v2.txt").read_text(encoding="utf-8")
+        self.legacy_prompt = (prompts / "pre_session_insights_v1.txt").read_text(encoding="utf-8")
 
     def generate(
         self,
@@ -113,19 +125,19 @@ class PreSessionInsightsService:
         lock, path = self._cache_target(recording_id)
         at = now or datetime.now(UTC)
         with lock:
-            period, evidence = self._evidence(request, at)
-            key = self._fingerprint(period, evidence)
-            cached = self._read_cache(path, key)
+            interval = self._evidence(request, at)
+            key = self._fingerprint(interval)
+            cached = self._read_cache(path, interval, key)
             if cached is not None:
-                return self._public(period, cached, evidence)
+                return self._public(interval, cached)
 
-            focus = trace.brief(evidence, key) if trace and evidence else ""
-            generated = self._generate_brief(recording_id, period, evidence, request, at, focus)
-            if self._evidence(request, at) != (period, evidence):
+            focus = trace.brief(interval.evidence, key) if trace and interval.evidence else ""
+            generated = self._generate_brief(recording_id, interval, request, at, focus)
+            if self._evidence(request, at) != interval:
                 raise BriefChangedError
             cached = CachedPreSessionBrief(fingerprint=key, brief=generated)
             ActionService._atomic_write(path, cached.model_dump(mode="json"))
-            result = self._public(period, cached, evidence)
+            result = self._public(interval, cached)
             if trace:
                 trace.observe("brief_ready")
             return result
@@ -133,15 +145,15 @@ class PreSessionInsightsService:
     def load(self, request: PreSessionRequest) -> PreSessionBrief | None:
         lock, path = self._cache_target(request.recording_id)
         with lock:
-            period, evidence = self._evidence(request, datetime.now(UTC))
-            cached = self._read_cache(path, self._fingerprint(period, evidence))
-            return self._public(period, cached, evidence) if cached is not None else None
+            interval = self._evidence(request, datetime.now(UTC))
+            cached = self._read_cache(path, interval, self._fingerprint(interval))
+            return self._public(interval, cached) if cached is not None else None
 
     def save_review(self, request: PreSessionReviewRequest) -> PreSessionBrief:
         lock, path = self._cache_target(request.recording_id)
         with lock:
-            period, evidence = self._evidence(request, datetime.now(UTC))
-            cached = self._read_cache(path, self._fingerprint(period, evidence))
+            interval = self._evidence(request, datetime.now(UTC))
+            cached = self._read_cache(path, interval, self._fingerprint(interval))
             if cached is None or cached.fingerprint != request.brief_id:
                 raise BriefChangedError
             if cached.reviewed_sections != request.reviewed_sections:
@@ -154,38 +166,77 @@ class PreSessionInsightsService:
                     }
                 )
                 ActionService._atomic_write(path, cached.model_dump(mode="json"))
-            return self._public(period, cached, evidence)
+            return self._public(interval, cached)
 
     def _cache_target(self, recording_id: UUID | None) -> tuple[Lock, Path]:
         bucket = recording_id.int % len(self.locks) if recording_id else 0
         path = self.storage.directory / "actions" / "pre-session-insights"
         return self.locks[bucket], path / f"{recording_id or 'without-recording'}.json"
 
-    @staticmethod
-    def _read_cache(path: Path, fingerprint: str) -> CachedPreSessionBrief | None:
+    def _read_cache(
+        self, path: Path, interval: IntervalEvidence, fingerprint: str
+    ) -> CachedPreSessionBrief | None:
         try:
             cached = CachedPreSessionBrief.model_validate_json(path.read_bytes())
         except (FileNotFoundError, ValidationError):
             return None
-        return cached if cached.fingerprint == fingerprint else None
+        if cached.fingerprint == fingerprint:
+            return cached
+        # Earlier prompts did not check these notes for safety concerns.
+        if any(
+            item.get(field)
+            for item in interval.evidence
+            for field in ("how_it_went", "feelings_after", "notes")
+        ):
+            return None
+        # Preserve saved edits when the old brief covered exactly the same source evidence.
+        if cached.fingerprint == self._fingerprint(interval, self.previous_prompt):
+            return self._migrate_cache(path, cached, fingerprint)
+        # To-do completion is new evidence and requires a fresh narrative.
+        if any(item["kind"] == "todo_completion" for item in interval.evidence):
+            return None
+        period = interval.period
+        legacy_start = period["period_start"]
+        if period["session_date"] is not None:
+            legacy_start = min(period["session_date"], period["period_end"])
+        legacy_key = self._digest(
+            [
+                self.generator.model,
+                self.legacy_prompt,
+                period["session_date"],
+                legacy_start,
+                interval.evidence,
+            ]
+        )
+        if cached.fingerprint != legacy_key:
+            return None
+        return self._migrate_cache(path, cached, fingerprint)
+
+    @staticmethod
+    def _migrate_cache(
+        path: Path, cached: CachedPreSessionBrief, fingerprint: str
+    ) -> CachedPreSessionBrief:
+        migrated = cached.model_copy(update={"fingerprint": fingerprint})
+        ActionService._atomic_write(path, migrated.model_dump(mode="json"))
+        return migrated
 
     def _generate_brief(
         self,
         recording_id: UUID | None,
-        period: dict[str, str | None],
-        evidence: list[dict[str, object]],
+        interval: IntervalEvidence,
         request: PreSessionRequest,
         at: datetime,
         focus: str = "",
     ) -> GeneratedPreSessionBrief:
+        evidence = interval.evidence
         if not evidence:
             return GeneratedPreSessionBrief(sections=[])
-        input_data = {"period": period, "evidence": evidence}
+        input_data = {"period": interval.period, "evidence": evidence}
         try:
             generated = self.generator.generate(recording_id, self.prompt + focus, input_data)
             self._validate(generated, evidence)
         except BriefValidationError as error:
-            if self._evidence(request, at) != (period, evidence):
+            if self._evidence(request, at) != interval:
                 raise BriefChangedError from error
             logger.info(
                 "event=pre_session_validation_retry recording_id=%s reason=%s",
@@ -197,32 +248,40 @@ class PreSessionInsightsService:
             self._validate(generated, evidence)
         return generated
 
-    def _fingerprint(self, period: dict[str, str | None], evidence: list[dict[str, object]]) -> str:
-        content = json.dumps(
+    def _fingerprint(self, interval: IntervalEvidence, prompt: str | None = None) -> str:
+        return self._digest(
             [
                 self.generator.model,
-                self.prompt,
-                period["session_date"],
-                period["period_start"],
-                evidence,
-            ],
-            sort_keys=True,
-            ensure_ascii=False,
+                prompt or self.prompt,
+                interval.period["session_date"],
+                interval.period["period_start"],
+                interval.evidence,
+                interval.facts.model_dump(mode="json", exclude={"eligible_days"}),
+            ]
         )
+
+    @staticmethod
+    def _digest(contents: list) -> str:
+        content = json.dumps(contents, sort_keys=True, ensure_ascii=False)
         return hashlib.sha256(content.encode()).hexdigest()
 
-    def _evidence(
-        self, request: PreSessionRequest, at: datetime
-    ) -> tuple[dict[str, str | None], list[dict[str, object]]]:
+    def _evidence(self, request: PreSessionRequest, at: datetime) -> IntervalEvidence:
         zone = ZoneInfo(request.time_zone)
         end = at.astimezone(zone).date()
         started_at = request.session_started_at
         session_day = started_at.astimezone(zone).date() if started_at else None
         evidence: list[dict[str, object]] = []
+        confirmed_candidates = {}
+        draft = None
         agreement_ids: dict[str, list[str]] = defaultdict(list)
         if request.recording_id:
             self.storage.find(request.recording_id, include_demo=self.include_demo)
             draft = self.reviews.insights_service.load_completed(request.recording_id)
+            try:
+                _, plan = self.actions.load_confirmed_plan(request.recording_id)
+                confirmed_candidates = {action.id: candidate.id for candidate, action in plan}
+            except (ActionNotFoundError, ActionConflictError):
+                pass
             if draft and draft.session_date:
                 if draft.session_date != session_day:
                     started_at = None
@@ -259,34 +318,75 @@ class PreSessionInsightsService:
                             for candidate_id in bullets[item.item_id].candidate_ids:
                                 agreement_ids[candidate_id].append(source_id)
 
-        # Date-only reports on the session day cannot be placed before or after the session.
-        first_day = min(session_day or end - timedelta(days=13), end)
+        # Date-only events on the previous session day cannot be ordered.
+        partial_first_day = session_day is not None and session_day <= end and bool(started_at)
+        if session_day is None:
+            first_day = end - timedelta(days=13)
+        elif partial_first_day:
+            first_day = session_day
+        else:
+            first_day = session_day + timedelta(days=1) if session_day < end else end
+        eligible_days = (end - first_day).days + 1
+        if session_day is not None and (
+            session_day > end or (session_day == end and not started_at)
+        ):
+            eligible_days = 0
+        if started_at and started_at > at:
+            eligible_days = 0
+            partial_first_day = False
 
-        def in_interval(day: date) -> bool:
-            return first_day <= day <= end and (session_day is None or day > session_day)
+        def in_interval(day: date, timestamp: datetime | None = None) -> bool:
+            if not eligible_days or not first_day <= day <= end:
+                return False
+            if timestamp is not None and timestamp > at:
+                return False
+            if day != session_day:
+                return True
+            return bool(
+                started_at
+                and timestamp
+                and timestamp >= started_at
+                and timestamp.astimezone(zone).date() == day
+            )
 
         mood_entries: list[MoodEntry] = []
-        for action in self.actions.list_actions():
-            links = (
-                agreement_ids.get(action.candidate_id, [])
-                if action.recording_id == request.recording_id
-                else []
+        outcomes = []
+        for action in reversed(self.actions.list_actions()):
+            current_candidate = (
+                draft
+                and action.recording_id == request.recording_id
+                and action.transcript_version == draft.source_version
+                and action.state != "superseded"
             )
+            outcome = (
+                action_outcome(action)
+                if current_candidate or action.id in confirmed_candidates
+                else None
+            )
+            if outcome is not None:
+                outcomes.append(outcome)
+            candidate_id = confirmed_candidates.get(action.id)
+            if candidate_id is None and current_candidate:
+                candidate_id = action.candidate_id
+            links = agreement_ids.get(candidate_id, []) if candidate_id else []
             if action.type == "record_mood":
                 for entry in self.actions.list_entries(action.id, first_day, end):
                     values = entry.values
-                    same_day_after_session = (
-                        values.relevant_date == session_day
-                        and started_at is not None
-                        and values.entry_time >= started_at
-                    )
-                    if (
-                        entry.status != "confirmed"
-                        or values.entry_time > at
-                        or not (in_interval(values.relevant_date) or same_day_after_session)
-                    ):
+                    if not in_interval(values.relevant_date, values.entry_time):
+                        continue
+                    if entry.status != "confirmed":
+                        if (
+                            outcome
+                            and not entry.prepared_only
+                            and (values.mood_value is not None or values.mood_label is not None)
+                        ):
+                            outcome.in_progress = True
                         continue
                     mood_entries.append(entry)
+                    if outcome:
+                        outcome.records.append(
+                            RecordedOutcome(day=values.relevant_date, outcome="completed")
+                        )
                     evidence.append(
                         {
                             "id": f"mood:{entry.id}",
@@ -301,29 +401,38 @@ class PreSessionInsightsService:
                     )
             elif action.type == "practise_relaxation_breathing":
                 for attempt in self.practices.list_attempts(action.id):
-                    if attempt.status == "confirmed" and in_interval(attempt.relevant_date):
-                        evidence.append(
-                            {
-                                "id": f"practice:{attempt.id}",
-                                "kind": "practice",
-                                "date": attempt.relevant_date.isoformat(),
-                                "agreement_ids": links,
-                                "technique": action.settings.technique,
-                                **attempt.model_dump(
-                                    include={
-                                        "outcome",
-                                        "notes",
-                                        "tension_before",
-                                        "tension_after",
-                                        "before_rating_retrospective",
-                                    }
-                                ),
-                            }
+                    if not in_interval(attempt.relevant_date) or attempt.updated_at > at:
+                        continue
+                    if attempt.status != "confirmed":
+                        if outcome and (
+                            attempt.timer_elapsed_seconds or attempt.outcome is not None
+                        ):
+                            outcome.in_progress = True
+                        continue
+                    if outcome:
+                        outcome.records.append(
+                            RecordedOutcome(day=attempt.relevant_date, outcome=attempt.outcome)
                         )
+                    evidence.append(
+                        {
+                            "id": f"practice:{attempt.id}",
+                            "kind": "practice",
+                            "date": attempt.relevant_date.isoformat(),
+                            "agreement_ids": links,
+                            "technique": action.settings.technique,
+                            **attempt.model_dump(
+                                include={
+                                    "outcome",
+                                    "notes",
+                                    "tension_before",
+                                    "tension_after",
+                                    "before_rating_retrospective",
+                                }
+                            ),
+                        }
+                    )
             elif action.type == "do_enjoyable_or_meaningful_activity":
                 for attempt in self.activities.list_attempts(action.id):
-                    if attempt.status != "confirmed":
-                        continue
                     first_report = next(
                         (
                             version.saved_at
@@ -333,8 +442,20 @@ class PreSessionInsightsService:
                         attempt.updated_at,
                     )
                     day = attempt.relevant_date or first_report.astimezone(zone).date()
-                    if not in_interval(day):
+                    if not in_interval(day) or attempt.updated_at > at:
                         continue
+                    if attempt.status != "confirmed":
+                        if outcome and (attempt.planned_minutes or attempt.outcome is not None):
+                            outcome.in_progress = True
+                        continue
+                    if outcome:
+                        outcome.records.append(
+                            RecordedOutcome(
+                                day=day,
+                                outcome=attempt.outcome,
+                                reported_date_only=attempt.relevant_date is None,
+                            )
+                        )
                     evidence.append(
                         {
                             "id": f"activity:{attempt.id}",
@@ -348,21 +469,64 @@ class PreSessionInsightsService:
                             "feelings_after": attempt.feelings_after,
                         }
                     )
+            else:
+                completions = [
+                    (f"todo:{action.id}:{entry.local_date}", entry.local_date, entry.completed_at)
+                    for entry in action.occurrence_completions
+                ]
+                if action.completed_at and not any(
+                    entry.completed_at == action.completed_at
+                    for entry in action.occurrence_completions
+                ):
+                    completions.append(
+                        (
+                            f"todo:{action.id}",
+                            action.completed_at.astimezone(zone).date(),
+                            action.completed_at,
+                        )
+                    )
+                for completion_id, day, completed_at in completions:
+                    if in_interval(day, completed_at):
+                        if outcome:
+                            outcome.records.append(RecordedOutcome(day=day, outcome="completed"))
+                        evidence.append(
+                            {
+                                "id": completion_id,
+                                "kind": "todo_completion",
+                                "date": day.isoformat(),
+                                "agreement_ids": links,
+                                "task": action.settings.exact_task,
+                            }
+                        )
+        for outcome in outcomes:
+            outcome.records.sort(key=lambda item: (item.day, item.outcome, item.reported_date_only))
+        mood_entries.sort(key=lambda item: (item.values.entry_time, item.updated_at, str(item.id)))
         evidence.extend(self._mood_aggregates(mood_entries))
-        return {
-            "session_date": session_day.isoformat() if session_day else None,
-            "period_start": first_day.isoformat(),
-            "period_end": end.isoformat(),
-        }, sorted(evidence, key=lambda item: str(item["id"]))
+        return IntervalEvidence(
+            period={
+                "session_date": session_day.isoformat() if session_day else None,
+                "period_start": first_day.isoformat(),
+                "period_end": end.isoformat(),
+            },
+            evidence=sorted(evidence, key=lambda item: str(item["id"])),
+            facts=IntervalFacts(
+                time_zone=request.time_zone,
+                eligible_days=eligible_days,
+                partial_first_day=partial_first_day,
+                metrics=metric_series(
+                    (entry.values.relevant_date, entry.values.model_dump(include=MOOD_FIELDS))
+                    for entry in mood_entries
+                ),
+                actions=outcomes,
+            ),
+        )
 
     @staticmethod
     def _mood_aggregates(entries: list[MoodEntry]) -> list[dict[str, object]]:
         by_scale: dict[str, dict[date, MoodEntry]] = defaultdict(dict)
-        for entry in sorted(
-            entries, key=lambda item: (item.values.entry_time, item.updated_at, str(item.id))
-        ):
+        for entry in entries:
             if entry.values.scale_id and entry.values.mood_value is not None:
-                by_scale[entry.values.scale_id][entry.values.day_key] = entry
+                by_scale[entry.values.scale_id][entry.values.relevant_date] = entry
         return [
             {
                 "id": f"mood_summary:{scale}",
@@ -424,10 +588,12 @@ class PreSessionInsightsService:
                 "check_in",
                 "activity",
                 "practice",
+                "todo_completion",
             }:
                 raise BriefValidationError(
                     "missing_interval_evidence",
-                    "Cite at least one check-in, activity, or practice in since_last_session, "
+                    "Cite a check-in, activity, practice, or to-do completion "
+                    "in since_last_session, "
                     "or omit that section.",
                 )
             if section.key == "mood" and not cited & {
@@ -449,10 +615,10 @@ class PreSessionInsightsService:
 
     @staticmethod
     def _public(
-        period: dict[str, str | None],
+        interval: IntervalEvidence,
         cached: CachedPreSessionBrief,
-        evidence: list[dict[str, object]],
     ) -> PreSessionBrief:
+        period, evidence = interval.period, interval.evidence
         has_interval_records = any(item["kind"] != "reviewed_recap" for item in evidence)
         generated = {}
         for section in cached.brief.sections:
@@ -482,6 +648,7 @@ class PreSessionInsightsService:
                 **period,
                 "sections": sections,
                 "has_interval_records": has_interval_records,
+                "facts": interval.facts,
                 "brief_id": cached.fingerprint,
                 "revision": cached.revision,
                 "reviewed_sections": cached.reviewed_sections,

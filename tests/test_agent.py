@@ -283,9 +283,9 @@ def test_flag_off_does_not_register_agent(tmp_path):
 
 def mock_check_in_models(fake):
     from app.schemas.mood_preparation import (
+        GeneratedMoodOpening,
         GeneratedMoodReflection,
         GeneratedMoodSummary,
-        MoodOpening,
     )
     from tests.test_mood_reflection import ReflectionClient
 
@@ -293,7 +293,11 @@ def mock_check_in_models(fake):
     original = fake.responses.parse
 
     def dispatch(**kwargs):
-        if kwargs["text_format"] in (MoodOpening, GeneratedMoodReflection, GeneratedMoodSummary):
+        if kwargs["text_format"] in (
+            GeneratedMoodOpening,
+            GeneratedMoodReflection,
+            GeneratedMoodSummary,
+        ):
             return mood.responses.parse(**kwargs)
         return original(**kwargs)
 

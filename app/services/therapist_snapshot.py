@@ -6,6 +6,7 @@ from uuid import UUID
 
 from starlette.datastructures import State
 
+from app.schemas.action_schedule import ActionSchedule
 from app.schemas.actions import Action, ActivityAction, MoodAction, PracticeAction, TodoAction
 from app.schemas.session_insights import (
     ActionCandidate,
@@ -162,6 +163,11 @@ def _shared_action(candidate: ActionCandidate, action: Action) -> SharedAction:
         if settings.configuration.scale:
             scale = settings.configuration.scale
             details["Scale"] = f"0 ({scale.minimum_label}) to 10 ({scale.maximum_label})"
+        if action.schedule:
+            details.update(_schedule_details(action.schedule))
+            if action.schedule.date is None:
+                details["Schedule"] = "Record when you want to"
+            return _action("Record mood", settings.exact_task, details)
         if settings.duration_kind == "unscheduled":
             details["Schedule"] = "Record when you want to"
         elif settings.preferred_check_in_time:
@@ -197,8 +203,14 @@ def _shared_action(candidate: ActionCandidate, action: Action) -> SharedAction:
             settings.agreed_activity or "Do an enjoyable activity",
             settings.exact_task,
             {
-                "Frequency": settings.frequency,
-                "When": settings.timing,
+                **(
+                    _schedule_details(action.schedule)
+                    if action.schedule
+                    else {
+                        "Frequency": settings.frequency,
+                        "When": settings.timing,
+                    }
+                ),
                 "Reference period": settings.reference_period,
                 "Reminder": (
                     f"{settings.reminder_time} ({settings.reminder_time_zone})"
@@ -235,8 +247,14 @@ def _shared_action(candidate: ActionCandidate, action: Action) -> SharedAction:
                 else None,
                 "Repetitions": settings.repetitions,
                 "Limits": settings.limits,
-                "Frequency": settings.frequency,
-                "When": settings.timing,
+                **(
+                    _schedule_details(action.schedule)
+                    if action.schedule
+                    else {
+                        "Frequency": settings.frequency,
+                        "When": settings.timing,
+                    }
+                ),
                 "Resource": settings.resource_url,
             },
         )
@@ -248,10 +266,25 @@ def _shared_action(candidate: ActionCandidate, action: Action) -> SharedAction:
         return _action(
             action.title or "To-do",
             action.settings.exact_task,
-            {"Agreed timing": action.agreed_timing, "Due date": action.settings.due_date},
+            _schedule_details(action.schedule)
+            if action.schedule
+            else {"Agreed timing": action.agreed_timing, "Due date": action.settings.due_date},
         )
 
     raise ShareBlocked("actions")
+
+
+def _schedule_details(schedule: ActionSchedule) -> dict:
+    frequencies = {"daily": "Daily", "weekdays": "Weekdays", "weekly": "Weekly"}
+    frequency = frequencies.get(schedule.repeat)
+    if schedule.repeat == "weekly" and schedule.date:
+        frequency = f"Weekly on {WEEKDAYS[schedule.date.weekday()]}"
+    return {
+        "Starts" if schedule.repeat else "Date": schedule.date,
+        "Time": f"{schedule.time} ({schedule.time_zone})" if schedule.time else None,
+        "Frequency": frequency,
+        "Ends": schedule.end_date,
+    }
 
 
 def _require_original(settings: StrictModel, candidate: ActionCandidate, *fields: str) -> None:

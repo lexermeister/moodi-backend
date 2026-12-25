@@ -225,7 +225,7 @@ def test_mocked_provider_practice_survives_generation_and_cache(recordings_dir: 
             ).prompt_version
             == "v0.6.4"
         )
-        assert client.post(path, json={}).json()["prompt_version"] == "v0.11.0"
+        assert client.post(path, json={}).json()["prompt_version"] == "v0.13.0"
 
 
 def test_failed_durable_write_preserves_previous_draft(tmp_path, monkeypatch):

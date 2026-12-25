@@ -85,7 +85,7 @@ class ReminderWindow:
 
 @dataclass(frozen=True)
 class ReminderSchedule:
-    cadence: Literal["daily", "weekdays", "weekly"]
+    cadence: Literal["daily", "weekdays", "weekly", "once"]
     weekday: int | None
     clock_time: str
     zone: ZoneInfo

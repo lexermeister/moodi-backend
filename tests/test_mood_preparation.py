@@ -8,8 +8,9 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from app.schemas.mood_preparation import MoodOpening, MoodQuestion
+from app.schemas.mood_preparation import GeneratedMoodOpening, MoodOpening, MoodQuestion
 from app.services import actions as actions_module
+from app.services.mood_preparation import SUPPORT_MESSAGES
 from tests.test_actions import generate_candidate
 from tests.test_mood_setup import setup_request
 from tests.test_session_insights import FakeOpenAIClient, configured_client
@@ -36,13 +37,14 @@ class MoodClient(FakeOpenAIClient):
         self.opening_calls = []
         self.contexts = []
         self.opening = None
+        self.support = None
         self.failure = False
         self.started = Event()
         self.release = None
         original = self.responses.parse
 
         def parse(**kwargs):
-            if kwargs["text_format"] is not MoodOpening:
+            if kwargs["text_format"] is not GeneratedMoodOpening:
                 return original(**kwargs)
             self.opening_calls.append(kwargs)
             context = json.loads(kwargs["input"][1]["content"])
@@ -63,7 +65,8 @@ class MoodClient(FakeOpenAIClient):
                     for target in context["question_targets"]
                 ],
             )
-            return SimpleNamespace(output_parsed=opening, _request_id="mood-request-id")
+            generated = GeneratedMoodOpening(**opening.model_dump(), support=self.support)
+            return SimpleNamespace(output_parsed=generated, _request_id="mood-request-id")
 
         self.responses.parse = parse
 
@@ -658,7 +661,7 @@ def test_validation_failure_is_corrected_once_and_diagnostics_survive_success(re
 
     def parse(**kwargs):
         result = original(**kwargs)
-        if kwargs["text_format"] is MoodOpening and len(fake.opening_calls) == 1:
+        if kwargs["text_format"] is GeneratedMoodOpening and len(fake.opening_calls) == 1:
             result.output_parsed.questions[1].source_ids = ["unknown"]
         return result
 
@@ -679,6 +682,38 @@ def test_validation_failure_is_corrected_once_and_diagnostics_survive_success(re
         assert prepared["revision"] == entry["revision"]
         assert client.post(f"{path}/prepare", json={"retry": True}).json() == prepared
         assert len(fake.opening_calls) == 2
+
+
+@pytest.mark.parametrize("support", ["self_harm", "urgent_self_harm", "medication_change"])
+@pytest.mark.parametrize("adaptive", [True, False])
+def test_opening_after_a_disclosure_uses_the_fixed_support_message(
+    recordings_dir, support, adaptive
+):
+    fake = MoodClient()
+    fake.support = support
+    # The model's own wording, citations and questions are not used, even if they are invalid.
+    fake.opening = MoodOpening(
+        introduction="You will be fine. Try calling 12345.",
+        reflection_prompt="Why did you do that?",
+        source_ids=["unknown"],
+    )
+    with configured_client(recordings_dir, fake) as client:
+        action, _, _ = setup(client)
+        base = f"/actions/{action['id']}/entries"
+        entry = client.post(
+            f"{base}/today", json={"time_zone": "Europe/Belgrade", "adaptive": adaptive}
+        ).json()
+        preparation = client.post(f"{base}/{entry['id']}/prepare").json()["ai_preparation"]
+
+    assert preparation["status"] == "ready"
+    assert preparation["opening"] == {
+        "introduction": SUPPORT_MESSAGES[support],
+        "reflection_prompt": None,
+        "source_ids": [],
+        "questions": [],
+    }
+    assert preparation["sources"] == []
+    assert len(fake.opening_calls) == 1
 
 
 def test_brief_prioritizes_activity_occurrence_then_previous_mood_then_recent_activity(

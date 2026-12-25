@@ -21,6 +21,7 @@ from app.api import (
     mood_reminders,
     practice_attempts,
     pre_session_insights,
+    pre_session_shares,
     private_history,
     recordings,
     reminders,
@@ -41,6 +42,7 @@ from app.services.mood_preparation import MoodPreparationService
 from app.services.mood_reminders import MoodReminderService
 from app.services.practice_attempts import PracticeAttemptService
 from app.services.pre_session_insights import PreSessionInsightsService
+from app.services.pre_session_shares import PreSessionShares
 from app.services.private_accounts import MARKER, PrivateAccounts, reject_private_storage
 from app.services.private_history import PrivateHistory
 from app.services.push_reminders import PushReminders
@@ -274,6 +276,7 @@ def create_app(
             application.state.workspace_registry = registry
             if application_settings.therapist_review_enabled:
                 application.state.therapist_reviews = TherapistReviews(registry)
+                application.state.pre_session_shares = PreSessionShares(registry)
             stop = asyncio.Event()
             worker = asyncio.create_task(
                 registry.watch(stop, application_settings.mood_reminders_enabled)
@@ -377,7 +380,7 @@ def create_app(
             response = await call_next(request)
             if request.url.path.startswith("/api/"):
                 response.headers["Cache-Control"] = "no-store"
-            if request.url.path.startswith("/therapist-review"):
+            if request.url.path.startswith(("/therapist-review", "/pre-session-report")):
                 for name, value in therapist_reviews.security_headers.items():
                     response.headers[name] = value
             return response
@@ -387,7 +390,9 @@ def create_app(
         routes.include_router(demo_transcripts.router)
         if application_settings.therapist_review_enabled:
             routes.include_router(therapist_reviews.patient_router)
+            routes.include_router(pre_session_shares.patient_router)
             application.include_router(therapist_reviews.reviewer_router)
+            application.include_router(pre_session_shares.public_router)
         application.include_router(workspace_sessions.router, prefix="/api")
         application.include_router(
             routes, prefix="/api", dependencies=[Depends(workspace_sessions.use_workspace)]

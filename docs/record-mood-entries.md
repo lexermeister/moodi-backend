@@ -186,10 +186,13 @@ submitted questions and answers in order. The model receives the conversation af
 each substantive reply. When the person names a new event whose effect is still
 unclear, Moodi asks one gentle question about how it felt. If they have already
 explained the impact or want to stop, Moodi closes. It may offer a session note when
-the person has shared a detail worth carrying forward. Clear stop requests, common vague replies, and
-exact repeats close without a model request. One question is the default and five is
+the person has shared a detail worth carrying forward. Clear stop requests and common vague replies
+close without a model request. An exact repeat is still checked for safety, then closes. If the same
+words already received a support message, Moodi shows that message again. One question is the default and five is
 the ceiling, with the rating question outside that limit. The person can go to review
 at any time. A generation failure offers retry or review while retaining the conversation.
+In openings, reflections and recaps, the model only decides whether a self-harm or medication
+message applies. The words come from `SUPPORT_MESSAGES` in `app/services/mood_preparation.py`.
 A session note is carried into Journey when the user marks it and confirms the
 entry. AI proposals and in-progress edits are distinct from the marked note.
 

@@ -17,6 +17,7 @@ from app.schemas.session_insights import (
     EnjoyableActivityCandidate,
     InsightBullet,
     InsightFact,
+    InsightReviewFlag,
     InsightSection,
     MoodScaleDefinition,
     RecordMoodCandidate,
@@ -257,7 +258,7 @@ def test_insights_are_structured_saved_and_cached(
     assert payload["recording_id"] == recording["id"]
     assert payload["draft_id"].startswith("sha256:")
     assert payload["source_version"].startswith("sha256:")
-    assert payload["prompt_version"] == "v0.11.0"
+    assert payload["prompt_version"] == "v0.13.0"
     assert payload["model"] == "gpt-6-luna"
     assert payload["result"]["status"] == "draft"
     assert payload["result"]["sections"][0]["heading"] == "Today's focus"
@@ -306,6 +307,12 @@ def test_invalid_evidence_is_regenerated_once(
     assert response.status_code == 200
     assert fake_openai.responses.insights_call_count == 2
     assert response.json()["result"]["facts"][0]["source_ids"] == ["S2"]
+    first, second = insights_requests(fake_openai)
+    assert second[1] == first[1]  # The source data never changes between attempts.
+    assert second[0]["content"].startswith(first[0]["content"])
+    correction = second[0]["content"].removeprefix(first[0]["content"])
+    assert "F1" in correction and "source_ids" in correction
+    assert "S999" not in correction  # Invalid model output is not echoed back.
 
 
 def test_saved_review_gains_mood_suggestion_without_regeneration(
@@ -335,6 +342,156 @@ def test_saved_review_gains_mood_suggestion_without_regeneration(
     assert fake_openai.responses.insights_call_count == 1
 
 
+def test_new_summary_leads_with_takeaways_under_the_same_headings(
+    recordings_dir: Path,
+) -> None:
+    fake_openai = FakeOpenAIClient()
+    parse = fake_openai.responses.parse
+
+    def parse_with_mixed_layout(**kwargs: Any) -> Any:
+        response = parse(**kwargs)
+        if isinstance(response.output_parsed, SessionInsightsResult):
+            written = [
+                ("next_time", "Before we meet again"),
+                ("agreements", "Decisions and agreed next steps"),
+                ("explored_practised", "What you practised"),
+                ("additional_topics", "Other points worth keeping"),
+                ("key_takeaways", "What changed and what got in the way"),
+            ]
+            response.output_parsed.sections = [
+                InsightSection(
+                    key=key,
+                    heading=heading,
+                    bullets=[InsightBullet(text=key, fact_ids=[], candidate_ids=[], module=None)],
+                )
+                for key, heading in written
+            ]
+        return response
+
+    fake_openai.responses.parse = parse_with_mixed_layout
+    with configured_client(recordings_dir, fake_openai) as client:
+        recording = upload_recording(client)
+        assert client.post(f"/recordings/{recording['id']}/transcription").status_code == 200
+        response = client.post(f"/recordings/{recording['id']}/insights", json={})
+
+    assert response.status_code == 200, response.text
+    sections = response.json()["result"]["sections"]
+    assert [(item["heading"], item["bullets"][0]["text"]) for item in sections] == [
+        ("Key takeaways", "key_takeaways"),
+        ("What you explored", "explored_practised"),
+        ("What you agreed", "agreements"),
+        ("Other points", "additional_topics"),
+        ("For next time", "next_time"),
+    ]
+    assert [item["bullets"][0]["item_id"] for item in sections] == ["B1", "B2", "B3", "B4", "B5"]
+
+
+def test_empty_section_is_dropped_without_asking_again(recordings_dir: Path) -> None:
+    fake_openai = FakeOpenAIClient()
+    parse = fake_openai.responses.parse
+
+    def parse_with_empty_section(**kwargs: Any) -> Any:
+        response = parse(**kwargs)
+        if isinstance(response.output_parsed, SessionInsightsResult):
+            response.output_parsed.sections.append(
+                InsightSection(key="additional_topics", heading="Other points", bullets=[])
+            )
+        return response
+
+    fake_openai.responses.parse = parse_with_empty_section
+    with configured_client(recordings_dir, fake_openai) as client:
+        recording = upload_recording(client)
+        assert client.post(f"/recordings/{recording['id']}/transcription").status_code == 200
+        response = client.post(f"/recordings/{recording['id']}/insights", json={})
+
+    assert response.status_code == 200, response.text
+    assert [item["key"] for item in response.json()["result"]["sections"]] == ["today_focus"]
+    assert fake_openai.responses.insights_call_count == 1
+
+
+def test_sensitive_topic_from_a_past_session_is_recorded_without_a_safety_flag(
+    recordings_dir: Path,
+) -> None:
+    fake_openai = FakeOpenAIClient()
+    parse = fake_openai.responses.parse
+
+    def parse_with_safety_flag(**kwargs: Any) -> Any:
+        response = parse(**kwargs)
+        result = response.output_parsed
+        if isinstance(result, SessionInsightsResult):
+            result.review_flags = [
+                InsightReviewFlag(
+                    code=code, detail="Private concern", source_ids=["S2"], candidate_ids=[]
+                )
+                for code in ("safety_sensitive_content", "unclear_speaker")
+            ]
+        return response
+
+    fake_openai.responses.parse = parse_with_safety_flag
+    with configured_client(recordings_dir, fake_openai) as client:
+        recording = upload_recording(client)
+        assert client.post(f"/recordings/{recording['id']}/transcription").status_code == 200
+        response = client.post(f"/recordings/{recording['id']}/insights", json={})
+
+    assert response.status_code == 200, response.text
+    result = response.json()["result"]
+    assert [flag["code"] for flag in result["review_flags"]] == ["unclear_speaker"]
+    assert result["sections"][0]["bullets"]
+    assert fake_openai.responses.insights_call_count == 1
+
+
+def test_summary_saved_before_the_short_layout_is_kept_as_it_was(
+    insights_client: TestClient,
+    fake_openai: FakeOpenAIClient,
+) -> None:
+    recording = upload_recording(insights_client)
+    assert insights_client.post(f"/recordings/{recording['id']}/transcription").status_code == 200
+    endpoint = f"/recordings/{recording['id']}/insights"
+    assert insights_client.post(endpoint, json={}).status_code == 200
+
+    service = insights_client.app.state.session_insights_service
+    completed = service.load_completed(UUID(recording["id"]))
+    call = fake_openai.responses.calls[-1]
+    input_data = json.loads(call["input"][1]["content"].split("\n", 1)[1])
+    fingerprint = service._request_fingerprint(input_data, prompt_version="v0.12.0")
+    [section] = completed.result.sections
+    result = completed.result.model_copy(
+        update={
+            "sections": [
+                section.model_copy(update={"key": "agreements", "heading": "What was agreed"}),
+                section.model_copy(update={"key": "key_takeaways", "heading": "What changed"}),
+            ],
+            "review_flags": [
+                InsightReviewFlag(
+                    code="safety_sensitive_content",
+                    detail="Private concern",
+                    source_ids=["S2"],
+                    candidate_ids=[],
+                )
+            ],
+        }
+    )
+    service._save(
+        replace(
+            completed,
+            prompt_version="v0.12.0",
+            request_fingerprint=fingerprint,
+            draft_id=service._draft_id(fingerprint, result),
+            result=result,
+        )
+    )
+
+    payload = insights_client.post(endpoint, json={}).json()
+
+    assert payload["prompt_version"] == "v0.12.0"
+    assert [item["heading"] for item in payload["result"]["sections"]] == [
+        "What was agreed",
+        "What changed",
+    ]
+    assert payload["result"]["review_flags"] == []
+    assert fake_openai.responses.insights_call_count == 1
+
+
 def test_stale_prompt_cache_is_regenerated(
     insights_client: TestClient,
     recordings_dir: Path,
@@ -354,7 +511,7 @@ def test_stale_prompt_cache_is_regenerated(
     regenerated = insights_client.post(endpoint, json={})
 
     assert regenerated.status_code == 200
-    assert regenerated.json()["prompt_version"] == "v0.11.0"
+    assert regenerated.json()["prompt_version"] == "v0.13.0"
     assert fake_openai.responses.insights_call_count == 2
 
 
@@ -402,6 +559,14 @@ def test_inexact_candidate_excerpt_is_rejected(
     assert fake_openai.responses.insights_call_count == 2
 
 
+def insights_requests(fake: FakeOpenAIClient) -> list[list[dict[str, str]]]:
+    return [
+        call["input"]
+        for call in fake.responses.calls
+        if call["text_format"] is SessionInsightsResult
+    ]
+
+
 def test_malformed_provider_json_is_retried_once(recordings_dir: Path) -> None:
     fake_openai = FakeOpenAIClient(invalid_json_first=True)
     with configured_client(recordings_dir, fake_openai) as client:
@@ -411,6 +576,9 @@ def test_malformed_provider_json_is_retried_once(recordings_dir: Path) -> None:
 
     assert response.status_code == 200
     assert fake_openai.responses.insights_call_count == 2
+    first, second = insights_requests(fake_openai)
+    assert second[1] == first[1]
+    assert "response schema" in second[0]["content"].removeprefix(first[0]["content"])
 
 
 def test_provider_failure_does_not_expose_details(
