@@ -279,3 +279,182 @@ def test_flag_off_does_not_register_agent(tmp_path):
         open_workspace(client)
         assert client.post("/api/demo/session").json()["agent_inspector"] is False
         assert client.post(RUNS, json={}).status_code == 404
+
+
+def mock_check_in_models(fake):
+    from app.schemas.mood_preparation import (
+        GeneratedMoodReflection,
+        GeneratedMoodSummary,
+        MoodOpening,
+    )
+    from tests.test_mood_reflection import ReflectionClient
+
+    mood = ReflectionClient()
+    original = fake.responses.parse
+
+    def dispatch(**kwargs):
+        if kwargs["text_format"] in (MoodOpening, GeneratedMoodReflection, GeneratedMoodSummary):
+            return mood.responses.parse(**kwargs)
+        return original(**kwargs)
+
+    fake.responses.parse = dispatch
+    return mood
+
+
+def open_check_in(client, fake):
+    target, result = sample(client)
+    action = review(client, target, result)["action"]
+    base = f"/api/actions/{action['id']}/entries"
+    entry = client.post(
+        base + "/today", json={"time_zone": "Europe/Belgrade", "adaptive": True}
+    ).json()
+    mood = mock_check_in_models(fake)
+    path = f"{base}/{entry['id']}"
+    inspector = f"/api/demo/agent/check-ins/{action['id']}/{entry['id']}"
+    return target, action, entry, path, inspector, mood
+
+
+def test_check_in_and_brief_share_only_verified_results(guest):
+    from tests.test_mood_reflection import answer, reflect, save
+
+    client, fake, _ = guest
+    target, action, entry, path, inspector, mood = open_check_in(client, fake)
+    client.headers["X-Moodi-Agent"] = "1"
+    fake.choices = ["read_check_ins", "open_today"]
+    assert client.get(inspector).json() is None
+    opened = client.post(path + "/prepare").json()
+    assert opened["ai_preparation"]["status"] == "ready"
+    first = client.get(inspector).json()
+    assert first["goal"] == "record_mood" and first["status"] == "waiting_for_user", first
+    assert first["events"][-1]["outcome"] == "rating_pending"
+    assert fake.facts[-1]["observations"]["read_check_ins"]["count"] == 0
+    assert client.post(path + "/prepare").json() == opened
+    assert client.get(inspector).json() == first
+    entry = save(
+        client,
+        path,
+        entry,
+        mood_value=4,
+        scale_id=action["settings"]["configuration"]["scale"]["id"],
+        current_step="reflection",
+    )
+    asked = reflect(client, path, entry)
+    assert client.get(inspector).json()["events"][-1]["outcome"] == "reply_pending"
+    mood.reply_kind = "note"
+    answered = answer(
+        client, path, asked, "I stepped outside after calls and came back a little more alert."
+    )
+    finished = reflect(client, path, answered)
+    snap = client.get(inspector).json()
+    assert snap["events"][-1]["outcome"] == "note_pending", snap
+    assert snap["status"] == "waiting_for_user"
+    note = "Private session topic"
+    reviewed = save(client, path, finished, session_note=note, current_step="review")
+    summary = client.post(
+        path + "/summary", json={"expected_revision": reviewed["revision"]}
+    ).json()
+    assert summary["ai_summary"]["status"] == "ready"
+    assert client.get(inspector).json()["events"][-1]["outcome"] == "check_in_pending"
+    payload = {
+        "values": reviewed["values"],
+        "expected_revision": reviewed["revision"],
+        "idempotency_key": "demo-1",
+    }
+    assert client.post(path + "/confirm", json=payload).status_code == 200
+    saved = client.get(inspector).json()
+    assert saved["status"] == "completed"
+    assert saved["events"][-1]["outcome"] == "note_saved"
+    assert saved["run_id"] == first["run_id"]
+    assert "stepped outside" not in json.dumps(saved)
+    assert note not in json.dumps(saved)
+    fake.choices = ["assess_patterns", "find_topics", "brief_topics"]
+    request = {"recording_id": target["recording_id"], "time_zone": "Europe/Belgrade"}
+    response = client.post("/api/pre-session-insights", json=request)
+    assert response.status_code == 200, response.text
+    url = "/api/demo/agent/briefs/" + target["recording_id"]
+    brief = client.get(url, params={"brief_id": response.json()["brief_id"]}).json()
+    assert brief["goal"] == "prepare_session" and brief["status"] == "completed", brief
+    assert client.get(url + "?brief_id=old").json() is None
+    assert brief["events"][-1]["outcome"] == "brief_ready"
+    replan = next(e for e in brief["events"] if e["kind"] == "replan")
+    assert brief["events"][replan["based_on"] - 1]["outcome"] == "limited_ratings"
+    assert "brief_patterns" not in fake.facts[-1]["allowed"]
+    assert "priority in carry_forward" in fake.prompts[-1]
+    assert note not in json.dumps([fake.facts, brief])
+    assert client.post("/api/pre-session-insights", json=request).json() == response.json()
+    assert client.get(url).json() == brief
+
+
+@pytest.mark.parametrize("opt_in", [True, False])
+def test_check_in_planner_failure_or_opt_out_keeps_normal_opening(guest, opt_in):
+    client, fake, _ = guest
+    _, _, _, path, inspector, mood = open_check_in(client, fake)
+    fake.choices = [RuntimeError("private provider text")]
+    if opt_in:
+        client.headers["X-Moodi-Agent"] = "1"
+    assert client.post(path + "/prepare").json()["ai_preparation"]["status"] == "ready"
+    assert len(mood.opening_calls) == 1
+    snapshot = client.get(inspector).json()
+    if opt_in:
+        assert snapshot["status"] == "stopped"
+        assert "private provider" not in json.dumps(snapshot)
+    else:
+        assert snapshot is None and not fake.facts
+
+
+def test_competing_turns_cannot_overwrite_confirmation_or_cross_guests(guest):
+    from uuid import UUID
+
+    from app.services.agent_goals import GoalTrace, check_in_target
+
+    client, fake, runner = guest
+    target, action, entry, path, inspector, _ = open_check_in(client, fake)
+    client.headers["X-Moodi-Agent"] = "1"
+    scoped = check_in_target(runner, UUID(action["id"]), UUID(entry["id"]))
+    slow = GoalTrace(runner, scoped)
+    assert slow.begin()
+    slow.call("open_today")
+    response = client.post(
+        path + "/confirm",
+        json={
+            "values": entry["values"]
+            | {"mood_value": 5, "scale_id": action["settings"]["configuration"]["scale"]["id"]},
+            "expected_revision": entry["revision"],
+            "idempotency_key": "concurrent-1",
+        },
+    )
+    assert response.status_code == 200, response.text
+    saved = client.get(inspector).json()
+    assert saved["events"][-1]["outcome"] == "entry_saved"
+    assert saved["events"][-2]["state"] == "abandoned"
+    slow.observe("opening_ready", wait="rating_pending")
+    assert client.get(inspector).json() == saved
+    with closing(TestClient(client.app, base_url=ORIGIN, headers={"Origin": ORIGIN})) as second:
+        open_workspace(second)
+        assert second.get(inspector).status_code == 404
+        assert second.get("/api/demo/agent/briefs/" + target["recording_id"]).status_code == 404
+        assert second.get(RUNS + "/" + saved["run_id"]).status_code == 404
+
+
+def test_brief_compares_distinct_days_only_within_a_scale(guest):
+    from app.schemas.agent import BriefTarget
+    from app.services.agent_goals import GoalTrace
+
+    client, fake, runner = guest
+    target, _ = sample(client)
+    trace = GoalTrace(runner, BriefTarget(recording_id=target["recording_id"]))
+    observations = [
+        {"kind": "calculated_mood", "days_with_ratings": 2},
+        {"kind": "calculated_mood", "days_with_ratings": 1},
+    ]
+    fake.choices = ["assess_patterns", "brief_experiences"]
+    assert "Do not infer a mood trend" in trace.brief(observations, "sparse")
+    assert "brief_patterns" not in fake.facts[-1]["allowed"]
+    trace.observe("brief_ready")
+    assert trace.snapshot().events[-3].kind == "replan"
+    observations[0]["days_with_ratings"] = 3
+    fake.choices = ["assess_patterns", "brief_patterns"]
+    assert "same scale" in trace.brief(observations, "comparable")
+    trace.observe("brief_ready")
+    assert trace.snapshot("sparse") is None
+    assert trace.snapshot("comparable").events[-3].kind == "decision"

@@ -941,11 +941,29 @@ and repeat the sample to see how Moodi handles a match. A second tab in the
 same profile can watch the run. If a decision changes during planning, the
 inspector marks the stale step with a dash and shows the revised plan.
 
-The planner sees status codes and counts. Each choice is checked against the
-current guest's saved data. Only three read tools are available. Each pass allows
-four decisions, three calls and 20 seconds. While paused, the server checks
-saved reviews without calling the model. The inspector cannot write to a plan.
-Reloading resumes the same draft. A process interruption allows a fresh pass.
+The desktop inspector follows three goals in the same guest workspace.
+
+- **Review session actions** starts when the sample draft is ready. This pass allows
+  four decisions, three read calls and 20 seconds. While paused, the server checks
+  saved reviews without calling the model. Reloading resumes the same draft.
+- **Record mood** starts from **Moodi → Record mood** after adding the action.
+  Set a rating, choose Continue and reply or skip. The planner checks prior entries
+  and chooses an opening. The existing reflection model decides whether to ask a
+  question, offer a note or finish. The inspector waits for the normal confirmation
+  before reporting a saved check-in or note.
+- **Prepare for next session** starts from **Journey → Next session**. Save a date
+  and time, then choose **Prepare for session → Generate insights**. The planner
+  checks available evidence and chooses a focus for the existing validated brief.
+  Fewer than three distinct rated days on the same scale rules out the comparison
+  option for this demo. Three days permit comparison and do not establish a trend.
+  A cached brief reuses its matching trace without another generation.
+
+The last two goals run inside the ordinary guest requests with `X-Moodi-Agent: 1`.
+Each planning pass has a 12-second budget and at most one read per evidence tool.
+The planner sees counts and status codes. The existing generators still use the
+underlying evidence. If planning fails, generation continues with its usual prompt.
+The read-only inspector polls `/api/demo/agent/check-ins/{action_id}/{entry_id}`
+or `/api/demo/agent/briefs/{recording_id}`. Neither trace contains patient text.
 Use one server process. The guest workspace owns and expires the run files.
 To disable the feature, unset the server flag and restart. Native, private and
 uploaded sessions are excluded.
@@ -953,9 +971,10 @@ uploaded sessions are excluded.
 For a browser check with mocked OpenAI responses, use an export built above
 and run `MOODI_REVIEW_AGENT=1 uv run python -m tests.web_review ../moodi-mobile/apps/mobile/dist`.
 Chrome and Playwright must be available to the mobile check script. This
-exercises ordinary review, a concurrent Skip in another tab, and reload.
+exercises ordinary review, a concurrent Skip in another tab, reload, mood
+confirmation and a change of focus when the brief has one rated day.
 
-For an optional paid live planner rehearsal, run
+For an optional paid live session-review planner rehearsal, run
 `uv run python -m scripts.evaluate_session_agent`. It creates temporary fictional
 workspaces with fixture insights, reviews prior actions through the normal API
 and reports the choices and timings for new, matching, incompatible and interrupted

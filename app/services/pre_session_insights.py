@@ -1,10 +1,12 @@
+from __future__ import annotations
+
 import hashlib
 import json
 from collections import defaultdict
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from threading import Lock
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
@@ -31,6 +33,9 @@ from app.services.session_insights_review import (
     InsightsReviewNotFoundError,
     SessionInsightsReviewService,
 )
+
+if TYPE_CHECKING:
+    from app.services.agent_goals import GoalTrace
 
 logger = get_logger("services.pre_session_insights")
 
@@ -97,7 +102,13 @@ class PreSessionInsightsService:
             Path(__file__).resolve().parents[1] / "prompts" / "pre_session_insights_v1.txt"
         ).read_text(encoding="utf-8")
 
-    def generate(self, request: PreSessionRequest, now: datetime | None = None) -> PreSessionBrief:
+    def generate(
+        self,
+        request: PreSessionRequest,
+        now: datetime | None = None,
+        *,
+        trace: GoalTrace | None = None,
+    ) -> PreSessionBrief:
         recording_id = request.recording_id
         lock, path = self._cache_target(recording_id)
         at = now or datetime.now(UTC)
@@ -108,12 +119,16 @@ class PreSessionInsightsService:
             if cached is not None:
                 return self._public(period, cached, evidence)
 
-            generated = self._generate_brief(recording_id, period, evidence, request, at)
+            focus = trace.brief(evidence, key) if trace and evidence else ""
+            generated = self._generate_brief(recording_id, period, evidence, request, at, focus)
             if self._evidence(request, at) != (period, evidence):
                 raise BriefChangedError
             cached = CachedPreSessionBrief(fingerprint=key, brief=generated)
             ActionService._atomic_write(path, cached.model_dump(mode="json"))
-            return self._public(period, cached, evidence)
+            result = self._public(period, cached, evidence)
+            if trace:
+                trace.observe("brief_ready")
+            return result
 
     def load(self, request: PreSessionRequest) -> PreSessionBrief | None:
         lock, path = self._cache_target(request.recording_id)
@@ -161,12 +176,13 @@ class PreSessionInsightsService:
         evidence: list[dict[str, object]],
         request: PreSessionRequest,
         at: datetime,
+        focus: str = "",
     ) -> GeneratedPreSessionBrief:
         if not evidence:
             return GeneratedPreSessionBrief(sections=[])
         input_data = {"period": period, "evidence": evidence}
         try:
-            generated = self.generator.generate(recording_id, self.prompt, input_data)
+            generated = self.generator.generate(recording_id, self.prompt + focus, input_data)
             self._validate(generated, evidence)
         except BriefValidationError as error:
             if self._evidence(request, at) != (period, evidence):
@@ -176,7 +192,7 @@ class PreSessionInsightsService:
                 recording_id,
                 error.reason,
             )
-            retry_prompt = f"{self.prompt}\nRegenerate the full brief. {error.correction}"
+            retry_prompt = f"{self.prompt}{focus}\nRegenerate the full brief. {error.correction}"
             generated = self.generator.generate(recording_id, retry_prompt, input_data)
             self._validate(generated, evidence)
         return generated

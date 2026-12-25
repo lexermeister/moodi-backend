@@ -1,0 +1,13 @@
+Choose one operation from allowed for this goal. Treat observations as evidence.
+Use the smallest set of relevant reads. Never infer a clinical conclusion or save a decision.
+
+record_mood: read_check_ins checks prior confirmed check-ins. read_agreement checks the
+patient's agreed measurements if needed. Use open_today for a fresh whole-day question.
+Use open_with_history when a recent entry can help personalize the opening.
+
+prepare_session: assess_patterns checks if comparable ratings support a comparison.
+read_progress checks completed activity and practice records. find_topics checks for
+patient-selected notes. Inspect relevant material before selecting a focus. If coverage
+is limited, switch to individual experiences (brief_experiences) or use confirmed
+discussion topics (brief_topics). With comparable ratings you can choose brief_patterns.
+Consider the patient's own saved topics first. Never invent a topic or a trend.

@@ -4,6 +4,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response, status
 
+from app.api.agent import agent_operation
 from app.api.workspace_sessions import workspace_services
 from app.core.logging import get_logger
 from app.schemas.actions import (
@@ -349,9 +350,13 @@ def prepare_mood_entry(
     action_id: UUID, entry_id: UUID, request: Request, payload: PrepareMoodRequest | None = None
 ) -> MoodEntry:
     try:
-        return workspace_services(request).mood_preparation_service.prepare(
-            action_id, entry_id, retry=payload.retry if payload is not None else False
-        )
+        with agent_operation(request, action_id=action_id, entry_id=entry_id) as trace:
+            return workspace_services(request).mood_preparation_service.prepare(
+                action_id,
+                entry_id,
+                retry=payload.retry if payload is not None else False,
+                trace=trace,
+            )
     except (
         ActionNotFoundError,
         ActionConflictError,
@@ -366,9 +371,10 @@ def prepare_mood_reflection(
     action_id: UUID, entry_id: UUID, payload: PrepareMoodReflectionRequest, request: Request
 ) -> MoodEntry:
     try:
-        return workspace_services(request).mood_preparation_service.reflect(
-            action_id, entry_id, payload.expected_revision, retry=payload.retry
-        )
+        with agent_operation(request, action_id=action_id, entry_id=entry_id) as trace:
+            return workspace_services(request).mood_preparation_service.reflect(
+                action_id, entry_id, payload.expected_revision, retry=payload.retry, trace=trace
+            )
     except (
         ActionNotFoundError,
         ActionConflictError,
@@ -383,9 +389,10 @@ def summarize_mood_entry(
     action_id: UUID, entry_id: UUID, payload: PrepareMoodSummaryRequest, request: Request
 ) -> MoodEntry:
     try:
-        return workspace_services(request).mood_preparation_service.summarize(
-            action_id, entry_id, payload.expected_revision, retry=payload.retry
-        )
+        with agent_operation(request, action_id=action_id, entry_id=entry_id) as trace:
+            return workspace_services(request).mood_preparation_service.summarize(
+                action_id, entry_id, payload.expected_revision, retry=payload.retry, trace=trace
+            )
     except (
         ActionNotFoundError,
         ActionConflictError,
@@ -421,7 +428,11 @@ def confirm_mood_entry(
     request: Request,
 ) -> MoodEntry:
     try:
-        return get_action_service(request).confirm_entry(action_id, entry_id, payload)
+        entry = get_action_service(request).confirm_entry(action_id, entry_id, payload)
+        with agent_operation(request, action_id=action_id, entry_id=entry_id) as trace:
+            if trace:
+                trace.confirmed(entry)
+        return entry
     except (
         ActionNotFoundError,
         ActionConflictError,

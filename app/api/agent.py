@@ -4,8 +4,9 @@ from uuid import UUID
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
 
 from app.api.workspace_sessions import registry, workspace_services
-from app.schemas.agent import AgentSnapshot, ReviewTarget
-from app.services.actions import ActionError
+from app.schemas.agent import AgentSnapshot, BriefTarget, ReviewTarget
+from app.services.actions import ActionError, ActionNotFoundError
+from app.services.agent_goals import GoalTrace, check_in_target
 from app.services.agent_tools import StaleDraft
 from app.services.session_insights_review import InsightsReviewError
 from app.services.workspaces import WorkspaceRegistry
@@ -17,7 +18,7 @@ router = APIRouter(prefix="/demo/agent", include_in_schema=False)
 def run_errors():
     try:
         yield
-    except FileNotFoundError as error:
+    except (FileNotFoundError, ActionNotFoundError) as error:
         raise HTTPException(404, "Demo run unavailable") from error
     except StaleDraft as error:
         raise HTTPException(409, "Session changed") from error
@@ -50,3 +51,41 @@ def get_run(run_id: UUID, request: Request) -> AgentSnapshot:
 def recheck_run(run_id: UUID, request: Request) -> AgentSnapshot:
     with run_errors():
         return workspace_services(request).agent_runner.get(run_id, recheck=True)
+
+
+@router.get("/check-ins/{action_id}/{entry_id}")
+def check_in_trace(action_id: UUID, entry_id: UUID, request: Request) -> AgentSnapshot | None:
+    with run_errors():
+        runner = workspace_services(request).agent_runner
+        return GoalTrace(runner, check_in_target(runner, action_id, entry_id)).snapshot()
+
+
+@router.get("/briefs/{recording_id}")
+def brief_trace(
+    recording_id: UUID, request: Request, brief_id: str | None = None
+) -> AgentSnapshot | None:
+    with run_errors():
+        runner = workspace_services(request).agent_runner
+        trace = GoalTrace(runner, BriefTarget(recording_id=recording_id))
+        return trace.snapshot(brief_id)
+
+
+@contextmanager
+def agent_operation(request: Request, *, recording_id=None, action_id=None, entry_id=None):
+    """Opt in only for desktop guest requests with a verified fictional source."""
+    trace = None
+    runner = getattr(workspace_services(request), "agent_runner", None)
+    if runner and request.headers.get("X-Moodi-Agent") == "1":
+        try:
+            if action_id and entry_id:
+                trace = GoalTrace(runner, check_in_target(runner, action_id, entry_id))
+            elif recording_id:
+                trace = GoalTrace(runner, BriefTarget(recording_id=recording_id))
+        except (ActionError, OSError, ValueError):
+            pass
+    try:
+        yield trace
+    except Exception:
+        if trace:
+            trace.stop()
+        raise

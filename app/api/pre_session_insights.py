@@ -5,6 +5,7 @@ from typing import Annotated
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import ValidationError
 
+from app.api.agent import agent_operation
 from app.api.workspace_sessions import workspace_services
 from app.core.logging import get_logger
 from app.schemas.pre_session_insights import (
@@ -78,8 +79,13 @@ def generate_brief(
 ) -> PreSessionBrief:
     started_at = monotonic()
     try:
-        with _handle_record_errors(payload):
-            brief = workspace_services(request).pre_session_insights_service.generate(payload)
+        with (
+            _handle_record_errors(payload),
+            agent_operation(request, recording_id=payload.recording_id) as trace,
+        ):
+            brief = workspace_services(request).pre_session_insights_service.generate(
+                payload, trace=trace
+            )
     except InsightsNotConfiguredError as error:
         raise HTTPException(503, "Pre-session insights are unavailable right now.") from error
     except InsightsProviderError as error:

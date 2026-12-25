@@ -363,12 +363,17 @@ class OpenAIReviewPlanner(_OpenAIInsightsClient):
         encoding="utf-8"
     )
 
+    continuity_prompt = (
+        Path(__file__).parents[1] / "prompts" / "continuity_agent_v1.txt"
+    ).read_text(encoding="utf-8")
+
     def decide(self, facts: dict, timeout: float) -> AgentDecision:
+        prompt = self.prompt if facts["goal"] == "review_session" else self.continuity_prompt
         response = self._get_client().responses.parse(
             model=self.model,
             reasoning={"effort": self.reasoning_effort},
             input=[
-                {"role": "system", "content": self.prompt},
+                {"role": "system", "content": prompt},
                 {"role": "user", "content": json.dumps(facts)},
             ],
             text_format=AgentDecision,

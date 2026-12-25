@@ -1,7 +1,10 @@
+from __future__ import annotations
+
 import hashlib
 import re
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
+from typing import TYPE_CHECKING
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
@@ -22,6 +25,9 @@ from app.services.activity_attempts import ActivityAttemptService
 from app.services.practice_attempts import PracticeAttemptService
 from app.services.session_insights_review import InsightsReviewError, SessionInsightsReviewService
 from app.services.transcription import MoodPreparationProviderError, OpenAIMoodPreparationGenerator
+
+if TYPE_CHECKING:
+    from app.services.agent_goals import GoalTrace
 
 logger = get_logger("services.mood_preparation")
 DATE_TOKEN = re.compile(r"\{\{[dD]ate:(\d{4}-\d{2}-\d{2})\}\}")
@@ -108,7 +114,14 @@ class MoodPreparationService:
         self.reflection_prompt = (prompts / "mood_reflection_v3.txt").read_text(encoding="utf-8")
         self.summary_prompt = (prompts / "mood_summary_v1.txt").read_text(encoding="utf-8")
 
-    def prepare(self, action_id: UUID, entry_id: UUID, *, retry: bool = False) -> MoodEntry:
+    def prepare(
+        self,
+        action_id: UUID,
+        entry_id: UUID,
+        *,
+        retry: bool = False,
+        trace: GoalTrace | None = None,
+    ) -> MoodEntry:
         entry, claimed = self.actions.claim_preparation(
             action_id, entry_id, self.generator.model, retry=retry
         )
@@ -120,6 +133,7 @@ class MoodPreparationService:
         assert isinstance(action, MoodAction)
         stage = "context"
         try:
+            focus = trace.opening(entry) if trace else ""
             context, references = self.context(action, entry)
             for attempt in range(2):
                 stage = "provider"
@@ -127,7 +141,7 @@ class MoodPreparationService:
                     update={"provider_attempts": preparation.provider_attempts + 1}
                 )
                 prompt = self.adaptive_prompt if entry.adaptive else self.prompt
-                opening = self.generator.generate(action.recording_id, prompt, context)
+                opening = self.generator.generate(action.recording_id, prompt + focus, context)
                 stage = "validation"
                 try:
                     opening = self.normalize_dates(opening, context["current_local_date"])
@@ -210,10 +224,22 @@ class MoodPreparationService:
                     or preparation.last_validation_reason,
                 }
             )
-        return self.actions.finish_preparation(action_id, entry_id, preparation)
+        saved = self.actions.finish_preparation(action_id, entry_id, preparation)
+        if trace:
+            if saved.ai_preparation == preparation and preparation.status == "ready":
+                trace.observe("opening_ready", wait="rating_pending")
+            else:
+                trace.stop()
+        return saved
 
     def reflect(
-        self, action_id: UUID, entry_id: UUID, expected_revision: int, *, retry: bool
+        self,
+        action_id: UUID,
+        entry_id: UUID,
+        expected_revision: int,
+        *,
+        retry: bool,
+        trace: GoalTrace | None = None,
     ) -> MoodEntry:
         entry, claimed = self.actions.claim_reflection(
             action_id, entry_id, self.generator.model, expected_revision, retry=retry
@@ -223,6 +249,8 @@ class MoodPreparationService:
         reflection = entry.ai_reflection
         assert reflection is not None
         answers = entry.values.reflection_answers
+        if trace:
+            trace.begin(received="reply_received" if answers else "rating_received")
         if answers:
             latest = reflection_words(answers[-1].answer)
             if latest in CLOSING_REPLIES or any(
@@ -234,7 +262,7 @@ class MoodPreparationService:
                         "reply": MoodReflectionReply(kind="finish", text=None, source_ids=[]),
                     }
                 )
-                return self.actions.finish_reflection(action_id, entry_id, closed)
+                return self._save_reply(action_id, entry_id, closed, trace, rule=True)
         action = self.actions.load_action(action_id)
         assert isinstance(action, MoodAction)
         reason = "context_error"
@@ -319,10 +347,36 @@ class MoodPreparationService:
                 type(error).__name__,
             )
             reflection = reflection.model_copy(update={"status": "unavailable"})
-        return self.actions.finish_reflection(action_id, entry_id, reflection)
+        return self._save_reply(action_id, entry_id, reflection, trace)
+
+    def _save_reply(self, action_id, entry_id, reflection, trace, *, rule=False):
+        # The existing reflection model chooses the next conversational turn. Only
+        # publish the validated action and the result of its revision-checked save.
+        if trace and reflection.reply:
+            choice, result, pause = {
+                "question": ("ask_question", "question_ready", "reply_pending"),
+                "note": ("suggest_note", "note_proposed", "note_pending"),
+                "finish": ("end_reflection", "reflection_done", "check_in_pending"),
+            }[reflection.reply.kind]
+            trace.call(choice, system=rule)
+        saved = self.actions.finish_reflection(action_id, entry_id, reflection)
+        if trace:
+            if not reflection.reply:
+                trace.stop()
+            elif saved.ai_reflection != reflection:
+                trace.stop("superseded")
+            else:
+                trace.observe(result, wait=pause)
+        return saved
 
     def summarize(
-        self, action_id: UUID, entry_id: UUID, expected_revision: int, *, retry: bool
+        self,
+        action_id: UUID,
+        entry_id: UUID,
+        expected_revision: int,
+        *,
+        retry: bool,
+        trace: GoalTrace | None = None,
     ) -> MoodEntry:
         entry, claimed = self.actions.claim_summary(
             action_id, entry_id, expected_revision, retry=retry
@@ -331,6 +385,8 @@ class MoodPreparationService:
             return entry
         summary = entry.ai_summary
         assert summary is not None
+        if trace and trace.begin():
+            trace.call("summarize_entry", system=True)
         recording_id = self.actions.load_action(action_id).recording_id
         try:
             generated = self.generator.generate_mood_summary(
@@ -351,7 +407,13 @@ class MoodPreparationService:
                 error.reason,
             )
             summary = summary.model_copy(update={"status": "unavailable"})
-        return self.actions.finish_summary(action_id, entry_id, summary)
+        saved = self.actions.finish_summary(action_id, entry_id, summary)
+        if trace:
+            if saved.ai_summary == summary and summary.status == "ready":
+                trace.observe("summary_ready", wait="check_in_pending")
+            else:
+                trace.stop()
+        return saved
 
     @classmethod
     def validate_reflection(

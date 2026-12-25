@@ -23,10 +23,19 @@ def make_review_site(
     root: Path, dist: Path, port: int, *, therapist_review: bool = False, agent: bool = False
 ):
     if agent:
-        from tests.test_agent import PlannerFixture
+        from tests.test_agent import PlannerFixture, mock_check_in_models
 
         provider = PlannerFixture()
         provider.choices = ["resolve_actions", "review_setup"] * 2 + ["read_review_state", "finish"]
+        provider.choices += [
+            "resolve_actions",
+            "review_setup",
+            "read_check_ins",
+            "open_today",
+            "assess_patterns",
+            "brief_experiences",
+        ]
+        mock_check_in_models(provider)
         # Pause only the second guest's proposal while the other tab saves Skip.
         confirmed = Event()
         parse = provider.responses.parse

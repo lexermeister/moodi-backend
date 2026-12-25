@@ -6,7 +6,15 @@ from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 from pydantic import BaseModel
 
 from app.core.logging import get_logger
-from app.schemas.agent import AgentEvent, AgentSnapshot, Choice, Outcome, ReviewTarget
+from app.schemas.agent import (
+    AgentEvent,
+    AgentSnapshot,
+    BriefTarget,
+    CheckInTarget,
+    Choice,
+    Outcome,
+    ReviewTarget,
+)
 from app.services.actions import ActionService
 from app.services.agent_tools import ReviewState, ReviewTools, Schedule, StaleDraft
 from app.services.transcription import OpenAIReviewPlanner
@@ -23,9 +31,10 @@ HANDOFF = {
 
 class StoredRun(BaseModel):
     owner: UUID
-    target: ReviewTarget
+    target: ReviewTarget | CheckInTarget | BriefTarget
     snapshot: AgentSnapshot
     expected_schedule: Schedule | None = None
+    brief_id: str | None = None
 
     def event(self, kind, turn: int, **kwargs) -> AgentEvent:
         events = self.snapshot.events
@@ -96,7 +105,11 @@ class AgentRunner:
         with self.lock:
             run = self._read(run_id)
             snap = run.snapshot
-            if recheck and snap.status == "waiting_for_user":
+            if (
+                recheck
+                and isinstance(run.target, ReviewTarget)
+                and snap.status == "waiting_for_user"
+            ):
                 try:
                     state = self.tools.state(run.target)
                 except StaleDraft:
@@ -122,7 +135,7 @@ class AgentRunner:
     def execute(self, run_id: UUID):
         with self.lock:
             run = self._read(run_id)
-        if run.snapshot.status != "running":
+        if not isinstance(run.target, ReviewTarget) or run.snapshot.status != "running":
             return
         try:
             self._plan(run)
