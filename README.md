@@ -106,6 +106,7 @@ cp .env.example .env
 | `OPENAI_INSIGHTS_MODEL` | `gpt-6-luna` | Model that produces structured session insights. |
 | `OPENAI_MOOD_PREPARATION_MODEL` | `gpt-6-luna` | Model that prepares saved contextual Record Mood openings. |
 | `MOOD_REMINDERS_ENABLED` | `false` | Runs the Record mood scheduler and enables the Today reminder feed. |
+| `CONTEXTUAL_REMINDERS_ENABLED` | `false` | Adds a short AI-written reason to activity, practice, To-do and session reminders. Neutral wording is shown when off. |
 | `MOOD_REMINDER_TEST_TOKEN` | none | Server-only bearer token for the optional standalone backend's Run reminder now endpoint. |
 | `OPENAI_INSIGHTS_REASONING_EFFORT` | `none` | Reasoning effort for session insights; `none` favors low latency. |
 | `PORT` | `8000` in Docker | HTTP port used by the container. Hosting platforms can override it. |
