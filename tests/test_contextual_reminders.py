@@ -492,7 +492,10 @@ def test_unreadable_context_never_blocks_the_feed(recordings_dir):
         assert moodi.card()["context"] == ACTION_CONTEXT
 
 
-def test_push_and_logs_never_carry_the_reason(recordings_dir, caplog):
+@pytest.mark.parametrize(
+    ("kind", "title"), [("activity", "Moodi"), ("practice", "Moodi"), ("todo", "Email manager")]
+)
+def test_push_and_logs_never_carry_the_reason(recordings_dir, caplog, kind, title):
     caplog.set_level(logging.DEBUG)
     pushes = []
 
@@ -500,7 +503,7 @@ def test_push_and_logs_never_carry_the_reason(recordings_dir, caplog):
         pushes.append(request.content.decode())
         return httpx.Response(200, json={"data": {"status": "ok", "id": "ticket"}})
 
-    with planned(recordings_dir, "activity") as moodi:
+    with planned(recordings_dir, kind) as moodi:
         moodi.services.push_reminders.provider = ExpoPush(
             None, transport=httpx.MockTransport(provider)
         )
@@ -510,11 +513,21 @@ def test_push_and_logs_never_carry_the_reason(recordings_dir, caplog):
         moodi.tick(minutes=1)
         moodi.tick(seconds=15)
         assert len(pushes) == 2
-        for payload in map(json.loads, pushes):
-            assert payload["title"] == "Moodi"
+        payloads = [json.loads(push) for push in pushes]
+        # A To-do shows its saved name. Nothing else about an action or session leaves Moodi.
+        assert sorted(payload["title"] for payload in payloads) == sorted(["Moodi", title])
+        for payload in payloads:
             assert payload["body"] == "You have a reminder in Moodi."
             assert payload["data"].keys() == {"reminderId"}
-    for private in ("walk", "space that", "went", "on your mind"):
+    for private in (
+        "walk",
+        "space that",
+        "settle",
+        "email manager",
+        "evenings",
+        "went",
+        "on your mind",
+    ):
         assert private not in caplog.text.casefold()
 
 

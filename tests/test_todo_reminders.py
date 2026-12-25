@@ -105,7 +105,7 @@ def test_confirmed_todo_reminder_uses_shared_scheduler_and_workspace_preferences
         assert pushes == [
             {
                 "to": token,
-                "title": "Moodi",
+                "title": "Book a work check-in",
                 "body": "You have a reminder in Moodi.",
                 "data": {"reminderId": first["id"]},
                 "expiration": int(datetime.fromisoformat(item["card"]["expires_at"]).timestamp()),
