@@ -23,15 +23,14 @@ class ExpoPush:
         )
         self.transport = transport
 
-    def send(
-        self, token: str, reminder_id: UUID, expires_at: int, *, title: str = "Moodi"
-    ) -> PushResult:
+    def send(self, token: str, reminder_id: UUID, expires_at: int) -> PushResult:
         try:
             response = self._post(
                 "send",
                 {
                     "to": token,
-                    "title": title,
+                    # Lock screens are visible to other people. Never add action or session text.
+                    "title": "Moodi",
                     "body": "You have a reminder in Moodi.",
                     "data": {"reminderId": str(reminder_id)},
                     "expiration": expires_at,

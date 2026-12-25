@@ -10,7 +10,6 @@ from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
 from app.core.logging import get_logger
-from app.schemas.reminders import TodoReminderCard
 from app.services.actions import ActionStorageError, ActionValidationError
 from app.services.expo_push import ExpoPush
 from app.services.mood_reminders import MoodReminderService
@@ -42,7 +41,6 @@ class PushOccurrence:
     id: UUID
     published_at: datetime
     expires_at: datetime
-    title: str | None = None
 
 
 class PushReminders:
@@ -183,12 +181,7 @@ class PushReminders:
             cards.append(session)
         for card in cards:
             if card.published_at:
-                yield PushOccurrence(
-                    card.id,
-                    card.published_at,
-                    card.expires_at,
-                    title=card.title if isinstance(card, TodoReminderCard) else None,
-                )
+                yield PushOccurrence(card.id, card.published_at, card.expires_at)
 
     def tick(self) -> None:
         if not self.enabled or not self.database.is_file():
@@ -241,26 +234,17 @@ class PushReminders:
         if not claimed:
             return
         # The user can complete or reschedule the occurrence between publication and delivery.
-        ready = None
-        if self.now() < deadline:
-            ready = next(
-                (
-                    candidate
-                    for candidate in self._ready()
-                    if candidate.id == item.id and candidate.published_at == item.published_at
-                ),
-                None,
-            )
-        if ready is None:
+        if self.now() >= deadline or not any(
+            candidate.id == item.id and candidate.published_at == item.published_at
+            for candidate in self._ready()
+        ):
             with self._db() as db:
                 db.execute(
                     "DELETE FROM deliveries WHERE installation = ? AND reminder = ? AND owner = ?",
                     key,
                 )
             return
-        result = self.provider.send(
-            device["token"], item.id, int(item.expires_at.timestamp()), title=ready.title or "Moodi"
-        )
+        result = self.provider.send(device["token"], item.id, int(item.expires_at.timestamp()))
         delay = RECEIPT_DELAY if result.ticket else timedelta(seconds=30 * claimed["attempts"])
         next_at = now + delay
         status = (
