@@ -257,7 +257,7 @@ def test_insights_are_structured_saved_and_cached(
     assert payload["recording_id"] == recording["id"]
     assert payload["draft_id"].startswith("sha256:")
     assert payload["source_version"].startswith("sha256:")
-    assert payload["prompt_version"] == "v0.11.0"
+    assert payload["prompt_version"] == "v0.12.0"
     assert payload["model"] == "gpt-6-luna"
     assert payload["result"]["status"] == "draft"
     assert payload["result"]["sections"][0]["heading"] == "Today's focus"
@@ -306,6 +306,12 @@ def test_invalid_evidence_is_regenerated_once(
     assert response.status_code == 200
     assert fake_openai.responses.insights_call_count == 2
     assert response.json()["result"]["facts"][0]["source_ids"] == ["S2"]
+    first, second = insights_requests(fake_openai)
+    assert second[1] == first[1]  # The source data never changes between attempts.
+    assert second[0]["content"].startswith(first[0]["content"])
+    correction = second[0]["content"].removeprefix(first[0]["content"])
+    assert "F1" in correction and "source_ids" in correction
+    assert "S999" not in correction  # Invalid model output is not echoed back.
 
 
 def test_saved_review_gains_mood_suggestion_without_regeneration(
@@ -354,7 +360,7 @@ def test_stale_prompt_cache_is_regenerated(
     regenerated = insights_client.post(endpoint, json={})
 
     assert regenerated.status_code == 200
-    assert regenerated.json()["prompt_version"] == "v0.11.0"
+    assert regenerated.json()["prompt_version"] == "v0.12.0"
     assert fake_openai.responses.insights_call_count == 2
 
 
@@ -402,6 +408,14 @@ def test_inexact_candidate_excerpt_is_rejected(
     assert fake_openai.responses.insights_call_count == 2
 
 
+def insights_requests(fake: FakeOpenAIClient) -> list[list[dict[str, str]]]:
+    return [
+        call["input"]
+        for call in fake.responses.calls
+        if call["text_format"] is SessionInsightsResult
+    ]
+
+
 def test_malformed_provider_json_is_retried_once(recordings_dir: Path) -> None:
     fake_openai = FakeOpenAIClient(invalid_json_first=True)
     with configured_client(recordings_dir, fake_openai) as client:
@@ -411,6 +425,9 @@ def test_malformed_provider_json_is_retried_once(recordings_dir: Path) -> None:
 
     assert response.status_code == 200
     assert fake_openai.responses.insights_call_count == 2
+    first, second = insights_requests(fake_openai)
+    assert second[1] == first[1]
+    assert "response schema" in second[0]["content"].removeprefix(first[0]["content"])
 
 
 def test_provider_failure_does_not_expose_details(

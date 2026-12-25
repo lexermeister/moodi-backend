@@ -5,7 +5,12 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.schemas.mood_preparation import GeneratedMoodReflection, GeneratedMoodSummary
+from app.schemas.mood_preparation import (
+    GeneratedMoodOpening,
+    GeneratedMoodReflection,
+    GeneratedMoodSummary,
+)
+from app.services.mood_preparation import SUPPORT_MESSAGES
 from tests.test_actions import generate_candidate
 from tests.test_mood_preparation import MoodClient, open_today
 from tests.test_mood_setup import setup_request
@@ -17,6 +22,7 @@ class ReflectionClient(MoodClient):
         super().__init__()
         self.reflection_calls = []
         self.summary_inputs = []
+        self.summary = {"text": "Going outside after the calls helped you feel more at ease."}
         self.context = []
         self.waiting = Event()
         self.release_reflection = None
@@ -33,11 +39,7 @@ class ReflectionClient(MoodClient):
         def parse(**kwargs):
             if kwargs["text_format"] is GeneratedMoodSummary:
                 self.summary_inputs.append(json.loads(kwargs["input"][1]["content"]))
-                return SimpleNamespace(
-                    output_parsed=GeneratedMoodSummary(
-                        text="Going outside after the calls helped you feel more at ease."
-                    )
-                )
+                return SimpleNamespace(output_parsed=GeneratedMoodSummary(**self.summary))
             if kwargs["text_format"] is not GeneratedMoodReflection:
                 return original(**kwargs)
             self.reflection_calls.append(kwargs)
@@ -539,7 +541,7 @@ def test_repeated_information_closes_even_when_the_model_tries_to_ask(recordings
         assert second["ai_reflection"]["reply"]["kind"] == "question"
         repeated = answer(client, path, second, "A QUIET WALK HELPED AFTER WORK!")
         assert reflect(client, path, repeated)["ai_reflection"]["reply"]["kind"] == "finish"
-        assert len(fake.reflection_calls) == 2
+        assert len(fake.reflection_calls) == 3
 
 
 def test_follow_up_cannot_reuse_an_excerpt_from_an_earlier_answer(recordings_dir):
@@ -700,6 +702,98 @@ def test_urgent_support_still_displays_at_the_reflection_question_limit(recordin
     assert reply["kind"] == "question"
     assert "Call emergency services now (UAE ambulance: 998)" in reply["text"]
     assert "trusted friend or family member" in reply["text"]
+
+
+def test_repeated_disclosure_shows_the_same_support_again(recordings_dir):
+    fake = ReflectionClient()
+    with configured_client(recordings_dir, fake) as client:
+        path, entry = open_adaptive(client, action := setup(client))
+        first = reflect(client, path, ratings(client, path, entry, action))
+        fake.support = "self_harm"
+        disclosed = answer(client, path, first, "I want to hurt myself.")
+        supported = reflect(client, path, disclosed)
+        # The provider being down must not cost someone the support they were just shown.
+        fake.fail_once = True
+        repeated = answer(client, path, supported, "I want to hurt myself")
+        reply = reflect(client, path, repeated)["ai_reflection"]["reply"]
+
+    assert reply["kind"] == "question"
+    assert reply["text"] == supported["ai_reflection"]["reply"]["text"]
+    assert "998" in reply["text"]
+
+
+def test_repeat_after_a_missed_disclosure_is_still_checked_for_safety(recordings_dir):
+    fake = ReflectionClient()
+    with configured_client(recordings_dir, fake) as client:
+        path, entry = open_adaptive(client, action := setup(client))
+        first = reflect(client, path, ratings(client, path, entry, action))
+        missed = reflect(client, path, answer(client, path, first, "I want to hurt myself."))
+        assert "998" not in missed["ai_reflection"]["reply"]["text"]
+        fake.support = "self_harm"
+        repeated = answer(client, path, missed, "I want to hurt myself.")
+        reply = reflect(client, path, repeated)["ai_reflection"]["reply"]
+
+    assert reply["kind"] == "question"
+    assert "998" in reply["text"]
+
+
+@pytest.mark.parametrize(
+    "generated", [GeneratedMoodReflection, GeneratedMoodSummary, GeneratedMoodOpening]
+)
+def test_safety_is_decided_before_any_visible_text(generated):
+    # Structured output is written in schema order.
+    assert next(iter(generated.model_json_schema()["properties"])) == "support"
+
+
+def summarize(client, context):
+    path, entry = open_adaptive(client, action := setup(client))
+    entry = ratings(client, path, entry, action)
+    entry = save(client, path, entry, context=context, current_step="review")
+    response = client.post(f"{path}/summary", json={"expected_revision": entry["revision"]})
+    assert response.status_code == 200, response.text
+    return response.json()["ai_summary"]
+
+
+@pytest.mark.parametrize("support", ["self_harm", "urgent_self_harm"])
+@pytest.mark.parametrize("model_text", [None, "You will be fine. Try calling 12345."])
+def test_recap_of_a_disclosure_is_the_fixed_support_message(recordings_dir, support, model_text):
+    fake = ReflectionClient()
+    fake.summary = {"support": support, "text": model_text}
+    with configured_client(recordings_dir, fake) as client:
+        summary = summarize(client, "I've been thinking about hurting myself.")
+
+    assert summary["status"] == "ready"
+    assert summary["text"] == SUPPORT_MESSAGES[support]
+
+
+@pytest.mark.parametrize(
+    ("recap", "kept"),
+    [
+        ("You slept badly and wondered about your tablets.", True),
+        ("You had a long day. " * 20, False),
+        ("On {{date:2026-11-29}} you slept badly.", False),
+        (None, False),
+    ],
+    ids=["recap", "too-long-to-combine", "unusable", "missing"],
+)
+def test_medication_question_always_ends_in_the_fixed_referral(recordings_dir, recap, kept):
+    fake = ReflectionClient()
+    fake.summary = {"support": "medication_change", "text": recap}
+    with configured_client(recordings_dir, fake) as client:
+        summary = summarize(client, "Can I stop taking my medication?")
+
+    referral = SUPPORT_MESSAGES["medication_change"]
+    assert summary["status"] == "ready"
+    assert summary["text"] == (f"{recap} {referral}" if kept else referral)
+
+
+def test_recap_without_text_or_support_is_unavailable(recordings_dir):
+    fake = ReflectionClient()
+    fake.summary = {"text": None}
+    with configured_client(recordings_dir, fake) as client:
+        summary = summarize(client, "A quiet walk helped.")
+
+    assert summary["status"] == "unavailable"
 
 
 def test_label_check_in_uses_persons_own_words_with_no_numeric_score(recordings_dir):
