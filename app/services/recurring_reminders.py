@@ -61,10 +61,10 @@ class RecurringReminderService:
         self, action_id: UUID, record: RecurringReminderRecord | None
     ) -> RecurringReminderSettings:
         action = self.actions.load_recurring_action(action_id)
+        confirmed = self.actions.action_is_confirmed(action)
         return RecurringReminderSettings(
-            available=self.enabled
-            and action.state == "active"
-            and self.actions.action_is_confirmed(action),
+            available=self.enabled and action.state == "active" and confirmed,
+            confirmed=confirmed,
             category_enabled=self.actions.reminder_preferences().actions,
             revision=record.revision if record else 0,
             reminder=record.rule if record else None,

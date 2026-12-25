@@ -12,7 +12,7 @@ from app.schemas.mood_preparation import (
     MoodReflectionAnswer,
     MoodSummary,
 )
-from app.schemas.reminders import TodoReminder
+from app.schemas.reminders import RecurringReminderRule, TodoReminder, TodoReminderRule
 from app.schemas.session_insights import (
     ActivityMention,
     MoodMeasurement,
@@ -226,6 +226,7 @@ class MoodCandidateReviewRequest(StrictModel):
         | TodoActionSettings
         | None
     ) = None
+    reminder: TodoReminderRule | RecurringReminderRule | None = None
 
     @model_validator(mode="after")
     def validate_disposition(self) -> "MoodCandidateReviewRequest":
@@ -233,6 +234,13 @@ class MoodCandidateReviewRequest(StrictModel):
             raise ValueError("Activation requires reviewed settings")
         if self.disposition == "reject" and self.settings is not None:
             raise ValueError("Rejected candidates cannot include settings")
+        if self.reminder is not None and not (
+            isinstance(self.reminder, TodoReminderRule)
+            and isinstance(self.settings, TodoActionSettings)
+            or isinstance(self.reminder, RecurringReminderRule)
+            and isinstance(self.settings, (ActivityActionSettings, PracticeActionSettings))
+        ):
+            raise ValueError("The reminder must match the action being added")
         return self
 
 
