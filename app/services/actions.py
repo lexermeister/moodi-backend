@@ -47,6 +47,7 @@ from app.schemas.mood_reminders import (
 )
 from app.schemas.reminders import (
     RecurringReminderRecord,
+    RecurringReminderRule,
     RecurringReminderUpdate,
     ReminderCategory,
     ReminderPreferences,
@@ -378,11 +379,24 @@ class ActionService:
                     or request.settings != existing.action.settings
                 ):
                     raise ActionConflictError("The Action was activated with different settings")
-                return self._review_with_current_action(existing)
+                current = self._review_with_current_action(existing)
+                if request.reminder is not None and not self._task_reminder_matches(
+                    current.action, request.reminder
+                ):
+                    raise ActionConflictError(
+                        "This action was already added. Reopen its reminder to make changes."
+                    )
+                return current
             raise ActionConflictError("The candidate has already been reviewed")
 
+        action_id = (
+            self._todo_action_id(recording_id, draft.source_version, candidate)
+            if isinstance(candidate, TodoCandidate)
+            else uuid5(NAMESPACE_URL, f"moodi:{recording_id}:{draft.source_version}:{candidate.id}")
+        )
         reviewed_at = datetime.now(UTC)
         action: ActivityAction | PracticeAction | TodoAction | None = None
+        reminder_path = self._recurring_reminder_path(action_id)
         if request.disposition == "activate":
             settings = request.settings
             if not isinstance(settings, settings_model):
@@ -396,13 +410,6 @@ class ActionService:
                 )
             if isinstance(candidate, TodoCandidate) and isinstance(settings, TodoActionSettings):
                 extra["title"] = settings.title or candidate.title
-            action_id = (
-                self._todo_action_id(recording_id, draft.source_version, candidate)
-                if isinstance(candidate, TodoCandidate)
-                else uuid5(
-                    NAMESPACE_URL, f"moodi:{recording_id}:{draft.source_version}:{candidate.id}"
-                )
-            )
             action = action_model(
                 id=action_id,
                 type=candidate.type,
@@ -431,8 +438,26 @@ class ActionService:
                     raise ActionConflictError("A different Action already uses this candidate")
                 if prior.settings == settings:
                     action = prior
+            # The review is committed last. Until then a retry may replace a staged rule,
+            # and confirmation, Settings and delivery cannot use it.
+            rule = request.reminder
+            if isinstance(action, TodoAction):
+                if not self._task_reminder_matches(action, rule):
+                    if isinstance(rule, TodoReminderRule) and rule.state == "enabled":
+                        self._validate_todo_reminder_time(rule, reviewed_at)
+                    reminder = TodoReminder(**rule.model_dump(), id=uuid4()) if rule else None
+                    action = action.model_copy(update={"reminder": reminder})
+            elif isinstance(rule, RecurringReminderRule):
+                if not self._task_reminder_matches(action, rule):
+                    record = RecurringReminderRecord(rule=rule, revision=1)
+                    self._atomic_write(reminder_path, record.model_dump(mode="json"))
+            else:
+                self._discard_unreviewed_file(reminder_path)
             if action is not prior:
                 self._atomic_write(self._action_path(action.id), action.model_dump(mode="json"))
+        else:
+            self._discard_unreviewed_file(reminder_path)
+            self._discard_unreviewed_file(self._action_path(action_id))
         review = MoodCandidateReviewResponse(
             recording_id=recording_id,
             candidate_id=candidate.id,
@@ -447,9 +472,26 @@ class ActionService:
                 recording_id,
                 self._candidate_review_key(recording_id, draft.source_version, candidate),
             ),
-            review.model_dump(mode="json"),
+            review.model_dump(mode="json", exclude={"action": {"reminder"}}),
         )
         return review
+
+    @staticmethod
+    def _discard_unreviewed_file(path: Path) -> None:
+        try:
+            path.unlink(missing_ok=True)
+        except OSError as error:
+            raise ActionStorageError("Failed to discard incomplete action setup") from error
+
+    def _task_reminder_matches(
+        self, action: Action | None, rule: TodoReminderRule | RecurringReminderRule | None
+    ) -> bool:
+        if isinstance(action, TodoAction):
+            return self._todo_reminder_rule(action.reminder) == rule
+        if isinstance(action, (ActivityAction, PracticeAction)):
+            record = self.load_recurring_reminder(action.id)
+            return (record.rule if record else None) == rule
+        return False
 
     def resolve_candidate(
         self, recording_id: UUID, candidate_id: str
@@ -748,7 +790,7 @@ class ActionService:
         return action
 
     def load_recurring_reminder(self, action_id: UUID) -> RecurringReminderRecord | None:
-        path = self.reminders_directory / str(action_id) / "recurring.json"
+        path = self._recurring_reminder_path(action_id)
         if not path.is_file():
             return None
         return self._load_model(path, RecurringReminderRecord, "Failed to load recurring reminder")
@@ -765,7 +807,9 @@ class ActionService:
             if request.expected_revision != revision:
                 raise ActionConflictError("The reminder changed. Reload it before saving.")
             if request.rule.state == "enabled" and (
-                not available or action.state != "active" or not self.action_is_confirmed(action)
+                (not available and current is None)
+                or action.state != "active"
+                or not self.action_is_confirmed(action)
             ):
                 raise ActionConflictError("An active, confirmed action is required for reminders.")
             updated = RecurringReminderRecord(rule=request.rule, revision=revision + 1)
@@ -773,7 +817,7 @@ class ActionService:
                 exclude={"state"}
             ):
                 updated.published = current.published
-            path = self.reminders_directory / str(action_id) / "recurring.json"
+            path = self._recurring_reminder_path(action_id)
             self._atomic_write(path, updated.model_dump(mode="json"))
             return updated
 
@@ -791,7 +835,7 @@ class ActionService:
                 or self.load_recurring_reminder(action.id) != previous
             ):
                 return False
-            path = self.reminders_directory / str(action.id) / "recurring.json"
+            path = self._recurring_reminder_path(action.id)
             self._atomic_write(path, updated.model_dump(mode="json"))
             return True
 
@@ -802,13 +846,7 @@ class ActionService:
             action = self.load_todo(action_id)
             rule = request.rule
             current = action.reminder
-            if (
-                current
-                and TodoReminderRule.model_validate(
-                    current.model_dump(include=set(TodoReminderRule.model_fields))
-                )
-                == rule
-            ):
+            if self._todo_reminder_rule(current) == rule:
                 return action
             if action.revision != request.expected_revision:
                 raise ActionConflictError(
@@ -824,11 +862,9 @@ class ActionService:
                 rule.time_zone,
             )
             if rule.state == "enabled":
-                if not available:
+                if not available and current is None:
                     raise ActionConflictError("Reminders are currently unavailable.")
-                window = one_off_window(rule.date, rule.time, ZoneInfo(rule.time_zone))
-                if window is None or window.scheduled_at < now:
-                    raise ActionConflictError("Choose an upcoming reminder date and time.")
+                self._validate_todo_reminder_time(rule, now)
             if same_time:
                 reminder = current.model_copy(update={"state": rule.state})
             else:
@@ -838,6 +874,20 @@ class ActionService:
             )
             self._atomic_write(self._action_path(action_id), updated.model_dump(mode="json"))
             return updated
+
+    @staticmethod
+    def _todo_reminder_rule(reminder: TodoReminder | None) -> TodoReminderRule | None:
+        if reminder is None:
+            return None
+        return TodoReminderRule.model_validate(
+            reminder.model_dump(include=set(TodoReminderRule.model_fields))
+        )
+
+    @staticmethod
+    def _validate_todo_reminder_time(rule: TodoReminderRule, now: datetime) -> None:
+        window = one_off_window(rule.date, rule.time, ZoneInfo(rule.time_zone))
+        if window is None or window.scheduled_at < now:
+            raise ActionConflictError("Choose an upcoming reminder date and time.")
 
     def publish_todo_reminder(self, action_id: UUID, now: datetime) -> TodoReminder | None:
         with self._mutation_lock:
@@ -2095,6 +2145,9 @@ class ActionService:
 
     def _reminder_path(self, action_id: UUID, reminder_id: UUID) -> Path:
         return self.reminders_directory / str(action_id) / f"{reminder_id}.json"
+
+    def _recurring_reminder_path(self, action_id: UUID) -> Path:
+        return self.reminders_directory / str(action_id) / "recurring.json"
 
     def _deletion_path(self, action_id: UUID) -> Path:
         return self.deletions_directory / str(action_id)

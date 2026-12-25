@@ -102,6 +102,7 @@ class RecurringReminderRecord(StrictModel):
 
 class RecurringReminderSettings(StrictModel):
     available: bool
+    confirmed: bool
     category_enabled: bool
     revision: int
     reminder: RecurringReminderRule | None
