@@ -1249,6 +1249,8 @@ class ActionService:
     ) -> tuple[TodoAction, bool]:
         with self._mutation_lock:
             action = self.load_todo(action_id)
+            if not self.action_is_confirmed(action):
+                raise ActionConflictError("Confirm this To-do before logging an outcome.")
             day = request.occurrence_date
             values = TodoOutcomeValues.model_validate(
                 request.model_dump(include=set(TodoOutcomeValues.model_fields))
@@ -1265,8 +1267,6 @@ class ActionService:
             if self.todo_completed_at(action, day):
                 raise ActionConflictError("This To-do is already complete.")
             if day is not None:
-                if not self.action_is_confirmed(action):
-                    raise ActionConflictError("Confirm this To-do before logging an outcome.")
                 self._todo_occurrence_is_open(action, day, now)
             elif action.schedule and action.schedule.repeat:
                 raise ActionConflictError("Choose the occurrence date for this repeating To-do.")

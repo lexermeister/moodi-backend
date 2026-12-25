@@ -82,6 +82,7 @@ def test_wave_disambiguates_and_saves_only_the_selected_action(guest, monkeypatc
         revision=1,
     )
     monkeypatch.setattr(actions, "_todo_is_approved", lambda _: True)
+    monkeypatch.setattr(actions, "action_is_confirmed", lambda action: action.id == todo.id)
     for action in (activity, todo):
         actions._atomic_write(actions._action_path(action.id), action.model_dump(mode="json"))
 

@@ -710,6 +710,11 @@ class WaveAgent:
             pending and (pending.kind != "todo" or pending.action_id != action.id)
         ):
             return self.todo_plan_changed()
+        if not self.actions.action_is_confirmed(action):
+            self.run.wave_report = None
+            return WaveReply(
+                message="Confirm this to-do in your session actions before logging an outcome."
+            ), "wave_left_unlogged"
 
         zone = self.actions.todo_outcome_zone(action, self.zone.key)
         today = now.astimezone(zone).date()
@@ -726,8 +731,6 @@ class WaveAgent:
             ), "wave_clarification_pending"
         repeat = action.schedule and action.schedule.repeat
         occurrence = day if repeat else None
-        if repeat and not self.actions.action_is_confirmed(action):
-            return self.todo_plan_changed()
         if repeat and not pending and explicit_day is None:
             alert = alert_occurrence(action.schedule, now)
             if (
