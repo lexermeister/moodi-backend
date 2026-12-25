@@ -1,6 +1,7 @@
 import json
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
+from hashlib import sha256
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -8,7 +9,7 @@ from app.schemas.pre_session_insights import GeneratedPreSessionBrief
 from app.services import pre_session_insights
 from tests.test_actions import activate_candidate, entry_values, generate_candidate
 from tests.test_activity_attempts import action
-from tests.test_session_insights import FakeOpenAIClient, configured_client
+from tests.test_session_insights import FakeOpenAIClient, configured_client, upload_recording
 from tests.test_session_insights_review import review_payload
 
 
@@ -65,7 +66,12 @@ def test_uses_current_review_and_full_interval_and_reuses_saved_brief(recordings
     monkeypatch.setattr(pre_session_insights, "datetime", FrozenClock)
     fake = BriefClient()
     with configured_client(recordings_dir, fake) as client:
-        recording, insights = generate_candidate(client)
+        recording = upload_recording(client)
+        base = f"/recordings/{recording['id']}"
+        assert client.post(base + "/transcription").status_code == 200
+        response = client.post(base + "/insights", json={"session_date": "2026-11-11"})
+        assert response.status_code == 200
+        insights = response.json()
         mood_action = activate_candidate(client, recording, insights)["action"]
         review_url = f"/recordings/{recording['id']}/insights/review"
         recap_points = [
@@ -138,6 +144,30 @@ def test_uses_current_review_and_full_interval_and_reuses_saved_brief(recordings
         aggregate = next(item for item in evidence if item["kind"] == "calculated_mood")
         assert [item["rating"] for item in aggregate["days"]] == [0, 5]
         assert first.json()["has_interval_records"]
+        facts = first.json()["facts"]
+        assert facts["eligible_days"] == 19 and facts["partial_first_day"]
+        assert facts["metrics"] == [
+            {
+                "metric": "mood",
+                "number": 1,
+                "rated_days": 2,
+                "low": 0,
+                "high": 5,
+                "ratings": [{"day": "2026-11-11", "value": 0}, {"day": "2026-11-12", "value": 5}],
+            }
+        ]
+        assert facts["actions"][0]["kind"] == "record_mood"
+        assert len(facts["actions"][0]["records"]) == 2
+        assert mood_action["id"] not in first.text
+        service = client.app.state.pre_session_insights_service
+        date_only = service._evidence(
+            pre_session_insights.PreSessionRequest.model_validate(
+                payload | {"session_started_at": None}
+            ),
+            FrozenClock.now(UTC),
+        )
+        assert date_only.facts.eligible_days == 18
+        assert [item.value for item in date_only.facts.metrics[0].ratings] == [5]
         review_request = {
             **payload,
             "brief_id": first.json()["brief_id"],
@@ -334,3 +364,41 @@ def test_pre_session_review_persists_edits_and_rejects_stale_revisions(recording
         assert cached.json() == updated
         assert client.post(path, json=params).json() == updated
     assert fake.calls == []
+
+
+def test_existing_cache_retains_review_revision_on_report_upgrade(recordings_dir):
+    fake = BriefClient()
+    with configured_client(recordings_dir, fake) as client:
+        service = client.app.state.pre_session_insights_service
+        request = pre_session_insights.PreSessionRequest(time_zone="UTC")
+        period = service._evidence(request, datetime.now(UTC)).period
+        legacy_binding = [
+            service.generator.model,
+            service.legacy_prompt,
+            None,
+            period["period_start"],
+            [],
+        ]
+        legacy_key = sha256(
+            json.dumps(legacy_binding, sort_keys=True, ensure_ascii=False).encode()
+        ).hexdigest()
+        _, cache = service._cache_target(None)
+        service.actions._atomic_write(
+            cache,
+            {
+                "fingerprint": legacy_key,
+                "brief": {"sections": []},
+                "revision": 4,
+                "reviewed_sections": {"carry_forward": ["Discuss the fictional schedule."]},
+            },
+        )
+
+        response = client.get("/pre-session-insights", params={"time_zone": "UTC"})
+        assert response.status_code == 200
+        brief = response.json()
+        assert brief["brief_id"] != legacy_key
+        assert brief["revision"] == 4
+        assert brief["reviewed_sections"] == {"carry_forward": ["Discuss the fictional schedule."]}
+        assert json.loads(cache.read_bytes())["fingerprint"] == brief["brief_id"]
+        assert brief["facts"]["eligible_days"] == 14
+        assert not fake.calls
