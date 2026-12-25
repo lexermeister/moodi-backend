@@ -259,6 +259,7 @@ def test_leila_review_keeps_the_email_conditions_and_fixed_mood_plan(tmp_path: P
         [note] = result["sections"][0]["bullets"]
         assert note["text"] == medical_note
         assert note["candidate_ids"] == []
+        assert result["review_flags"] == []
         assert client.get(f"{base}/action-candidates/C3/resolution").status_code == 404
         schedule = mood["suggested_schedule"]
         assert schedule == {"time": "20:30", "time_zone": "Asia/Dubai", "duration_days": 7}

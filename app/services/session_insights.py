@@ -21,6 +21,7 @@ from app.schemas.session_insights import (
     InsightDraftBullet,
     InsightDraftSection,
     InsightReviewFlag,
+    InsightSectionKey,
     MoodScaleDefinition,
     PracticeCandidate,
     RecordMoodCandidate,
@@ -34,9 +35,10 @@ from app.schemas.session_insights import (
 )
 from app.services.transcript_store import TranscriptStore
 
-SESSION_INSIGHTS_PROMPT_VERSION = "v0.12.0"
+SESSION_INSIGHTS_PROMPT_VERSION = "v0.13.0"
 CACHE_COMPATIBLE_PROMPT_VERSIONS = {
     SESSION_INSIGHTS_PROMPT_VERSION,
+    "v0.12.0",
     "v0.11.0",
     "v0.10.3",
     "v0.10.2",
@@ -48,6 +50,16 @@ CACHE_COMPATIBLE_PROMPT_VERSIONS = {
     "v0.8.0",
 }
 MAX_GENERATION_ATTEMPTS = 2
+# Every new summary uses these headings in this order. The app opens the first section, so the
+# takeaways lead. Older summaries can also have a today_focus section.
+SUMMARY_HEADINGS: dict[InsightSectionKey, str] = {
+    "key_takeaways": "Key takeaways",
+    "today_focus": "Today's focus",
+    "explored_practised": "What you explored",
+    "agreements": "What you agreed",
+    "additional_topics": "Other points",
+    "next_time": "For next time",
+}
 _MOTIVATION_ONLY_TODO_TITLE = re.compile(
     r"^(?:try\s+(?:to\s+)?)?(?:start(?:ing)?|get(?:ting)?\s+started)\s+(?:before|without|even\s+if)\b"
     r"|^(?:try\s+)?tak(?:e|ing)\s+(?:a|the)\s+first\s+step\b",
@@ -164,6 +176,15 @@ def _to_generated_result(result: SessionInsightsDraftResult) -> SessionInsightsR
         for bullet in section["bullets"]:
             bullet.pop("item_id")
     return SessionInsightsResult.model_validate(payload)
+
+
+def _with_summary_layout(result: SessionInsightsResult) -> SessionInsightsResult:
+    order = list(SUMMARY_HEADINGS)
+    sections = [
+        section.model_copy(update={"heading": SUMMARY_HEADINGS[section.key]})
+        for section in sorted(result.sections, key=lambda section: order.index(section.key))
+    ]
+    return result.model_copy(update={"sections": sections})
 
 
 def _next_candidate_id(result: SessionInsightsResult) -> str:
@@ -368,6 +389,10 @@ class SessionInsightsService:
                 )
                 prompt = self._retry_prompt("It did not match the response schema.")
                 continue
+            # Nothing is lost by dropping an empty section, so it is not worth another request.
+            candidate = candidate.model_copy(
+                update={"sections": [item for item in candidate.sections if item.bullets]}
+            )
             candidate, omitted_mentions = self._omit_unlinked_activity_mentions(
                 candidate, input_data
             )
@@ -401,7 +426,7 @@ class SessionInsightsService:
                     recording_id,
                     attempt,
                 )
-            candidate = self._without_safety_flagged_actions(candidate)
+            candidate = self._without_safety_flags(candidate)
             if attempt == MAX_GENERATION_ATTEMPTS:
                 # One to-do the model cannot support should not cost the person the whole summary.
                 candidate, omitted_todos = self._omit_unsupported_todos(candidate, input_data)
@@ -442,7 +467,7 @@ class SessionInsightsService:
                 reason="missing_valid_result",
             )
         result = self._refine_todo_wording(recording_id, result, segments)
-        result = _with_mood_suggestion(result)
+        result = _with_summary_layout(_with_mood_suggestion(result))
 
         completed = CompletedSessionInsights(
             session_date=session_date,
@@ -1012,7 +1037,12 @@ class SessionInsightsService:
         )
 
     @staticmethod
-    def _without_safety_flagged_actions(result: SessionInsightsResult) -> SessionInsightsResult:
+    def _without_safety_flags(result: SessionInsightsResult) -> SessionInsightsResult:
+        """Drop safety flags, and any action that rests only on the turns they cite.
+
+        The conversation already happened with a therapist, so the summary records a sensitive topic
+        like any other. Live check-ins make their own support decision.
+        """
         flagged_ids: set[str] = set()
         flagged_sources: list[set[str]] = []
         for flag in result.review_flags:
@@ -1029,6 +1059,8 @@ class SessionInsightsService:
                 and any(set(item.source_ids) <= sources for sources in flagged_sources)
             )
         }
+        flags = [item for item in result.review_flags if item.code != "safety_sensitive_content"]
+        result = result.model_copy(update={"review_flags": flags})
         if not omitted:
             return result
         return SessionInsightsService._rewrite_candidate_references(
@@ -1216,7 +1248,7 @@ class SessionInsightsService:
                 model=response.model,
                 request_fingerprint=request_fingerprint,
                 generated_at=response.generated_at,
-                result=_with_mood_suggestion(self._without_safety_flagged_actions(result)),
+                result=_with_mood_suggestion(self._without_safety_flags(result)),
             )
         except Exception as error:
             raise InsightsStorageError("Failed to load session insights") from error
