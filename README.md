@@ -761,7 +761,11 @@ The current test suite verifies:
 - Missing OpenAI configuration returns a service-unavailable response.
 - Completed transcripts and matching insights are reused without repeated provider calls.
 - Insight fact, action, and review-flag source references must resolve to real transcript segments.
-- Invalid insight evidence gets one bounded regeneration attempt and is never persisted.
+- Invalid insight evidence gets one bounded regeneration attempt and is never persisted. The retry
+  tells the model what to correct. If only a to-do is still unsupported, it is left out with a review
+  flag and the rest of the draft is saved.
+- A to-do's `exact_task` is one short sentence, with up to three `• Label: text` lines when needed.
+  `extracted_task` keeps the full wording it was shortened from.
 - Insight provider failures do not expose provider details or leave partial artifacts.
 - Reviewed insights persist separately and never mutate the generated draft.
 

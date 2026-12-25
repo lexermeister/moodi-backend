@@ -2,8 +2,11 @@ import json
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from hashlib import sha256
+from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
+
+import pytest
 
 from app.schemas.pre_session_insights import GeneratedPreSessionBrief
 from app.services import pre_session_insights
@@ -402,3 +405,72 @@ def test_existing_cache_retains_review_revision_on_report_upgrade(recordings_dir
         assert json.loads(cache.read_bytes())["fingerprint"] == brief["brief_id"]
         assert brief["facts"]["eligible_days"] == 14
         assert not fake.calls
+
+
+def save_brief_from_previous_prompt(client):
+    """Store a brief with patient edits, exactly as the version before v3 saved it."""
+    service = client.app.state.pre_session_insights_service
+    request = pre_session_insights.PreSessionRequest(time_zone="UTC")
+    interval = service._evidence(request, datetime.now(UTC))
+    facts = interval.facts.model_dump(mode="json", exclude={"eligible_days"})
+    v2_prompt = (Path(pre_session_insights.__file__).parents[1] / "prompts").joinpath(
+        "pre_session_insights_v2.txt"
+    )
+    binding = [
+        service.generator.model,
+        v2_prompt.read_text(encoding="utf-8"),
+        interval.period["session_date"],
+        interval.period["period_start"],
+        interval.evidence,
+        facts,
+    ]
+    _, cache = service._cache_target(None)
+    service.actions._atomic_write(
+        cache,
+        {
+            "fingerprint": sha256(
+                json.dumps(binding, sort_keys=True, ensure_ascii=False).encode()
+            ).hexdigest(),
+            "brief": {"sections": []},
+            "revision": 4,
+            "reviewed_sections": {"carry_forward": ["Discuss the fictional schedule."]},
+        },
+    )
+
+
+@pytest.mark.parametrize(
+    "note",
+    [{}, {"how_it_went": "I thought about hurting myself."}, {"feelings_after": "I felt unsafe."}],
+    ids=["no-notes", "how-it-went", "feelings-after"],
+)
+def test_saved_brief_is_rewritten_only_if_it_has_notes_that_were_not_safety_checked(
+    recordings_dir, note
+):
+    fake = BriefClient()
+    with configured_client(recordings_dir, fake) as client:
+        active = action()
+        actions = client.app.state.action_service
+        actions._atomic_write(actions._action_path(active.id), active.model_dump(mode="json"))
+        saved = client.put(
+            f"/actions/{active.id}/activity-attempts/{uuid4()}",
+            json={
+                "selection": {"origin": "own_idea", "label": "Walk after work"},
+                "status": "confirmed",
+                "outcome": "completed",
+                "action_revision": 1,
+                "expected_revision": 0,
+                "relevant_date": datetime.now(UTC).date().isoformat(),
+                **note,
+            },
+        )
+        assert saved.status_code == 200, saved.text
+        save_brief_from_previous_prompt(client)
+
+        kept = client.get("/pre-session-insights", params={"time_zone": "UTC"}).json()
+        if note:
+            assert kept is None
+        else:
+            assert kept["revision"] == 4
+            assert kept["reviewed_sections"] == {
+                "carry_forward": ["Discuss the fictional schedule."]
+            }

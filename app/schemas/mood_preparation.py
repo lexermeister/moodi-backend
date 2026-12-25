@@ -8,6 +8,7 @@ from pydantic import Field, field_validator, model_validator
 from app.schemas.session_insights import StrictModel
 
 MAX_REFLECTION_QUESTIONS = 5
+MAX_SUMMARY_LENGTH = 450
 
 
 class OpenDailyMoodRequest(StrictModel):
@@ -45,6 +46,9 @@ type MoodValidationReason = Literal[
     "unstable_dates",
     "unknown",
 ]
+
+
+type MoodSupport = Literal["self_harm", "urgent_self_harm", "medication_change"]
 
 
 type MoodQuestionTarget = Literal[
@@ -125,10 +129,19 @@ class MoodReflectionReply(StrictModel):
     source_ids: list[str] = Field(max_length=4)
 
 
-class GeneratedMoodReflection(MoodReflectionReply):
+# Structured output is written in schema order. List this as the last base class to put support
+# first, so the model decides on safety before it writes anything the person will read.
+class MoodSafetyCheck(StrictModel):
+    support: MoodSupport | None = None
+
+
+class GeneratedMoodOpening(MoodOpening, MoodSafetyCheck):
+    introduction: str | None = Field(max_length=700)
+
+
+class GeneratedMoodReflection(MoodReflectionReply, MoodSafetyCheck):
     answer_excerpt: str | None = Field(default=None, max_length=160)
     follow_up_reason: str | None = Field(default=None, max_length=160)
-    support: Literal["self_harm", "urgent_self_harm", "medication_change"] | None = None
 
 
 class MoodReflection(StrictModel):
@@ -145,12 +158,12 @@ class PrepareMoodSummaryRequest(StrictModel):
     retry: bool = False
 
 
-class GeneratedMoodSummary(StrictModel):
-    text: str = Field(min_length=1, max_length=450)
+class GeneratedMoodSummary(MoodSafetyCheck):
+    text: str | None = Field(max_length=MAX_SUMMARY_LENGTH)
 
 
 class MoodSummary(StrictModel):
     status: Literal["pending", "ready", "unavailable"]
     generation_id: UUID
     started_at: datetime
-    text: str | None = Field(default=None, min_length=1, max_length=450)
+    text: str | None = Field(default=None, min_length=1, max_length=MAX_SUMMARY_LENGTH)
