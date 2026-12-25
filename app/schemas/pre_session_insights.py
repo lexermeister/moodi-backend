@@ -3,8 +3,9 @@ from typing import Annotated, Literal
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import AwareDatetime, Field, StringConstraints, field_validator
+from pydantic import AfterValidator, AwareDatetime, Field, StringConstraints, field_validator
 
+from app.schemas.pre_session_facts import IntervalFacts
 from app.schemas.session_insights import StrictModel
 
 type BriefSectionKey = Literal["last_session", "since_last_session", "mood", "carry_forward"]
@@ -13,6 +14,15 @@ type ReviewedPoint = Annotated[
     str, StringConstraints(strip_whitespace=True, min_length=1, max_length=4000)
 ]
 type ReviewedSections = dict[BriefSectionKey, Annotated[list[ReviewedPoint], Field(max_length=20)]]
+
+
+def limit_reviewed_recap(sections: ReviewedSections) -> ReviewedSections:
+    if len(sections.get("last_session", [])) > 3:
+        raise ValueError("Keep up to three points in the last-session recap")
+    return sections
+
+
+type SubmittedSections = Annotated[ReviewedSections, AfterValidator(limit_reviewed_recap)]
 
 
 class PreSessionRequest(StrictModel):
@@ -52,6 +62,7 @@ class PreSessionBrief(StrictModel):
     period_start: date
     period_end: date
     has_interval_records: bool
+    facts: IntervalFacts
     sections: list[BriefSection] = Field(min_length=4, max_length=4)
     brief_id: str
     revision: int = Field(ge=1)
@@ -61,7 +72,7 @@ class PreSessionBrief(StrictModel):
 class PreSessionReviewRequest(PreSessionRequest):
     brief_id: str = Field(pattern=r"^[a-f0-9]{64}$")
     expected_revision: int = Field(ge=1)
-    reviewed_sections: ReviewedSections
+    reviewed_sections: SubmittedSections
 
 
 class CachedPreSessionBrief(StrictModel):
