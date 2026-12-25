@@ -116,6 +116,8 @@ class MoodReminderService:
         )
         if action.state != "active":
             return result
+        if action.schedule and not self.actions.action_is_confirmed(action):
+            return result.model_copy(update={"next_reminder_state": "off"})
         if settings.configuration.input_kind != "numeric_0_10":
             return result.model_copy(update={"next_reminder_state": "unsupported"})
         schedule = reminder_schedule(action)
@@ -181,7 +183,9 @@ class MoodReminderService:
 
     def _run(self, action_id: UUID, *, force: bool) -> MoodReminderRun:
         action = self.actions.load_action(action_id)
-        if not isinstance(action, MoodAction):
+        if not isinstance(action, MoodAction) or (
+            action.schedule and not self.actions.action_is_confirmed(action)
+        ):
             return MoodReminderRun(status="ineligible")
         now = self.now()
         self._sweep(action, now)
@@ -592,6 +596,8 @@ class MoodReminderService:
     def _available(
         self, action: MoodAction, reminder_id: UUID, now: datetime
     ) -> MoodReminderCard | None:
+        if action.schedule and not self.actions.action_is_confirmed(action):
+            return None
         day = self.scheduled_day(action, now)
         if day is None or mood_reminder_id(action.id, day) != reminder_id:
             return None

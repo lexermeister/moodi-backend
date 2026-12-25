@@ -49,6 +49,8 @@ _ACTION_OPERATIONS = {
     "action_candidate_review_load_failed": "load the proposed action review",
     "action_candidate_resolution_failed": "resolve the proposed action against existing actions",
     "actions_list_failed": "list actions",
+    "action_schedule_read_failed": "load the action schedule",
+    "action_schedule_update_failed": "save the action schedule",
     "action_load_failed": "load the action",
     "action_delete_failed": "delete the action and its associated data",
     "todo_completion_failed": "complete the to-do",
@@ -277,10 +279,23 @@ def get_mood_action(action_id: UUID, request: Request) -> Action:
 def complete_todo(action_id: UUID, request: Request) -> TodoAction:
     try:
         action = get_action_service(request).complete_todo(action_id)
-    except (ActionNotFoundError, ActionStorageError) as error:
+    except (ActionNotFoundError, ActionConflictError, ActionStorageError) as error:
         _raise_action_error(error, event="todo_completion_failed")
     logger.info("Saved to-do completion. | event=todo_completed action_id=%s", action_id)
     return action
+
+
+@router.put("/actions/{action_id}/completion/{occurrence_date}", response_model=TodoAction)
+def complete_todo_occurrence(
+    action_id: UUID, occurrence_date: date, request: Request
+) -> TodoAction:
+    services = workspace_services(request)
+    try:
+        return services.action_service.complete_todo_occurrence(
+            action_id, occurrence_date, services.todo_reminder_service.now()
+        )
+    except (ActionNotFoundError, ActionConflictError, ActionStorageError) as error:
+        _raise_action_error(error, event="todo_completion_failed")
 
 
 @router.put("/actions/{action_id}/due-date", response_model=TodoAction)

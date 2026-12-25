@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo
 from pydantic import ValidationError
 
 from app.core.logging import get_logger
+from app.schemas.action_schedule import ActionSchedule, ActionScheduleUpdate, CustomActionAlert
 from app.schemas.actions import (
     Action,
     ActionReviewConfirmationRequest,
@@ -35,6 +36,7 @@ from app.schemas.actions import (
     TodoAction,
     TodoActionSettings,
     TodoDueDateRequest,
+    TodoOccurrenceCompletion,
 )
 from app.schemas.mood_preparation import MoodPreparation, MoodReflection, MoodSummary
 from app.schemas.mood_reminders import (
@@ -46,6 +48,7 @@ from app.schemas.mood_reminders import (
     mood_reminder_id,
 )
 from app.schemas.reminders import (
+    PublishedRecurringReminder,
     RecurringReminderRecord,
     RecurringReminderRule,
     RecurringReminderUpdate,
@@ -62,6 +65,7 @@ from app.schemas.session_insights import (
     RecordMoodCandidate,
     TodoCandidate,
 )
+from app.services.action_schedule import alert_occurrence, occurrence_schedule, one_off_alert
 from app.services.mood_schedule import reminder_schedule, schedule_dates
 from app.services.reminder_scheduler import DELIVERY_WINDOW, one_off_window
 from app.services.session_insights import CompletedSessionInsights, SessionInsightsService
@@ -179,10 +183,16 @@ class ActionService:
                 and existing.action is not None
                 and request.settings is not None
                 and (
-                    set(request.settings.what_to_record)
+                    (
+                        request.schedule is not None
+                        and existing.disposition == "activated"
+                        and existing.action.schedule != request.schedule
+                    )
+                    or set(request.settings.what_to_record)
                     != set(existing.action.settings.what_to_record)
                     or (
                         existing.disposition == "activated"
+                        and request.schedule is None
                         and (
                             request.settings.cadence != existing.action.settings.cadence
                             or request.settings.duration_kind
@@ -212,6 +222,14 @@ class ActionService:
                     "Activation requires reviewed settings",
                     reason="missing_reviewed_settings",
                 )
+            if request.schedule is not None:
+                self._validate_action_schedule("record_mood", request.schedule, reviewed_at)
+                if (
+                    request.schedule.alert != "off"
+                    and settings.configuration.input_kind != "numeric_0_10"
+                ):
+                    raise ActionConflictError("Reminders are unavailable for this mood scale.")
+                settings = self._mood_schedule_settings(settings, request.schedule)
             start_date = (
                 None
                 if settings.duration_kind == "unscheduled"
@@ -246,6 +264,8 @@ class ActionService:
                 and candidate.suggested_schedule.duration_days is not None
                 and settings.duration_kind == "fixed"
             )
+            if request.schedule is not None:
+                finite_plan = settings.duration_kind == "fixed"
             ongoing_action = None if finite_plan else self._find_active_ongoing_action()
             if ongoing_action is not None:
                 if not self._candidate_matches_action(candidate, ongoing_action):
@@ -296,6 +316,9 @@ class ActionService:
                     settings=settings,
                     created_at=reviewed_at,
                     revision=1,
+                    schedule=request.schedule,
+                    reminders_enabled=request.schedule is not None
+                    and request.schedule.alert != "off",
                 )
                 existing_action = self._load_action_if_present(action.id)
                 if existing_action is None:
@@ -305,6 +328,7 @@ class ActionService:
                     or existing_action.transcript_version != draft.source_version
                     or existing_action.candidate_id != candidate_id
                     or existing_action.settings != settings
+                    or existing_action.schedule != request.schedule
                 ):
                     raise ActionConflictError("A different Action already uses this candidate")
                 else:
@@ -377,6 +401,10 @@ class ActionService:
                     not isinstance(request.settings, settings_model)
                     or not isinstance(existing.action, action_model)
                     or request.settings != existing.action.settings
+                    or (
+                        request.schedule is not None
+                        and request.schedule != existing.action.schedule
+                    )
                 ):
                     raise ActionConflictError("The Action was activated with different settings")
                 current = self._review_with_current_action(existing)
@@ -408,7 +436,11 @@ class ActionService:
                     "The agreed assignment cannot be changed during setup",
                     reason="agreed_assignment_changed",
                 )
+            if request.schedule is not None:
+                self._validate_action_schedule(candidate.type, request.schedule, reviewed_at)
             if isinstance(candidate, TodoCandidate) and isinstance(settings, TodoActionSettings):
+                if request.schedule is not None:
+                    settings = settings.model_copy(update={"due_date": request.schedule.date})
                 extra["title"] = settings.title or candidate.title
             action = action_model(
                 id=action_id,
@@ -420,6 +452,7 @@ class ActionService:
                 source_ids=candidate.source_ids,
                 source_excerpt=candidate.source_excerpt,
                 **extra,
+                schedule=request.schedule,
                 settings=settings,
                 created_at=reviewed_at,
                 revision=1,
@@ -436,12 +469,16 @@ class ActionService:
                     )
                 ):
                     raise ActionConflictError("A different Action already uses this candidate")
-                if prior.settings == settings:
+                if prior.settings == settings and prior.schedule == request.schedule:
                     action = prior
             # The review is committed last. Until then a retry may replace a staged rule,
             # and confirmation, Settings and delivery cannot use it.
             rule = request.reminder
-            if isinstance(action, TodoAction):
+            if isinstance(action, TodoAction) and request.schedule is not None:
+                action = action.model_copy(
+                    update={"reminder": self._scheduled_todo_reminder(action, request.schedule)}
+                )
+            elif isinstance(action, TodoAction):
                 if not self._task_reminder_matches(action, rule):
                     if isinstance(rule, TodoReminderRule) and rule.state == "enabled":
                         self._validate_todo_reminder_time(rule, reviewed_at)
@@ -760,6 +797,186 @@ class ActionService:
             self._atomic_write(self.root / "reminder-preferences.json", updated.model_dump())
             return updated
 
+    @staticmethod
+    def _validate_action_schedule(
+        kind: str,
+        schedule: ActionSchedule,
+        now: datetime,
+        *,
+        previous: ActionSchedule | None = None,
+        allow_legacy: bool = False,
+    ) -> None:
+        if schedule.alert == "legacy" and not allow_legacy:
+            raise ActionValidationError("Choose a reminder option.", reason="invalid_schedule")
+        if kind == "record_mood":
+            if schedule.alert not in ("off", "at"):
+                raise ActionValidationError(
+                    "Mood check-in alerts must be on the scheduled day.", reason="invalid_schedule"
+                )
+            if (
+                schedule.end_date
+                and schedule.date
+                and (schedule.end_date - schedule.date).days >= 365
+            ):
+                raise ActionValidationError(
+                    "Choose an end date within 365 days of the first check-in.",
+                    reason="invalid_schedule",
+                )
+        if schedule.alert not in ("off", "legacy") and not schedule.repeat:
+            window = one_off_alert(schedule)
+            if window is None or (
+                window.scheduled_at < now
+                and (previous is None or one_off_alert(previous) != window)
+            ):
+                raise ActionConflictError("Choose an upcoming reminder date and time.")
+
+    @staticmethod
+    def _mood_schedule_settings(
+        settings: RecordMoodActionSettings, schedule: ActionSchedule
+    ) -> RecordMoodActionSettings:
+        start = schedule.date
+        end = (schedule.end_date if schedule.repeat else start) if start else None
+        # Legacy consumers still read the check-in date range. The action clock and
+        # the fallback used only for alerts remain separate on the reviewed schedule.
+        clock = schedule.time or (schedule.date_only_time if schedule.alert == "at" else None)
+        if start is None:
+            clock = None
+        return settings.model_copy(
+            update={
+                "start_date": start,
+                "end_date": end,
+                "duration_kind": "fixed" if end else "ongoing" if start else "unscheduled",
+                "duration_days": (end - start).days + 1 if end and start else None,
+                "preferred_check_in_time": clock,
+                "preferred_time_zone": schedule.time_zone if clock else None,
+                "cadence": schedule.repeat if clock else None,
+                "weekly_weekday": start.weekday()
+                if start and clock and schedule.repeat == "weekly"
+                else None,
+                "schedule_origin": "user_selected",
+            }
+        )
+
+    @staticmethod
+    def _scheduled_todo_reminder(
+        action: TodoAction, schedule: ActionSchedule
+    ) -> TodoReminder | None:
+        window = one_off_alert(schedule)
+        if window is None:
+            return None
+        zone = (
+            schedule.custom.time_zone
+            if schedule.alert == "custom" and schedule.custom
+            else schedule.time_zone
+        )
+        local = window.scheduled_at.astimezone(ZoneInfo(zone))
+        rule = TodoReminderRule(date=local.date(), time=local.strftime("%H:%M"), time_zone=zone)
+        current = action.reminder
+        if current and (
+            ActionService._todo_reminder_rule(current) == rule
+            or (action.schedule and one_off_alert(action.schedule) == window)
+        ):
+            return current.model_copy(update={"state": "enabled"})
+        return TodoReminder(**rule.model_dump(), id=uuid4())
+
+    def update_action_schedule(
+        self,
+        action_id: UUID,
+        request: ActionScheduleUpdate,
+        *,
+        available: bool,
+        now: datetime,
+    ) -> Action:
+        with self._mutation_lock:
+            action = self.load_action(action_id)
+            schedule = request.schedule
+            if schedule == action.schedule:
+                return action
+            if action.revision != request.expected_revision:
+                raise ActionConflictError("The action changed. Reload its schedule before saving.")
+            if action.state != "active" or (isinstance(action, TodoAction) and action.completed_at):
+                raise ActionConflictError("This action is no longer active.")
+            legacy = (
+                self.load_recurring_reminder(action_id)
+                if isinstance(action, (ActivityAction, PracticeAction))
+                else None
+            )
+            previous = action.schedule
+            if previous is None and isinstance(action, TodoAction) and action.reminder:
+                rule = action.reminder
+                previous = ActionSchedule(
+                    date=action.settings.due_date,
+                    time_zone=rule.time_zone,
+                    alert="custom",
+                    custom={"date": rule.date, "time": rule.time, "time_zone": rule.time_zone},
+                )
+            self._validate_action_schedule(
+                action.type,
+                schedule,
+                now,
+                previous=previous,
+                allow_legacy=legacy is not None and legacy.rule.state == "enabled",
+            )
+            if schedule.alert not in ("off", "legacy") and schedule.alert != (
+                previous.alert if previous else None
+            ):
+                if not available:
+                    raise ActionConflictError("Reminders are currently unavailable.")
+                if not self.action_is_confirmed(action):
+                    raise ActionConflictError("Confirm the action before enabling reminders.")
+            fields = {"schedule": schedule, "revision": action.revision + 1}
+            if isinstance(action, MoodAction):
+                if (
+                    schedule.alert != "off"
+                    and action.settings.configuration.input_kind != "numeric_0_10"
+                ):
+                    raise ActionConflictError("Reminders are unavailable for this mood scale.")
+                fields.update(
+                    settings=self._mood_schedule_settings(action.settings, schedule),
+                    reminder_schedule_revision=action.revision + 1,
+                    reminders_enabled=schedule.alert != "off",
+                )
+            elif isinstance(action, TodoAction):
+                fields.update(
+                    settings=action.settings.model_copy(update={"due_date": schedule.date}),
+                    reminder=self._scheduled_todo_reminder(action, schedule),
+                    completed_at=next(
+                        (
+                            entry.completed_at
+                            for entry in action.occurrence_completions
+                            if not schedule.repeat and entry.local_date == schedule.date
+                        ),
+                        None,
+                    ),
+                )
+            elif legacy and legacy.published and action.schedule_publication is None:
+                old = one_off_window(
+                    legacy.published.local_date, legacy.rule.time, ZoneInfo(legacy.rule.time_zone)
+                )
+                if old:
+                    fields["schedule_publication"] = legacy.published.model_copy(
+                        update={"scheduled_at": old.scheduled_at},
+                    )
+            updated = action.model_copy(update=fields)
+            self._atomic_write(self._action_path(action_id), updated.model_dump(mode="json"))
+            return updated
+
+    def publish_action_schedule(
+        self,
+        action: ActivityAction | PracticeAction,
+        publication: PublishedRecurringReminder,
+    ) -> bool:
+        with self._mutation_lock:
+            if (
+                self.load_recurring_action(action.id) != action
+                or not self.reminder_preferences().actions
+                or not self.action_is_confirmed(action)
+            ):
+                return False
+            updated = action.model_copy(update={"schedule_publication": publication})
+            self._atomic_write(self._action_path(action.id), updated.model_dump(mode="json"))
+            return True
+
     def load_todo(self, action_id: UUID) -> TodoAction:
         action = self.load_action(action_id)
         if not isinstance(action, TodoAction):
@@ -801,10 +1018,18 @@ class ActionService:
         with self._mutation_lock:
             action = self.load_recurring_action(action_id)
             current = self.load_recurring_reminder(action_id)
-            if current and current.rule == request.rule:
+            if action.schedule and action.schedule.alert not in ("legacy", "off"):
+                raise ActionConflictError("Edit this reminder in the action’s Schedule card.")
+            same_rule = current is not None and current.rule == request.rule
+            switch_to_legacy = (
+                action.schedule is not None
+                and action.schedule.alert == "off"
+                and request.rule.state == "enabled"
+            )
+            if same_rule and not switch_to_legacy:
                 return current
             revision = current.revision if current else 0
-            if request.expected_revision != revision:
+            if not same_rule and request.expected_revision != revision:
                 raise ActionConflictError("The reminder changed. Reload it before saving.")
             if request.rule.state == "enabled" and (
                 (not available and current is None)
@@ -812,13 +1037,26 @@ class ActionService:
                 or not self.action_is_confirmed(action)
             ):
                 raise ActionConflictError("An active, confirmed action is required for reminders.")
-            updated = RecurringReminderRecord(rule=request.rule, revision=revision + 1)
-            if current and current.rule.model_dump(exclude={"state"}) == request.rule.model_dump(
-                exclude={"state"}
-            ):
-                updated.published = current.published
-            path = self._recurring_reminder_path(action_id)
-            self._atomic_write(path, updated.model_dump(mode="json"))
+            if same_rule:
+                updated = current
+            else:
+                updated = RecurringReminderRecord(rule=request.rule, revision=revision + 1)
+                if current and current.rule.model_dump(
+                    exclude={"state"}
+                ) == request.rule.model_dump(exclude={"state"}):
+                    updated.published = current.published
+                path = self._recurring_reminder_path(action_id)
+                self._atomic_write(path, updated.model_dump(mode="json"))
+            if switch_to_legacy:
+                # The legacy API explicitly schedules an independent recurring alert.
+                # Commit the switch after its rule exists. A retry can finish the switch.
+                action = action.model_copy(
+                    update={
+                        "schedule": action.schedule.model_copy(update={"alert": "legacy"}),
+                        "revision": action.revision + 1,
+                    }
+                )
+                self._atomic_write(self._action_path(action_id), action.model_dump(mode="json"))
             return updated
 
     def publish_recurring_reminder(
@@ -845,6 +1083,8 @@ class ActionService:
         with self._mutation_lock:
             action = self.load_todo(action_id)
             rule = request.rule
+            if action.schedule and action.schedule.repeat:
+                raise ActionConflictError("Edit this repeating To-do in its Schedule card.")
             current = action.reminder
             if self._todo_reminder_rule(current) == rule:
                 return action
@@ -869,9 +1109,17 @@ class ActionService:
                 reminder = current.model_copy(update={"state": rule.state})
             else:
                 reminder = TodoReminder(**rule.model_dump(), id=uuid4())
-            updated = action.model_copy(
-                update={"reminder": reminder, "revision": action.revision + 1}
-            )
+            changes = {"reminder": reminder, "revision": action.revision + 1}
+            if action.schedule is not None:
+                changes["schedule"] = action.schedule.model_copy(
+                    update={
+                        "alert": "custom" if rule.state == "enabled" else "off",
+                        "custom": CustomActionAlert(
+                            date=rule.date, time=rule.time, time_zone=rule.time_zone
+                        ),
+                    }
+                )
+            updated = action.model_copy(update=changes)
             self._atomic_write(self._action_path(action_id), updated.model_dump(mode="json"))
             return updated
 
@@ -902,13 +1150,84 @@ class ActionService:
                 or not self.action_is_confirmed(action)
             ):
                 return None
-            window = one_off_window(rule.date, rule.time, ZoneInfo(rule.time_zone))
+            window = (
+                one_off_alert(action.schedule)
+                if action.schedule
+                else one_off_window(rule.date, rule.time, ZoneInfo(rule.time_zone))
+            )
             if window is None or not window.scheduled_at <= now < window.deadline(DELIVERY_WINDOW):
                 return None
             published = rule.model_copy(update={"published_at": now})
             updated = action.model_copy(update={"reminder": published})
             self._atomic_write(self._action_path(action_id), updated.model_dump(mode="json"))
             return published
+
+    def publish_todo_occurrence(
+        self, action_id: UUID, now: datetime
+    ) -> PublishedRecurringReminder | None:
+        with self._mutation_lock:
+            action = self.load_todo(action_id)
+            if (
+                not action.schedule
+                or not action.schedule.repeat
+                or action.completed_at
+                or not self.reminder_preferences().actions
+                or not self.action_is_confirmed(action)
+            ):
+                return None
+            occurrence = alert_occurrence(action.schedule, now)
+            if occurrence is None:
+                return None
+            day, window = occurrence
+            if (
+                now >= window.deadline(DELIVERY_WINDOW)
+                or (action.schedule_publication and action.schedule_publication.local_date == day)
+                or any(entry.local_date == day for entry in action.occurrence_completions)
+            ):
+                return None
+            published = PublishedRecurringReminder(
+                local_date=day, published_at=now, scheduled_at=window.scheduled_at
+            )
+            updated = action.model_copy(update={"schedule_publication": published})
+            self._atomic_write(self._action_path(action_id), updated.model_dump(mode="json"))
+            return published
+
+    def complete_todo_occurrence(self, action_id: UUID, day: date, now: datetime) -> TodoAction:
+        with self._mutation_lock:
+            action = self.load_todo(action_id)
+            if any(entry.local_date == day for entry in action.occurrence_completions):
+                return action
+            schedule = action.schedule
+            if action.completed_at or not schedule or not schedule.repeat:
+                raise ActionConflictError("This To-do is not a repeating action.")
+            if not self.action_is_confirmed(action):
+                raise ActionConflictError("Confirm this To-do before completing it.")
+            occurrences = occurrence_schedule(schedule, schedule.time or "00:00")
+            if not occurrences or not occurrences.includes(day):
+                raise ActionConflictError("This date is not part of the To-do schedule.")
+            today = now.astimezone(occurrences.zone).date()
+            if day > today:
+                # An early alert may explicitly open tomorrow's occurrence. Never
+                # complete future occurrences that have not yet been made available.
+                publication = action.schedule_publication
+                current = alert_occurrence(schedule, now)
+                if (
+                    not publication
+                    or publication.local_date != day
+                    or not current
+                    or current[0] != day
+                    or publication.scheduled_at != current[1].scheduled_at
+                    or now < publication.published_at
+                ):
+                    raise ActionConflictError("This occurrence is not available yet.")
+            # A completion is an outcome, not an edit to the approved plan. Keep
+            # plan revision stable and update the ledger under the mutation lock.
+            entry = TodoOccurrenceCompletion(local_date=day, completed_at=now)
+            updated = action.model_copy(
+                update={"occurrence_completions": [*action.occurrence_completions, entry]}
+            )
+            self._atomic_write(self._action_path(action_id), updated.model_dump(mode="json"))
+            return updated
 
     def complete_todo(self, action_id: UUID) -> TodoAction:
         with self._mutation_lock:
@@ -917,6 +1236,8 @@ class ActionService:
                 raise ActionNotFoundError("To-do was not found")
             if action.completed_at is not None:
                 return action
+            if action.schedule and action.schedule.repeat:
+                raise ActionConflictError("Choose the occurrence date for this repeating To-do.")
             completed = action.model_copy(
                 update={"completed_at": datetime.now(UTC), "revision": action.revision + 1}
             )
@@ -933,6 +1254,24 @@ class ActionService:
             if action.revision != request.expected_revision:
                 raise ActionConflictError(
                     "The To-do changed. Reopen it before updating its due date."
+                )
+            if action.schedule is not None:
+                if action.schedule.repeat:
+                    raise ActionConflictError("Edit this repeating To-do in its Schedule card.")
+                changes = {"date": request.due_date}
+                if request.due_date is None and action.schedule.alert in (
+                    "at",
+                    "before_15",
+                    "before_60",
+                    "before_day",
+                ):
+                    changes["alert"] = "off"
+                schedule = action.schedule.model_copy(update=changes)
+                return self.update_action_schedule(
+                    action_id,
+                    ActionScheduleUpdate(schedule=schedule, expected_revision=action.revision),
+                    available=True,
+                    now=datetime.now(UTC),
                 )
             settings = action.settings.model_copy(update={"due_date": request.due_date})
             updated = action.model_copy(
@@ -1021,7 +1360,11 @@ class ActionService:
                 )
             if action.state != "active":
                 raise ActionConflictError("This Action is not active")
-            zone_name = action.settings.preferred_time_zone or time_zone
+            zone_name = (
+                action.schedule.time_zone
+                if action.schedule
+                else action.settings.preferred_time_zone or time_zone
+            )
             now = (at or datetime.now(UTC)).astimezone(ZoneInfo(zone_name))
             today = now.date()
             matches = [
@@ -1118,6 +1461,18 @@ class ActionService:
         with self._mutation_lock:
             action = self.load_mood_action(action_id)
             changes = request.model_dump(exclude={"expected_revision", "reminders_enabled"})
+            if action.schedule is not None:
+                if any(getattr(action.settings, key) != value for key, value in changes.items()):
+                    raise ActionConflictError("Edit this schedule in the action’s Schedule card.")
+                if request.reminders_enabled is None:
+                    return action
+                return self.set_mood_reminders(
+                    action_id,
+                    request.reminders_enabled,
+                    request.expected_revision,
+                    available=available,
+                    now=now,
+                )
             if action.settings.duration_kind == "unscheduled":
                 changes["duration_kind"] = "ongoing"
             if any(getattr(action.settings, key) != value for key, value in changes.items()):
@@ -1173,6 +1528,25 @@ class ActionService:
                 return action
             if expected_revision is not None and action.revision != expected_revision:
                 raise ActionConflictError("The action changed. Reload its schedule before saving.")
+            if action.schedule is not None:
+                try:
+                    schedule = ActionSchedule.model_validate(
+                        action.schedule.model_dump()
+                        | {
+                            "alert": "at" if enabled else "off",
+                        }
+                    )
+                except ValidationError as error:
+                    raise ActionValidationError(
+                        "Choose a date and reminder time before enabling reminders.",
+                        reason="invalid_schedule",
+                    ) from error
+                return self.update_action_schedule(
+                    action_id,
+                    ActionScheduleUpdate(schedule=schedule, expected_revision=action.revision),
+                    available=available,
+                    now=now or datetime.now(UTC),
+                )
             if enabled:
                 self._validate_reminder_enable(action, available, now or datetime.now(UTC))
             updated = action.model_copy(

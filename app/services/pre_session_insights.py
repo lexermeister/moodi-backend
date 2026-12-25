@@ -453,20 +453,35 @@ class PreSessionInsightsService:
                             "feelings_after": attempt.feelings_after,
                         }
                     )
-            elif action.completed_at:
-                day = action.completed_at.astimezone(zone).date()
-                if in_interval(day, action.completed_at):
-                    if outcome:
-                        outcome.records.append(RecordedOutcome(day=day, outcome="completed"))
-                    evidence.append(
-                        {
-                            "id": f"todo:{action.id}",
-                            "kind": "todo_completion",
-                            "date": day.isoformat(),
-                            "agreement_ids": links,
-                            "task": action.settings.exact_task,
-                        }
+            else:
+                completions = [
+                    (f"todo:{action.id}:{entry.local_date}", entry.local_date, entry.completed_at)
+                    for entry in action.occurrence_completions
+                ]
+                if action.completed_at and not any(
+                    entry.completed_at == action.completed_at
+                    for entry in action.occurrence_completions
+                ):
+                    completions.append(
+                        (
+                            f"todo:{action.id}",
+                            action.completed_at.astimezone(zone).date(),
+                            action.completed_at,
+                        )
                     )
+                for completion_id, day, completed_at in completions:
+                    if in_interval(day, completed_at):
+                        if outcome:
+                            outcome.records.append(RecordedOutcome(day=day, outcome="completed"))
+                        evidence.append(
+                            {
+                                "id": completion_id,
+                                "kind": "todo_completion",
+                                "date": day.isoformat(),
+                                "agreement_ids": links,
+                                "task": action.settings.exact_task,
+                            }
+                        )
         for outcome in outcomes:
             outcome.records.sort(key=lambda item: (item.day, item.outcome, item.reported_date_only))
         mood_entries.sort(key=lambda item: (item.values.entry_time, item.updated_at, str(item.id)))
