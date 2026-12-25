@@ -2,7 +2,7 @@ import re
 import sqlite3
 from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Protocol
@@ -10,11 +10,11 @@ from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
 from app.core.logging import get_logger
-from app.schemas.reminders import TodoReminderCard
 from app.services.actions import ActionStorageError, ActionValidationError
 from app.services.expo_push import ExpoPush
 from app.services.mood_reminders import MoodReminderService
 from app.services.recurring_reminders import RecurringReminderService
+from app.services.reminder_grounding import is_sensitive
 from app.services.reminder_scheduler import DELIVERY_WINDOW, local_day_expiry
 from app.services.session_reminders import SessionReminderService
 from app.services.todo_reminders import TodoReminderService
@@ -35,14 +35,19 @@ class PushCard(Protocol):
     def published_at(self) -> datetime | None: ...
     @property
     def expires_at(self) -> datetime: ...
+    @property
+    def context(self) -> str: ...
 
 
+# On iPhone the notification is the whole reminder, so it says what is due and why. Other people
+# may see it on a locked screen, so anything without a suitable name keeps this general wording.
 @dataclass(frozen=True)
 class PushOccurrence:
     id: UUID
     published_at: datetime
     expires_at: datetime
-    title: str | None = None
+    title: str = "Moodi"
+    body: str = "You have a reminder in Moodi."
 
 
 class PushReminders:
@@ -173,22 +178,24 @@ class PushReminders:
                 card.id,
                 card.published_at,
                 local_day_expiry(card.local_date, ZoneInfo(card.time_zone)),
+                # The prepared text can mention how someone has been, so it stays inside Moodi.
+                title="Time for your check-in",
+                body="Take a moment to reflect on how your day has been.",
             )
-        cards: list[PushCard] = [
-            *self.todos.feed(),
-            *(card for _, card in self.recurring.feed()),
+        cards: list[tuple[PushCard, str | None]] = [
+            *((card, card.title) for card in self.todos.feed()),
+            *(
+                (card, None if is_sensitive(card.text) else card.text)
+                for _, card in self.recurring.feed()
+            ),
         ]
         session = self.sessions.card()
         if session:
-            cards.append(session)
-        for card in cards:
+            cards.append((session, session.text))
+        for card, name in cards:
             if card.published_at:
-                yield PushOccurrence(
-                    card.id,
-                    card.published_at,
-                    card.expires_at,
-                    title=card.title if isinstance(card, TodoReminderCard) else None,
-                )
+                item = PushOccurrence(card.id, card.published_at, card.expires_at)
+                yield replace(item, title=name, body=card.context) if name else item
 
     def tick(self) -> None:
         if not self.enabled or not self.database.is_file():
@@ -259,7 +266,11 @@ class PushReminders:
                 )
             return
         result = self.provider.send(
-            device["token"], item.id, int(item.expires_at.timestamp()), title=ready.title or "Moodi"
+            device["token"],
+            item.id,
+            int(item.expires_at.timestamp()),
+            title=ready.title,
+            body=ready.body,
         )
         delay = RECEIPT_DELAY if result.ticket else timedelta(seconds=30 * claimed["attempts"])
         next_at = now + delay

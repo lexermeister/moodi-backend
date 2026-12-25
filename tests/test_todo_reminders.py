@@ -106,7 +106,7 @@ def test_confirmed_todo_reminder_uses_shared_scheduler_and_workspace_preferences
             {
                 "to": token,
                 "title": "Book a work check-in",
-                "body": "You have a reminder in Moodi.",
+                "body": "You added this to your plan. Ready to take that step?",
                 "data": {"reminderId": first["id"]},
                 "expiration": int(datetime.fromisoformat(item["card"]["expires_at"]).timestamp()),
             }

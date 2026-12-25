@@ -492,33 +492,40 @@ def test_unreadable_context_never_blocks_the_feed(recordings_dir):
         assert moodi.card()["context"] == ACTION_CONTEXT
 
 
-@pytest.mark.parametrize(
-    ("kind", "title"), [("activity", "Moodi"), ("practice", "Moodi"), ("todo", "Email manager")]
-)
-def test_push_and_logs_never_carry_the_reason(recordings_dir, caplog, kind, title):
-    caplog.set_level(logging.DEBUG)
+def capture_pushes(moodi):
     pushes = []
 
     def provider(request):
-        pushes.append(request.content.decode())
+        pushes.append(json.loads(request.content))
         return httpx.Response(200, json={"data": {"status": "ok", "id": "ticket"}})
 
+    moodi.services.push_reminders.provider = ExpoPush(None, transport=httpx.MockTransport(provider))
+    token = {"token": "ExpoPushToken[fictional-token]"}
+    moodi.request("PUT", f"/reminders/push/devices/{uuid4()}", token, 204)
+    return pushes
+
+
+@pytest.mark.parametrize(
+    ("kind", "name"),
+    [("activity", "10-minute walk"), ("practice", "Box breathing"), ("todo", "Email manager")],
+)
+def test_an_iphone_notification_says_what_is_due_and_why(recordings_dir, caplog, kind, name):
+    caplog.set_level(logging.DEBUG)
     with planned(recordings_dir, kind) as moodi:
-        moodi.services.push_reminders.provider = ExpoPush(
-            None, transport=httpx.MockTransport(provider)
-        )
-        token = {"token": "ExpoPushToken[fictional-token]"}
-        moodi.request("PUT", f"/reminders/push/devices/{uuid4()}", token, 204)
+        pushes = capture_pushes(moodi)
         moodi.book_session(DUE + timedelta(hours=24))
         moodi.tick(minutes=1)
         moodi.tick(seconds=15)
+        assert {push["title"]: push["body"] for push in pushes} == {
+            name: SENTENCES[name],
+            "Your next session is tomorrow.": SENTENCES[None],
+        }
         assert len(pushes) == 2
-        payloads = [json.loads(push) for push in pushes]
-        # A To-do shows its saved name. Nothing else about an action or session leaves Moodi.
-        assert sorted(payload["title"] for payload in payloads) == sorted(["Moodi", title])
-        for payload in payloads:
-            assert payload["body"] == "You have a reminder in Moodi."
-            assert payload["data"].keys() == {"reminderId"}
+        for push in pushes:
+            assert push.keys() == {"to", "title", "body", "data", "expiration"}
+            assert push["data"].keys() == {"reminderId"}
+        # The words the line came from stay on the server.
+        assert not any(reason in str(pushes) for reason in REASONS.values())
     for private in (
         "walk",
         "space that",
@@ -526,9 +533,18 @@ def test_push_and_logs_never_carry_the_reason(recordings_dir, caplog, kind, titl
         "email manager",
         "evenings",
         "went",
-        "on your mind",
+        "your mind",
     ):
         assert private not in caplog.text.casefold()
+
+
+def test_a_notification_shows_neutral_wording_when_a_line_is_not_confirmed(recordings_dir):
+    with planned(recordings_dir) as moodi:
+        pushes = capture_pushes(moodi)
+        moodi.fake.verdicts = [verdict(same_meaning=False)]
+        moodi.tick(minutes=1)
+        [push] = pushes
+        assert (push["title"], push["body"]) == ("10-minute walk", ACTION_CONTEXT)
 
 
 def test_context_stays_with_its_owner(tmp_path):

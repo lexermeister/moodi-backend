@@ -1,5 +1,6 @@
 import json
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
+from types import SimpleNamespace
 from uuid import uuid4
 
 import httpx
@@ -77,8 +78,8 @@ def test_shared_scheduler_delivers_a_session_once_and_cleans_up_invalid_tokens(r
                 "/--/api/v2/push/send",
                 {
                     "to": TOKEN,
-                    "title": "Moodi",
-                    "body": "You have a reminder in Moodi.",
+                    "title": "Your next session is tomorrow.",
+                    "body": "Take a moment to review what you want to bring.",
                     "data": {"reminderId": card["id"]},
                     "expiration": int((now + timedelta(days=1)).timestamp()),
                 },
@@ -100,6 +101,48 @@ def test_shared_scheduler_delivers_a_session_once_and_cleans_up_invalid_tokens(r
         assert client.get(path).json() == {"available": True, "registered": False}
         assert client.put(path + "/refresh", json={"token": TOKEN}).status_code == 204
         assert not client.get(path).json()["registered"]
+
+
+def test_private_wording_stays_out_of_notifications(tmp_path):
+    now = datetime(2027, 1, 2, 15, tzinfo=UTC)
+    sent = []
+
+    def provider(request):
+        payload = json.loads(request.content)
+        sent.append((payload["title"], payload["body"]))
+        return httpx.Response(200, json={"data": {"status": "ok", "id": "ticket"}})
+
+    def card(**values):
+        return SimpleNamespace(
+            id=uuid4(), published_at=now, expires_at=now + timedelta(hours=1), **values
+        )
+
+    check_in = card(
+        text="After a low day, how are things?", local_date=date(2027, 1, 2), time_zone="UTC"
+    )
+    todo = card(title=None, text="A long agreement.", context="Why.")
+    activity = card(text="Walk before my medication", context="Why.")
+    pushes = PushReminders(
+        tmp_path / "push.sqlite3",
+        "workspace",
+        ExpoPush(None, transport=httpx.MockTransport(provider)),
+        SimpleNamespace(feed=lambda: SimpleNamespace(reminders=[check_in])),
+        SimpleNamespace(feed=lambda: [todo]),
+        SimpleNamespace(feed=lambda: [("activity", activity)]),
+        SimpleNamespace(card=lambda: None),
+        enabled=True,
+        now=lambda: now,
+    )
+    pushes.register(uuid4(), TOKEN)
+    pushes.tick()
+    general = ("Moodi", "You have a reminder in Moodi.")
+    assert sent == [
+        # Mood check-in text is written for inside Moodi and can mention how someone has been.
+        ("Time for your check-in", "Take a moment to reflect on how your day has been."),
+        # An older To-do has no short name, and the activity names a medical detail.
+        general,
+        general,
+    ]
 
 
 def test_registration_scoped_to_one_owner_and_refresh_cannot_undo_logout(recordings_dir):
@@ -145,6 +188,10 @@ def test_expo_transport_distinguishes_throttles_from_ambiguous_failures():
         return httpx.Response(429 if token == "throttled" else 503)
 
     push = ExpoPush(None, transport=httpx.MockTransport(provider))
-    assert push.send("throttled", uuid4(), 0).status == "retry"
-    assert push.send("timeout", uuid4(), 0).status == "unknown"
-    assert push.send("server error", uuid4(), 0).status == "unknown"
+
+    def send(token):
+        return push.send(token, uuid4(), 0, title="Moodi", body="You have a reminder in Moodi.")
+
+    assert send("throttled").status == "retry"
+    assert send("timeout").status == "unknown"
+    assert send("server error").status == "unknown"

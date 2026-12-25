@@ -35,8 +35,8 @@ FOCUS = "Work has been taking over your evenings."
 SENTENCES = {
     "10-minute walk": "You wanted a little space that's just for you. This walk could be it.",
     "Box breathing": "This is your moment to settle. Ready to breathe?",
-    "Email manager": "Calmer evenings sounded good to you. This email could be a step toward them.",
-    None: "The evening walks were on your mind. Worth talking through how they went.",
+    "Email manager": "You wanted calmer evenings. This email could be a start.",
+    None: "The evening walks were on your mind. Worth talking through.",
 }
 REASONS = {
     "10-minute walk": "to make space for myself",
