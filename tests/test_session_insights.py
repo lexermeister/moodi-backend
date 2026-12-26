@@ -258,7 +258,7 @@ def test_insights_are_structured_saved_and_cached(
     assert payload["recording_id"] == recording["id"]
     assert payload["draft_id"].startswith("sha256:")
     assert payload["source_version"].startswith("sha256:")
-    assert payload["prompt_version"] == "v0.13.0"
+    assert payload["prompt_version"] == "v0.14.0"
     assert payload["model"] == "gpt-6-luna"
     assert payload["result"]["status"] == "draft"
     assert payload["result"]["sections"][0]["heading"] == "Today's focus"
@@ -453,6 +453,7 @@ def test_summary_saved_before_the_short_layout_is_kept_as_it_was(
     completed = service.load_completed(UUID(recording["id"]))
     call = fake_openai.responses.calls[-1]
     input_data = json.loads(call["input"][1]["content"].split("\n", 1)[1])
+    del input_data["calendar"]  # Follows from session_date, so it is not part of the request.
     fingerprint = service._request_fingerprint(input_data, prompt_version="v0.12.0")
     [section] = completed.result.sections
     result = completed.result.model_copy(
@@ -511,7 +512,7 @@ def test_stale_prompt_cache_is_regenerated(
     regenerated = insights_client.post(endpoint, json={})
 
     assert regenerated.status_code == 200
-    assert regenerated.json()["prompt_version"] == "v0.13.0"
+    assert regenerated.json()["prompt_version"] == "v0.14.0"
     assert fake_openai.responses.insights_call_count == 2
 
 

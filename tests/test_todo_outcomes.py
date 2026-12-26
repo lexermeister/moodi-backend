@@ -273,7 +273,7 @@ def test_wave_resolves_recurring_local_date_and_never_reuses_completion(tmp_path
             item = next(
                 item for item in facts["observations"]["actions"] if item["kind"] == "To-do"
             )
-            assert item["repeat"] == "weekdays"
+            assert item["repeat"] == "Weekdays"
             if message == "What’s open?":
                 return answer("show_wave_actions")
             if message == "I finished it with a race":

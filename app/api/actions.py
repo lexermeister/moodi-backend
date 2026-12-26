@@ -321,7 +321,12 @@ def update_todo_due_date(
 ) -> TodoAction:
     try:
         action = get_action_service(request).update_todo_due_date(action_id, payload)
-    except (ActionNotFoundError, ActionConflictError, ActionStorageError) as error:
+    except (
+        ActionNotFoundError,
+        ActionConflictError,
+        ActionValidationError,
+        ActionStorageError,
+    ) as error:
         _raise_action_error(error, event="todo_due_date_update_failed")
     logger.info("Saved the to-do due date. | event=todo_due_date_updated action_id=%s", action_id)
     return action

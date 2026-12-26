@@ -1,7 +1,7 @@
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 from hashlib import sha256
 from io import BytesIO
 from time import time
@@ -84,9 +84,7 @@ def summary_payload(draft, **updates):
     } | updates
 
 
-def confirm_plan(
-    patient, base, draft, *, todo_details=None, skip_todo=False, activity_schedule=None
-):
+def confirm_plan(patient, base, draft, *, todo_details=None, skip_todo=False):
     actions = []
     for candidate in draft["result"]["action_candidates"]:
         if candidate["type"] == "todo":
@@ -108,14 +106,11 @@ def confirm_plan(
                     "reference_period",
                 )
             }
-            if activity_schedule is None:
-                settings |= {"reminder_time": "19:15", "reminder_time_zone": "Asia/Dubai"}
             skip = False
-        schedule = (
-            activity_schedule
-            if candidate["type"] == "do_enjoyable_or_meaningful_activity"
-            else None
-        )
+        schedule = None
+        if candidate["type"] == "do_enjoyable_or_meaningful_activity":
+            suggestion = candidate["suggested_schedule"]
+            schedule = {key: suggestion[key] for key in ("date", "time", "time_zone")}
         action_review = read(
             patient.put(
                 base + f"/action-candidates/{candidate['id']}/review",
@@ -169,29 +164,21 @@ def reviewer_post(browser, path, token, **options):
     )
 
 
-def test_structured_activity_preserves_agreed_relative_timing(tmp_path):
+def test_an_agreed_relative_evening_reaches_the_therapist_as_a_date_and_time(tmp_path):
     app = guest_app(tmp_path)
     with guest(app) as patient:
         open_workspace(patient)
         base, draft = create_sample(patient)
         read(patient.put(base + "/insights/review", json=summary_payload(draft)))
-        activity, _ = confirm_plan(
-            patient, base, draft, activity_schedule={"time": "19:15", "time_zone": "Asia/Dubai"}
-        )
-        assert activity["schedule"]["date"] is None
-        assert activity["schedule"]["repeat"] is None
-        assert activity["schedule"]["time"] == "19:15"
-        assert activity["schedule"]["time_zone"] == "Asia/Dubai"
+        confirm_plan(patient, base, draft)
         _, token = share(patient, base + PUBLIC)
         snapshot = read(reviewer_post(guest(app), "snapshot", token))["snapshot"]
 
+    second_evening = date.fromisoformat(draft["session_date"]) + timedelta(days=2)
     assert snapshot["actions"][0] == {
         "title": "Take a five-minute walk",
         "instructions": ACTIVITY,
-        "details": {
-            "Time": "19:15 (Asia/Dubai)",
-            "Agreed timing": "Second evening after the session, 7:15 p.m. Dubai time",
-        },
+        "details": {"Date": second_evening.isoformat(), "Time": "19:15 (Asia/Dubai)"},
     }
 
 
@@ -259,7 +246,7 @@ def test_requires_both_reviews_and_shares_only_exact_allowed_snapshot(tmp_path, 
             for section in review["sections"]
         ]
         assert [action["instructions"] for action in snapshot["actions"]] == [ACTIVITY, TODO]
-        assert snapshot["actions"][0]["details"]["Reminder"] == "19:15 (Asia/Dubai)"
+        assert snapshot["actions"][0]["details"]["Time"] == "19:15 (Asia/Dubai)"
         assert snapshot["actions"][1]["details"]["Due date"] == "2027-05-12"
         assert workspace_id not in result.text and draft["recording_id"] not in result.text
         assert not any(
@@ -616,17 +603,41 @@ def test_mood_plan_and_reminder_keep_using_saved_schedule(tmp_path):
 
 
 @pytest.mark.parametrize(
-    ("frequency", "timing", "schedule", "expected_schedule"),
+    ("frequency", "timing", "suggested_date", "schedule", "expected_schedule"),
     [
         (
             "Every other day",
             "Before lunch",
+            None,
             None,
             {"Frequency": "Every other day", "When": "Before lunch"},
         ),
         (
             "Every other day",
             "Before lunch",
+            "2027-05-12",
+            {"date": "2027-05-12", "time": "12:00", "every_days": 2},
+            {
+                "Starts": "2027-05-12",
+                "Time": "12:00 (Asia/Dubai)",
+                "Frequency": "Every 2 days",
+            },
+        ),
+        (
+            "Three times a week",
+            "After work",
+            "2027-05-12",
+            {"date": "2027-05-12", "time": "18:00", "days": ["monday", "wednesday", "friday"]},
+            {
+                "Starts": "2027-05-12",
+                "Time": "18:00 (Asia/Dubai)",
+                "Frequency": "Mon, Wed, Fri",
+            },
+        ),
+        (
+            "Every other day",
+            "Before lunch",
+            None,
             {"time": "11:30"},
             {
                 "Time": "11:30 (Asia/Dubai)",
@@ -637,19 +648,21 @@ def test_mood_plan_and_reminder_keep_using_saved_schedule(tmp_path):
         (
             "Every day",
             "2027-05-12",
+            None,
             {"date": "2027-05-12", "repeat": "daily"},
             {"Starts": "2027-05-12", "Frequency": "Daily"},
         ),
         (
             "One-off",
             "at 11:30 a.m.",
+            None,
             {"time": "11:30"},
             {"Time": "11:30 (Asia/Dubai)"},
         ),
     ],
 )
 def test_practice_snapshot_has_instruction_details_without_patient_history(
-    frequency, timing, schedule, expected_schedule
+    frequency, timing, suggested_date, schedule, expected_schedule
 ):
     candidate = practice_candidate(
         technique="Slow exhale",
@@ -659,6 +672,12 @@ def test_practice_snapshot_has_instruction_details_without_patient_history(
         frequency=frequency,
         timing=timing,
         resource_url="https://example.invalid/practice",
+        suggested_schedule={
+            "date": suggested_date,
+            "time": "12:00",
+            "time_zone": None,
+            "duration_days": None,
+        },
     )
     action = PracticeAction(
         id=uuid4(),

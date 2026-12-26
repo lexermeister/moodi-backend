@@ -36,7 +36,7 @@ from app.schemas.wave import (
     WaveTranscriptMessage,
     WaveTurn,
 )
-from app.services.action_schedule import alert_occurrence, occurrence_schedule
+from app.services.action_schedule import alert_occurrence, occurrence_schedule, repeat_label
 from app.services.actions import ActionConflictError, ActionError, ActionNotFoundError
 from app.services.agent_runner import StoredRun
 from app.services.wave_mood import SKIP_MOOD_DETAILS, collect_mood, save_mood
@@ -592,7 +592,7 @@ class WaveAgent:
                 done_today = self.actions.todo_completed_at(action, today if repeat else None)
                 todo = {
                     "today": today.isoformat(),
-                    "repeat": repeat,
+                    "repeat": action.schedule and repeat_label(action.schedule),
                     "available_today": available_today,
                     "completed": bool(done_today),
                     "completed_today": bool(

@@ -1,5 +1,6 @@
 from types import SimpleNamespace
 
+from app.schemas.session_insights import SuggestedSchedule
 from scripts.evaluate_action_prompt import evaluate_case
 
 CASE = {
@@ -38,6 +39,67 @@ def test_prompt_evaluation_accepts_supported_raw_output():
     )
     generator = SimpleNamespace(generate=lambda *_: SimpleNamespace(action_candidates=[correct]))
     assert evaluate_case(generator, "", CASE, 1)["passed"] is True
+
+
+def test_prompt_evaluation_compares_only_the_schedule_fields_a_case_names():
+    turns = [{"role": "client", "text": "I'll walk at quarter past seven tomorrow."}]
+    case = {"name": "walk", "turns": turns, "expected_types": ["activity"]}
+    walk = SimpleNamespace(
+        type="activity",
+        source_ids=["S10"],
+        source_excerpt=turns[0]["text"],
+        suggested_schedule=SuggestedSchedule(
+            date="2026-11-26", time="19:15", time_zone=None, duration_days=None
+        ),
+    )
+    generator = SimpleNamespace(generate=lambda *_: SimpleNamespace(action_candidates=[walk]))
+
+    def issues(expected):
+        return evaluate_case(generator, "", case | {"expected_schedule": expected}, 1)["issues"]
+
+    assert issues({"date": "2026-11-26", "time": {"any_of": ["19:00", "19:15"]}, "days": []}) == []
+    assert issues({"date": "2026-11-27"}) == ["wrong_schedule_date:2026-11-26"]
+    assert issues({"time_required": True}) == ["wrong_schedule_time_required:False"]
+    assert issues(None) == ["wrong_schedule_presence"]
+
+
+def test_prompt_evaluation_checks_the_schedule_of_each_type():
+    def candidate(kind, **schedule):
+        return SimpleNamespace(
+            type=kind,
+            source_ids=["S10"],
+            source_excerpt=CASE["turns"][0]["text"],
+            suggested_schedule=SuggestedSchedule(
+                **{"time": None, "time_zone": None, "duration_days": None} | schedule
+            ),
+        )
+
+    found = [candidate("mood", time="07:00", time_required=True), candidate("walk")]
+    generator = SimpleNamespace(generate=lambda *_: SimpleNamespace(action_candidates=found))
+    case = CASE | {
+        "expected_types": ["mood", "walk"],
+        "expected_schedules": {"mood": {"time": "19:00"}, "walk": {"time_required": True}},
+    }
+    assert evaluate_case(generator, "", case, 1)["issues"] == [
+        "wrong_schedule_time:07:00",
+        "wrong_schedule_time_required:False",
+    ]
+
+
+def test_prompt_evaluation_reports_what_was_suggested():
+    walk = SimpleNamespace(
+        type="record_mood",
+        exact_task="Log mood twice a day",
+        source_ids=["S10"],
+        source_excerpt=CASE["turns"][0]["text"],
+        suggested_schedule=SuggestedSchedule(
+            date="2026-11-26", time="19:15", time_zone=None, duration_days=None
+        ),
+    )
+    generator = SimpleNamespace(generate=lambda *_: SimpleNamespace(action_candidates=[walk]))
+    [action] = evaluate_case(generator, "", CASE, 1)["actions"]
+    assert action["task"] == "Log mood twice a day"
+    assert (action["schedule"]["date"], action["schedule"]["time"]) == ("2026-11-26", "19:15")
 
 
 def test_raw_prompt_evaluation_checks_todo_title_meaning_and_length():

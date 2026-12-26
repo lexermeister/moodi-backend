@@ -320,6 +320,7 @@ class ActionService:
                     created_at=reviewed_at,
                     revision=1,
                     schedule=request.schedule,
+                    time_required=self._time_required(candidate, request.schedule),
                     reminders_enabled=request.schedule is not None
                     and request.schedule.alert != "off",
                 )
@@ -439,6 +440,7 @@ class ActionService:
                     "The agreed assignment cannot be changed during setup",
                     reason="agreed_assignment_changed",
                 )
+            time_required = self._time_required(candidate, request.schedule)
             if request.schedule is not None:
                 self._validate_action_schedule(candidate.type, request.schedule, reviewed_at)
             if isinstance(candidate, TodoCandidate) and isinstance(settings, TodoActionSettings):
@@ -456,6 +458,7 @@ class ActionService:
                 source_excerpt=candidate.source_excerpt,
                 **extra,
                 schedule=request.schedule,
+                time_required=time_required,
                 settings=settings,
                 created_at=reviewed_at,
                 revision=1,
@@ -801,6 +804,20 @@ class ActionService:
             return updated
 
     @staticmethod
+    def _require_time(required: bool, schedule: ActionSchedule | None) -> None:
+        if required and not (schedule and schedule.date and schedule.time):
+            raise ActionValidationError(
+                "This action needs a date and a time.", reason="missing_required_time"
+            )
+
+    @staticmethod
+    def _time_required(candidate: ActionCandidate, schedule: ActionSchedule | None) -> bool:
+        suggestion = candidate.suggested_schedule
+        required = bool(suggestion and suggestion.time_required)
+        ActionService._require_time(required, schedule)
+        return required
+
+    @staticmethod
     def _validate_action_schedule(
         kind: str,
         schedule: ActionSchedule,
@@ -899,6 +916,7 @@ class ActionService:
                 raise ActionConflictError("The action changed. Reload its schedule before saving.")
             if action.state != "active" or (isinstance(action, TodoAction) and action.completed_at):
                 raise ActionConflictError("This action is no longer active.")
+            self._require_time(action.time_required, schedule)
             legacy = (
                 self.load_recurring_reminder(action_id)
                 if isinstance(action, (ActivityAction, PracticeAction))

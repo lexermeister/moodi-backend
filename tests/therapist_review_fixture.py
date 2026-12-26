@@ -1,6 +1,7 @@
 """Offline provider output grounded in the built-in Low Mood and Activation sample."""
 
 import json
+from datetime import date, timedelta
 from types import SimpleNamespace
 
 from app.schemas.session_insights import (
@@ -8,6 +9,7 @@ from app.schemas.session_insights import (
     InsightBullet,
     InsightFact,
     SessionInsightsResult,
+    SuggestedSchedule,
     TodoCandidate,
     TodoWordingResult,
 )
@@ -37,6 +39,7 @@ def fictional_review_provider(*, with_actions: bool = True) -> FakeOpenAIClient:
         ):
             return response
         result = response.output_parsed
+        session_date = date.fromisoformat(data["session_date"])
         result.facts = [
             InsightFact(id="F1", kind="client_report", text=SUMMARY, source_ids=["S42"]),
             InsightFact(id="F2", kind="goal", text=SECOND_POINT, source_ids=["S50"]),
@@ -60,6 +63,13 @@ def fictional_review_provider(*, with_actions: bool = True) -> FakeOpenAIClient:
                     reference_period=None,
                     source_excerpt="Five minutes. The second evening after today's session.",
                     source_ids=["S46", "S48", "S50", "S52"],
+                    suggested_schedule=SuggestedSchedule(
+                        date=session_date + timedelta(days=2),
+                        time="19:15",
+                        time_zone="Asia/Dubai",
+                        duration_days=None,
+                        time_required=True,
+                    ),
                 ),
                 TodoCandidate(
                     id="C2",
@@ -71,6 +81,12 @@ def fictional_review_provider(*, with_actions: bool = True) -> FakeOpenAIClient:
                     timing=None,
                     source_excerpt="I'll write it in my private notes within three days of today",
                     source_ids=["S104", "S106"],
+                    suggested_schedule=SuggestedSchedule(
+                        date=session_date + timedelta(days=3),
+                        time=None,
+                        time_zone=None,
+                        duration_days=None,
+                    ),
                 ),
             ]
         return response
