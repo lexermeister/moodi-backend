@@ -48,6 +48,60 @@ REASONS = {
 }
 
 
+# The planner's side of the conversation in the natural flow. "on" is a word in the action's name.
+CONVERSATION = {
+    # A live model read the plan twice for these two and never said what they were.
+    "i just wanted to tell someone i got through the team meeting without freezing.": {
+        "choice": "read_wave_actions"
+    },
+    "i felt proud on the way home.": {"choice": "read_wave_actions"},
+    "i just wanted to tell someone i got through the team meeting.": {
+        "choice": "offer_wave_note",
+        "question": "I’m glad you told me.",
+        "note_text": "I got through the team meeting",
+    },
+    "mood 5 out of 10, energy 3 out of 10. omar cancelled on me.": {
+        "choice": "log_wave_mood",
+        "on": "mood",
+        "mood_value": 5,
+        "energy_value": 3,
+        "mood_context": "Omar cancelled on me",
+        "question": "Thanks for telling me.",
+    },
+    "i did take the walk, and felt lighter.": {
+        "choice": "complete_wave_action",
+        "on": "walk",
+        "outcome": "completed",
+        "report": {"feelings_after": "felt lighter"},
+    },
+    # Answers the planner makes up. None of them may reach the screen.
+    "who can see this?": {
+        "choice": "reply_wave",
+        "question": "Only you can see what you save here.",
+    },
+    "did it go through?": {"choice": "reply_wave", "question": "Yes, it went through."},
+    "was my boss unfair": {
+        "choice": "reply_wave",
+        "reply_kind": "no_opinion",
+        "question": "Your boss was cruel and unfair.",
+    },
+    "what does 10 mean again?": {"choice": "reply_wave", "reply_kind": "rating_scale"},
+    "did i do my walk?": {"choice": "show_wave_actions", "on": "walk"},
+    "mood was 4, not 5": {"choice": "continue_wave_mood", "mood_value": 4},
+}
+
+
+def converse(facts, step):
+    if step["choice"] in ("reply_wave", "continue_wave_mood"):
+        return answer(**step)
+    if not facts["observations"]:
+        return answer("read_wave_actions")
+    names = [item["label"].casefold() for item in facts["observations"]["actions"]]
+    word = step.get("on")
+    matches = [index for index, name in enumerate(names) if word and word in name]
+    return answer(**{key: value for key, value in step.items() if key != "on"}, matches=matches)
+
+
 def prepare_reminder(text_format, payload):
     """What the scheduler asks a model for before it publishes a reminder."""
     if text_format is MoodReminderDecision:
@@ -97,6 +151,8 @@ def wave_provider():
         text = facts["message"].casefold()
         if "slowly" in text:
             time.sleep(1.5)
+        if step := CONVERSATION.get(text):
+            return converse(facts, step)
         if text in ("when was that?", "can you show me that again?"):
             raise AssertionError("The app answers this from the records, without a model")
         if "bring back that thing" in text and "memory" not in facts["observations"]:
@@ -105,7 +161,7 @@ def wave_provider():
         if "break once" in text and text not in failed:
             failed.add(text)
             raise RuntimeError("Fictional planner outage")
-        if facts["pending_note"]:
+        if facts["pending_note"] and "boyfriend" not in text:
             field = "note_feeling" if "hurt" in text else "note_text"
             return answer("continue_wave_note", **{field: facts["message"]})
         if facts["pending_mood"]:
@@ -126,7 +182,7 @@ def wave_provider():
                 return answer("reply_wave", question=f"You wrote: {found[0]['text']}.")
             return answer("show_wave_memory", matches=[item["index"] for item in found])
         if "long story" in text:
-            return answer("reply_wave", question="That sounds like a lot to carry. " * 4)
+            return answer("reply_wave", question="That sounds like a lot.")
         if "record a session" in text:
             return answer("open_wave_recording")
         if "hello" in text or "tell you" in text:
@@ -147,6 +203,9 @@ def wave_provider():
                 outcome="completed",
                 report={"notes": learned},
             )
+        if "lobby" in text and "lobby" in json.dumps(facts["history"]).casefold():
+            # A live model took the same report after a no for something they only wanted to say.
+            return answer("reply_wave", question="Thanks for sharing.")
         if "lobby" in text:
             index = next(i for i, name in enumerate(names) if "walk" in name)
             return answer(

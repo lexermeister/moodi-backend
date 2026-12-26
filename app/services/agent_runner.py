@@ -55,8 +55,14 @@ class StoredRun(BaseModel):
     wave_note: PendingWaveNote | None = None
     # The open question. A failed turn keeps it, because it was never answered.
     wave_question: str = ""
-    # They would rather just talk, so notes are not offered again unless they ask.
+    # What was not saved yet when something else came up, oldest first. It comes back by itself, and
+    # it needs its own yes like any other draft.
+    wave_waiting: list[PendingWaveMood | PendingWaveReport | PendingWaveNote] = []
+    # They would rather just talk, so no note or check-in is offered again unless they ask.
     wave_note_declined: bool = False
+    # The report they last chose not to log. Only telling it again or asking for it brings it back,
+    # as a draft that needs its own yes.
+    wave_refused: PendingWaveReport | None = None
     # What a short follow-up such as “what else?” refers to. The next turn uses it or drops it.
     wave_recall: WaveRecall | None = None
     # Messages answered from saved records. An app may still send its copy of those answers.

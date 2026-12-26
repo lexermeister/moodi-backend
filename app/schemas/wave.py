@@ -36,6 +36,7 @@ type WaveClarification = Literal[
     "reminder_day",
     "reminder_time",
     "reminder_schedule",
+    "open_draft",
 ]
 
 
@@ -138,6 +139,10 @@ class PendingWaveMood(StrictModel):
     # The measure in the last question, and the optional ones that were already asked about.
     asking: MoodMeasurement | None = None
     asked: list[MoodMeasurement] = Field(default_factory=list)
+    # A corrected score that fits more than one measure, until they say which one it is for.
+    correcting: int | None = Field(
+        default=None, ge=0, le=10, exclude_if=lambda value: value is None
+    )
     label: str | None = Field(default=None, max_length=120)
     feeling: str | None = Field(default=None, max_length=500)
     context: str | None = Field(default=None, max_length=1500)
@@ -211,7 +216,12 @@ class WaveDecision(StrictModel):
     todo_date: date | None = None
     time: str | None = Field(default=None, pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")
     question: str | None = Field(default=None, max_length=160)
-    reply_kind: MoodSupport | Literal["out_of_scope"] | None = None
+    # What plain conversation is about. The app has its own answer for each.
+    reply_kind: (
+        MoodSupport
+        | Literal["out_of_scope", "save_status", "about_moodi", "rating_scale", "no_opinion"]
+        | None
+    ) = None
     clarify_about: WaveClarification | None = None
     report: WaveReportDetails | None = None
     skip_details: bool = False

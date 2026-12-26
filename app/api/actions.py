@@ -270,6 +270,21 @@ def list_mood_actions(
     )
 
 
+@router.get("/actions/confirmed", response_model=MoodActionListResponse)
+def list_confirmed_actions(request: Request) -> MoodActionListResponse:
+    service = get_action_service(request)
+    try:
+        return MoodActionListResponse(
+            actions=[
+                action
+                for action in service.list_actions()
+                if action.state == "active" and service.action_is_confirmed(action)
+            ]
+        )
+    except ActionStorageError as error:
+        _raise_action_error(error, event="actions_list_failed")
+
+
 @router.get("/actions/{action_id}", response_model=Action)
 def get_mood_action(action_id: UUID, request: Request) -> Action:
     try:

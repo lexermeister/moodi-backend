@@ -361,7 +361,10 @@ def test_wave_reuses_the_trace_and_context_after_a_completed_request(guest):  # 
     assert first["status"] == "completed"
     followup = payload | {"sequence": 2, "message": "How long was it?", "history": history}
     result = client.post(path, json=followup)
-    assert result.status_code == 200 and result.json()["message"] == "You said 12 minutes."
+    assert (
+        result.status_code == 200
+        and result.json()["message"] == "You said: “I walked for 12 minutes”"
+    )
     assert client.post(path, json=followup).status_code == 409
     assert client.post(path, json=followup | {"history": [*history, history[0]]}).status_code == 422
     second = client.get(path).json()

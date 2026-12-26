@@ -1,5 +1,6 @@
 """Capture guided action outcome fields in a Wave conversation."""
 
+from collections.abc import Sequence
 from uuid import uuid4
 
 from app.schemas.actions import ActivityAction, PracticeAction
@@ -20,9 +21,11 @@ from app.services.wave_draft import (
     LOOKS_RIGHT,
     add_words,
     draft_reply,
+    left_out,
     own_words,
     want_to_add,
 )
+from app.services.wave_response import listed
 from app.services.wave_ui import attempt_receipt, outcome_offer
 
 OUTCOMES = {
@@ -59,8 +62,9 @@ def spoken_details(
     *,
     keep_story: bool = True,
     replace: bool = False,
+    remove: Sequence[str] = (),
 ) -> dict:
-    """Text in a report has to be the person's own words, not the planner's version of them."""
+    """The details so far with the new ones, where text has to be the person's own words."""
     kept = {}
     for field, value in updates.items():
         if not isinstance(value, str):
@@ -71,12 +75,24 @@ def spoken_details(
                 current.get(field),
                 words,
                 LIMITS[field],
-                replace=replace or field == "feelings_after",
+                replace=replace or field == "feelings_after" or field in remove,
             )
         elif keep_story and said and field in {"how_it_went", "notes"} and not current.get(field):
             # The planner reworded it. Keep what they wrote instead of losing what happened.
             kept[field] = said[-1].strip()
-    return kept
+
+    def replaced(field: str) -> bool:
+        new = updates.get(field)
+        if isinstance(new, str):
+            return not left_out(field, remove, current.get(field), own_words(new, said))
+        return new not in (None, current.get(field))
+
+    # Something new in place of what they take back replaces it. Without that, it goes.
+    return {
+        field: value
+        for field, value in (current | kept).items()
+        if field not in remove or replaced(field)
+    }
 
 
 def collect_report(
@@ -92,8 +108,7 @@ def collect_report(
     activity = isinstance(action, ActivityAction)
     current = report_details(action, pending.details)
     updates = report_details(action, decision.report) if decision.report else {}
-    details = current | spoken_details(updates, current, said, replace=editing)
-    details = {key: value for key, value in details.items() if key not in decision.remove}
+    details = spoken_details(updates, current, said, replace=editing, remove=decision.remove)
     pending = pending.model_copy(
         update={
             "outcome": decision.outcome or pending.outcome,
@@ -120,11 +135,11 @@ def collect_report(
         if activity and not (details.get("feelings_after") or details.get("how_it_went")):
             pieces = [] if "actual_minutes" in details else ["how long you spent"]
             pieces.append("how it felt")
-        elif not activity and not all(
-            key in details for key in ("tension_before", "tension_after")
+        elif not activity and (
+            missing := [key for key in ("before", "after") if f"tension_{key}" not in details]
         ):
             pieces = [] if "actual_minutes" in details else ["how long you practiced"]
-            pieces.append("how tense you felt before and after (0–10)")
+            pieces.append(f"how tense you felt {listed(missing)} (0–10)")
     pending.asked_details = True
     return pending, report_draft(pending, pending.activity or name, pieces)
 
@@ -168,10 +183,15 @@ def collect_todo_report(
         decision.report.model_dump(include={"notes"}, exclude_none=True) if decision.report else {}
     )
     # Later replies are often about the draft itself, so only the first report keeps its whole text.
-    details = current | spoken_details(
-        updates, current, said, keep_story=not pending.asked_details, replace=editing
+    details = spoken_details(
+        updates,
+        current,
+        said,
+        keep_story=not pending.asked_details,
+        replace=editing,
+        remove=decision.remove,
     )
-    note = None if "notes" in decision.remove else details.get("notes")
+    note = details.get("notes")
     outcome = decision.outcome or pending.outcome
     pending = pending.model_copy(
         update={"outcome": outcome, "details": WaveReportDetails(notes=note)}
