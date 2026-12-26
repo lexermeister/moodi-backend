@@ -293,7 +293,7 @@ def test_the_plan_now_and_what_was_logged_before_are_told_apart(records):
     assert len(facts) == 3
     (walk,) = records.find("walk")
     assert walk.status == "superseded"
-    shown = records.memory().tell([walk, now])
+    shown, _ = records.memory().tell([walk, now])
     assert "No longer in your plan" in shown and "In your plan now" not in shown
 
 
@@ -390,7 +390,7 @@ def test_results_are_few_and_short_and_say_when_there_are_more(records):
     assert len(result.facts) == 8 and result.more == 22
     assert [fact.day for fact in result.facts] == [ago(days) for days in range(1, 9)]
     assert all(len(fact.text) <= 260 for fact in result.facts)
-    text = records.memory().tell(result.facts, result.more)
+    text, _ = records.memory().tell(result.facts, result.more)
     assert len(text) < 1400 and "more" in text.splitlines()[-1]
 
 
@@ -634,7 +634,7 @@ def test_two_actions_that_fit_are_both_shown_and_neither_is_changed(records):
 
 def test_support_comes_before_any_record(records, monkeypatch):
     records.note("I want to hurt myself")
-    monkeypatch.setattr(WaveMemory, "search", lambda *_: pytest.fail("read records"))
+    monkeypatch.setattr(WaveMemory, "search", lambda *_, **__: pytest.fail("read records"))
     message = "I want to hurt myself. What did I say about Omar?"
     for decision in (
         answer("show_wave_memory", matches=[0]),
@@ -827,5 +827,8 @@ def test_a_private_account_recalls_its_own_visible_sessions_only(tmp_path):
 
         assert kinds(mine) == {"note", "session"} and kinds(theirs) == set()
         # They removed the session, and the app told them it is gone from their sessions.
+        # Deleting for good is for guests only. Here a session is hidden, and nothing else changes.
+        assert client.delete(path).status_code in (404, 405)
+        assert kinds(mine) == {"note", "session"}
         assert client.delete(f"/private-api/library/{uploaded['id']}").status_code == 204
         assert kinds(mine) == {"note"}

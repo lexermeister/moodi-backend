@@ -406,6 +406,8 @@ type CountCalls = Callable[[dict, dict], list[dict]]
 
 
 def run_chat(client, chat: dict, actions: list[dict], count: CountCalls, results: list) -> None:
+    from app.services.wave_agent import RECALLED
+
     run_id, history, offer = str(uuid4()), [], None
     start = {kind: len(items) for kind, items in read_saved(client, actions).items()}
     for number, turn in enumerate(chat["turns"], start=1):
@@ -459,9 +461,11 @@ def run_chat(client, chat: dict, actions: list[dict], count: CountCalls, results
         results.append(result | {"seen": seen, "issues": turn_issues(turn["expect"], seen)})
         if reply["failed"]:
             raise TurnFailedError(f"{chat['name']} turn {number} failed")
+        # The app never sends back what a reply showed from saved records, so neither does this.
+        said = RECALLED if reply.get("recalled") else reply["message"][:1500]
         history = history + [
             {"role": "user", "text": body["message"]},
-            {"role": "assistant", "text": reply["message"][:1500]},
+            {"role": "assistant", "text": said},
         ]
 
 

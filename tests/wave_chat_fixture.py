@@ -117,6 +117,8 @@ def wave_provider():
             )
         if "memory" in facts["observations"]:
             found = facts["observations"]["memory"]["found"]
+            if "too harsh" in text:
+                return answer("reply_wave", question=f"You wrote: {found[0]['text']}.")
             return answer("show_wave_memory", matches=[item["index"] for item in found])
         if "long story" in text:
             return answer("reply_wave", question="That sounds like a lot to carry. " * 4)

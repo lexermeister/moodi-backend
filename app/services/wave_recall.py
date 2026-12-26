@@ -7,6 +7,7 @@ planner can still search for anything it misses.
 import re
 from calendar import monthrange
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import date, timedelta
 
 from app.schemas.session_insights import WEEKDAYS
@@ -48,6 +49,54 @@ UPCOMING = re.compile(
     + r"|when (?:do|will) (?:i|we) (?:next )?(?:see|meet|speak)\b"
     + r"|(?:when|what|do|is|have)\b(?!.*\bshould\b).*\b(?:coming up|upcoming)\b)"
 )
+# Short messages that only make sense after an answer from the records.
+PLEASE = r"(?: please)?[ .!?]*"
+CAN_YOU = r"(?:(?:can|could|would|will) you (?:please )?)?"
+THAT = r"(?:that|this|it|those|these|them|him|her)"
+SAYING = r"(?:say|write|tell you|mention|note|log|save|record|talk|discuss|agree)"
+MORE = re.compile(
+    LEAD
+    + "(?:"
+    + "|".join(
+        (
+            r"(?:what|anything|something) (?:else|more)",
+            r"(?:any|some) ?more",
+            r"more",
+            r"(?:is|was) there (?:(?:anything|something) (?:else|more)|(?:any )?more)",
+            rf"(?:did|have) (?:i|we) {SAYING} (?:anything|something) (?:else|more)",
+            rf"{CAN_YOU}(?:tell|show|give) me (?:some )?more",
+        )
+    )
+    + rf")(?: did (?:i|we) {SAYING})?"
+    + r"(?P<about> (?:about|on|with|from|in|on|since|before|after|during|last|this) (?!you)"
+    + r"[^.!?]{1,60}?)?"
+    + PLEASE
+)
+SAME = re.compile(
+    LEAD
+    + "(?:"
+    + "|".join(
+        (
+            rf"when (?:was|were|did) {THAT}(?: happen)?",
+            rf"when did (?:i|we) {SAYING} {THAT}",
+            rf"(?:what|which) (?:day|date|time|week|month) (?:was|were) {THAT}(?: on)?",
+            rf"(?:how )?long ago was {THAT}",
+            rf"{CAN_YOU}(?:say|show|tell|repeat|read)(?: me)? {THAT}(?: to me)?(?: again)?",
+            rf"what (?:exactly )?did (?:i|we) {SAYING}(?: about {THAT})?(?: exactly| again)?",
+            rf"how did i feel(?: about {THAT})?(?: then| that day| after(?:wards?)?)?",
+        )
+    )
+    + ")"
+    + PLEASE
+)
+# “What about work?” and “and my sister?”, but not a suggestion or the start of a story.
+INSTEAD = re.compile(
+    LEAD
+    + r"(?:what about(?! (?:an?|you|just|if|when|we|i|\w+ing)\b)|"
+    + r"(?=.*\?)(?:and|or)(?= (?:my|our|the|in|on|at|from|last|this|since|before|after|during)\b))"
+    + r"(?P<about> [^.!?]{1,60}?)"
+    + PLEASE
+)
 # Reminders and what is still open already have their own current reads.
 ELSEWHERE = re.compile(r"\b(?:reminders?|left|still (?:open|to)|pending|outstanding|remaining)\b")
 
@@ -75,16 +124,17 @@ SKIP = frozenset(
     re.findall(
         r"\w+",
         """
-    a about actually again ago all also am an and any anything are around as ask asked at be been
-    before being between but by can could day days did do does doing done down each else ever
-    every everything for from get give go goes going gone got had happen happened has have having he
-    hello her hers hey hi him his how i if in into is it its just know last let like log logged
-    long look made make many may me mean mention mentioned might mine more most much my need new no
-    not now of off ok okay on once one or our out over please recall remember remind said save
-    saved saw say saying see she should show since so some something speak spoke still such talk
-    talked talking tell than that the their them then there these they thing things think this
-    those thought time times to today told too until up us want was wave we week weeks well went
-    were what when where whether which while who why will with would yes you your yours
+    a about actually again ago all also am an and any anything are around as ask asked at be
+    been before being between but by can could day days did do does doing done down each else
+    ever every everything for from get give go goes going gone got had happen happened has have
+    having he hello helped helps her hers hey hi him his how i if in into is it its just know
+    last let like log logged long look made make many may me mean mention mentioned might mine
+    more most much my need new no not now of off ok okay on once one or our out over please
+    recall remember remind said save saved saw say saying see she should show since so some
+    something speak spoke still such talk talked talking tell than that the their them then
+    there these they thing things think this those thought time times to today told too until up
+    us want was wave we week weeks well went were what when where whether which while who why
+    will with would yes you your yours
 
     actions action agree agreed appointment check checkin checkins complete completed counsellor
     counselor decide decided diary discuss discussed feel feeling feelings felt finish finished
@@ -202,6 +252,17 @@ LAST_SESSION = re.compile(
 )
 
 
+@dataclass(frozen=True)
+class FollowUp:
+    """What the next message asks about the records an answer has just shown."""
+
+    search: WaveMemorySearch
+    # Only what has not been shown yet.
+    more: bool = False
+    # The records that were shown, as they are now.
+    same: bool = False
+
+
 class _Dates:
     """The dates a question names, taken out of its text so they are not searched as words."""
 
@@ -243,6 +304,12 @@ def search_words(text: str) -> list[str]:
     return list(dict.fromkeys(word for word in re.findall(r"[^\W_]+", text) if word not in SKIP))
 
 
+def subject(message: str, today: date) -> list[str]:
+    """The words someone used for what a message is about, without its dates."""
+    text = " ".join(message.casefold().replace("’", "'").split())
+    return search_words(_Dates(today).take(LAST_SESSION.sub(" ", text)))
+
+
 def _find(message: str, *patterns: re.Pattern[str]) -> str | None:
     """The first sentence that asks one of these."""
     text = " ".join(message.casefold().replace("’", "'").split())
@@ -256,16 +323,8 @@ def needs_record(message: str) -> bool:
     return bool(_find(message, UPCOMING) or (asked and RECORDED.search(asked)))
 
 
-def read_question(
-    message: str, today: date, last_session: Callable[[], date | None]
-) -> WaveMemorySearch | None:
-    """What a plain question about the past asks for, or None for any other message."""
-    if _find(message, UPCOMING):
-        return WaveMemorySearch(kinds=["upcoming"])
-    question = _find(message, QUESTION)
-    if question is None or ELSEWHERE.search(question):
-        return None
-
+def _read(text: str, today: date, last_session: Callable[[], date | None]) -> WaveMemorySearch:
+    """The words, dates and kinds of record that a text names."""
     dates = _Dates(today)
     kinds: list[WaveMemoryKind] = []
 
@@ -275,17 +334,55 @@ def read_question(
         day = last_session()
         return dates.add(match, (day, day)) if day else " "
 
-    text = dates.take(LAST_SESSION.sub(session, question))
+    text = dates.take(LAST_SESSION.sub(session, text))
     for pattern, named in NAMES:
         if pattern.search(text):
             kinds.extend(named)
     since, until = dates.span()
-    words = search_words(text)
-    if not (words or kinds or until):
-        return None
     return WaveMemorySearch(
-        words=words[:8],
+        words=search_words(text)[:8],
         kinds=list(dict.fromkeys(kinds)),
         since=since,
         until=until,
     )
+
+
+def read_question(
+    message: str, today: date, last_session: Callable[[], date | None]
+) -> WaveMemorySearch | None:
+    """What a plain question about the past asks for, or None for any other message."""
+    if _find(message, UPCOMING):
+        return WaveMemorySearch(kinds=["upcoming"])
+    question = _find(message, QUESTION)
+    if question is None or ELSEWHERE.search(question):
+        return None
+    asked = _read(question, today, last_session)
+    return asked if asked.words or asked.kinds or asked.until else None
+
+
+def follow_up(
+    message: str,
+    earlier: WaveMemorySearch,
+    today: date,
+    last_session: Callable[[], date | None],
+) -> FollowUp | None:
+    """What a short message right after an answer from the records asks about it, if anything."""
+    text = " ".join(message.casefold().replace("’", "'").split())
+    if SAME.fullmatch(text):
+        return FollowUp(earlier, same=True)
+    match = MORE.fullmatch(text) or INSTEAD.fullmatch(text)
+    if match is None:
+        return None
+    more = match.re is MORE
+    asked = _read(match["about"] or "", today, last_session)
+    changes: dict = {}
+    if asked.words:
+        # Another subject, so the dates and kinds of the first one no longer count.
+        changes = {"words": asked.words, "kinds": asked.kinds, "since": None, "until": None}
+    elif asked.kinds:
+        changes = {"kinds": asked.kinds}
+    if asked.until:
+        changes |= {"since": asked.since, "until": asked.until}
+    if not (changes or more):
+        return None
+    return FollowUp(earlier.model_copy(update=changes), more=more)

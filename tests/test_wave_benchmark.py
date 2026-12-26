@@ -10,6 +10,7 @@ from httpx2 import HTTPError
 from app.schemas.action_schedule import WEEKDAYS
 from app.schemas.actions import MoodCandidateReviewRequest
 from app.schemas.wave import WaveDecision
+from app.services.wave_agent import RECALLED
 from scripts import evaluate_wave
 from scripts.evaluate_wave import CallLimitError, Meter, cost, run_chats, turn_issues
 from tests.wave_chat_fixture import fictional_actions, maya_actions, wave_provider
@@ -253,6 +254,28 @@ def test_the_memory_chats_pass_when_wave_shows_the_records_that_answer(tmp_path)
         chat["name"]: [] for chat in evaluate_wave.MEMORY_CHATS
     }
     assert sum(turn["calls"] for turn in turns) == len(turns) + 1
+
+
+def test_a_benchmark_chat_sends_the_same_history_as_the_app(tmp_path):
+    chat = {
+        "name": "recall_then_talk",
+        "turns": [
+            {"say": "What did I say about Omar?", "expect": {"shows": ["nervous"]}},
+            {"say": "Hello", "expect": {"asks": False}},
+        ],
+    }
+    meter, sent = scripted(), []
+    with evaluate_wave.local_site(meter, tmp_path) as client:
+        post = client.post
+
+        def record(url, **kwargs):
+            if url.startswith("/api/wave/"):
+                sent.append(kwargs["json"]["history"])
+            return post(url, **kwargs)
+
+        client.post = record
+        evaluate_wave.run_memory_chats(client, evaluate_wave.metered_calls(meter), [chat])
+    assert sent[1][1] == {"role": "assistant", "text": RECALLED}
 
 
 def test_a_reply_with_the_wrong_record_or_date_is_an_issue():

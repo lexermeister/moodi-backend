@@ -8,6 +8,7 @@ from typing import Literal
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
+from pydantic import ValidationError
 from starlette.datastructures import State
 
 from app.schemas.actions import (
@@ -36,6 +37,7 @@ from app.schemas.wave import (
     WaveMemorySearch,
     WaveOffer,
     WaveOperation,
+    WaveRecall,
     WaveReminderRef,
     WaveReply,
     WaveTranscriptMessage,
@@ -46,7 +48,16 @@ from app.services.actions import ActionConflictError, ActionError, ActionNotFoun
 from app.services.agent_runner import StoredRun
 from app.services.mood_preparation import SUPPORT_MESSAGES
 from app.services.wave_draft import ADD, EDIT, own_words, read_answer
-from app.services.wave_memory import Found, WaveMemory, shows_records
+from app.services.wave_memory import (
+    GONE,
+    NO_MORE,
+    NOT_FOUND,
+    Found,
+    WaveMemory,
+    mentions,
+    shows_records,
+    stems,
+)
 from app.services.wave_mood import ASSENT, DECLINE, collect_mood, save_mood
 from app.services.wave_note import (
     EDIT_NOTE,
@@ -60,7 +71,13 @@ from app.services.wave_note import (
     invite,
     note_day,
 )
-from app.services.wave_recall import needs_record, read_question
+from app.services.wave_recall import (
+    FollowUp,
+    follow_up,
+    needs_record,
+    read_question,
+    subject,
+)
 from app.services.wave_reminders import open_reminder
 from app.services.wave_report import collect_report, collect_todo_report, save_report
 from app.services.wave_response import (
@@ -112,8 +129,12 @@ TARGET_OPERATIONS = {
     "open_wave_action",
     "update_wave_reminder",
 }
-# Kept in the stored chat in place of the records a reply showed.
-RECALLED = "Moodi showed saved records here."
+# Kept in the stored chat in place of a reply that shows or draws on saved records.
+RECALLED = "Moodi used saved records here."
+LOST = (
+    "My last reply didn’t reach you, and I don’t keep replies that use your saved records. "
+    "Please ask me again."
+)
 # What an open question is waiting for. Anything else is an ordinary clarification.
 PENDING = {
     "wave_report_pending",
@@ -163,6 +184,14 @@ class WaveAgent:
         self.memory = WaveMemory(services, self.zone, self.today)
         self.found: Found | None = None
         self.read_saved_text = False
+        # What this turn looks for, in the person's words and as a search without any saved text.
+        self.words = stems(subject(request.message, self.today))
+        self.asked = WaveMemorySearch()
+        # The answer just before this turn, and what this message asks about it.
+        self.earlier: WaveRecall | None = None
+        self.follows: FollowUp | None = None
+        # The planner took this for a question about saved records without being told.
+        self.chose_to_look = False
         self.report_to_summarize: ActivityAttempt | PracticeAttempt | None = None
         self.mood_to_save: MoodAction | None = None
         self.mood_to_summarize: MoodEntry | None = None
@@ -184,8 +213,11 @@ class WaveAgent:
 
     def finish_reply(self, run: StoredRun, reply: WaveReply) -> WaveReply:
         reply = self.with_support(reply)
-        # A copy of a saved record would outlive its edits and its deletion, so none is stored.
-        kept = reply.model_copy(update={"message": RECALLED}) if reply.sources else reply
+        kept = reply
+        if reply.recalled:
+            # A copy of a saved record would outlive its edits and its deletion, so none is stored.
+            kept = reply.model_copy(update={"message": RECALLED})
+            run.wave_recalled = [*run.wave_recalled, self.request.message][-25:]
         run.wave_question = kept.message
         self.record_message(run, "assistant", kept.message)
         reply.archive_after = kept.archive_after = run.wave_archive_after
@@ -223,7 +255,7 @@ class WaveAgent:
                         raise ValueError("Wave turn already handled")
                 elif run.wave_sequence is None or sequence <= run.wave_sequence:
                     if sequence == run.wave_sequence and run.wave_reply:
-                        raise WaveTurnHandledError(self.replay(run.wave_reply))
+                        raise WaveTurnHandledError(self.replay(run))
                     raise ValueError("Wave turn already handled")
                 waiting = run.snapshot.status == "waiting_for_user"
                 self.trigger = run.snapshot.events[-1].id if waiting else None
@@ -234,11 +266,13 @@ class WaveAgent:
                     owner=self.runner.owner,
                     target=WaveTarget(),
                     snapshot=AgentSnapshot(run_id=self.run_id, goal="wave"),
+                    wave_recalled=self.recalled_before() if self.request.history else [],
                 )
                 self.trigger = None
             if run.wave_reply:
                 self.offer, self.draft = run.wave_reply.offer, run.wave_reply.draft
-            run.wave_reply = None
+            self.earlier = run.wave_recall
+            run.wave_reply = run.wave_recall = None
             run.owner = self.runner.owner
             run.wave_sequence = sequence
             run.snapshot.status = "running"
@@ -267,24 +301,60 @@ class WaveAgent:
             self.runner._publish(run)
             return run
 
-    @staticmethod
-    def without_records(text: str | None) -> str | None:
-        """An app can send back records it showed before they were changed or deleted."""
-        return RECALLED if text and shows_records(text) else text
+    def recalled_before(self) -> list[str]:
+        """An app can carry a chat into a new run, so look at the last few runs here as well."""
+        paths = sorted(
+            self.runner.directory.glob("*.json"),
+            key=lambda path: path.stat().st_mtime,
+            reverse=True,
+        )
+        recalled = []
+        for path in paths[:10]:
+            try:
+                recalled += StoredRun.model_validate_json(path.read_bytes()).wave_recalled
+            except (OSError, ValidationError):
+                continue  # A run that cannot be read cannot hold up a new chat.
+        return recalled[:25]
 
     def chat_so_far(self) -> list[dict]:
-        return [
-            {
-                "role": item.role,
-                "text": self.without_records(item.text) if item.role == "assistant" else item.text,
-            }
-            for item in self.request.history
-        ]
+        """The app's copy of the chat, without what Moodi showed or said from saved records.
 
-    def replay(self, reply: WaveReply) -> WaveReply:
-        if not reply.sources:
+        They may have been edited or deleted since. The current app leaves them out by itself.
+        """
+        recalled = self.run.wave_recalled
+        chat, asked = [], None
+        for item in self.request.history:
+            text = item.text
+            if item.role == "user":
+                asked = text
+            else:
+                # A long chat can start with a reply whose question was cut off.
+                unknown = asked is None and self.may_be_recalled(text)
+                if unknown or asked in recalled or shows_records(text):
+                    text = RECALLED
+                asked = None
+            chat.append({"role": item.role, "text": text})
+        return chat
+
+    def previous_reply(self) -> str | None:
+        text = self.request.previous_reply
+        return RECALLED if text and self.may_be_recalled(text) else text
+
+    def may_be_recalled(self, text: str) -> bool:
+        """Whether a reply an app sent back is one this chat did not keep the text of."""
+        kept = {item.text for item in self.run.wave_transcript or [] if item.role == "assistant"}
+        return shows_records(text) or (bool(self.run.wave_recalled) and text not in kept)
+
+    def replay(self, run: StoredRun) -> WaveReply:
+        reply = run.wave_reply
+        if not reply.recalled:
             return reply
-        return reply.model_copy(update={"message": self.memory.retell(reply.sources)})
+        if not reply.sources:
+            return reply.model_copy(update={"message": LOST})
+        facts = self.memory.again(reply.sources).facts
+        words = run.wave_recall.words if run.wave_recall else []
+        message = self.memory.tell(facts, words=words)[0] if facts else GONE
+        return reply.model_copy(update={"message": message})
 
     @staticmethod
     def open_operation(run: StoredRun) -> WaveOperation | None:
@@ -474,7 +544,7 @@ class WaveAgent:
                             "message": self.request.message,
                             "history": self.chat_so_far(),
                             "previous_messages": self.request.previous,
-                            "previous_reply": self.without_records(self.request.previous_reply),
+                            "previous_reply": self.previous_reply(),
                             "pending_mood": run.wave_mood.model_dump(
                                 mode="json",
                                 exclude={"action_id", "action_revision"},
@@ -504,6 +574,9 @@ class WaveAgent:
                     )
                 if monotonic() >= deadline:
                     raise TimeoutError
+                if self.read_saved_text and not own_words(decision.activity, run.wave_said):
+                    # A name that only a saved record uses is not what they said they did.
+                    decision = decision.model_copy(update={"activity": None})
                 if decision.reply_kind in SUPPORT_MESSAGES:
                     # Support comes before anything else the planner wanted to do.
                     decision = WaveDecision(choice="reply_wave", reply_kind=decision.reply_kind)
@@ -643,7 +716,7 @@ class WaveAgent:
                     self.move_on(run)
                     offer = self.clarify_offer(decision)
                     waiting = self.open_operation(run) is not None
-                    draft = None
+                    draft, worded = None, False
                     if choice == "clarify_wave":
                         about = "action" if decision.matches else decision.clarify_about
                         text = clarification_message(about)
@@ -652,7 +725,9 @@ class WaveAgent:
                             text = f"Is this about “{sentence(label(action))}”?"
                     else:
                         # The planner's existing read-only conversation can acknowledge or recall.
-                        text = fixed_reply(decision.reply_kind) or (decision.question or "").strip()
+                        fixed = fixed_reply(decision.reply_kind)
+                        text = fixed or (decision.question or "").strip()
+                        worded = bool(text and not fixed)
                         if self.draft and operation and not decision.reply_kind:
                             # A side question leaves the unsaved draft where it was.
                             offer, draft = self.offer, self.draft
@@ -663,7 +738,11 @@ class WaveAgent:
                         or (choice == "clarify_wave" and len(decision.matches) > 1),
                         offer=offer,
                         draft=draft,
+                        # The planner's own words, written with saved records in front of it.
+                        recalled=worded and self.read_saved_text,
                     )
+                    if self.found:
+                        self.remember(run)
                 now = (run.wave_mood, run.wave_report, run.wave_note)
                 if self.draft and reply.draft and self.target_of(*now) != self.target_of(*before):
                     reply.message += f" I left “{self.draft.title}” unsaved."
@@ -707,6 +786,7 @@ class WaveAgent:
             reason = "limit"
         # Keep the open choices, so trying the same tap again still refers to this question.
         run.wave_mood, run.wave_report, run.wave_note = before
+        run.wave_recall = self.earlier
         reply = WaveReply(
             message="I couldn’t finish that. You can try again.",
             failed=True,
@@ -734,9 +814,18 @@ class WaveAgent:
         call = None
         started = monotonic()
         try:
-            asked = read_question(message, self.today, self.memory.last_session)
+            last_session = self.memory.last_session
+            if self.earlier:
+                asked = follow_up(message, self.earlier.search, self.today, last_session)
+                if asked and (self.earlier.shown or not asked.same):
+                    self.follows = asked
+            asked = self.follows and self.follows.search
+            asked = asked or read_question(message, self.today, last_session)
             if asked is None:
                 return False
+            self.words = stems(asked.words)
+            if self.follows and asked.words == self.earlier.search.words:
+                self.words = self.earlier.words
             turn = run.snapshot.events[-1].turn + 1
             call = run.event(
                 "tool_call",
@@ -748,6 +837,7 @@ class WaveAgent:
             outcome = self.read_memory(asked)
         except Exception:
             # The planner can still answer, or look for itself.
+            self.follows = None
             if call:
                 call.state = "failed"
             return False
@@ -759,7 +849,15 @@ class WaveAgent:
         return True
 
     def read_memory(self, asked: WaveMemorySearch) -> Outcome:
-        self.found = self.memory.search(asked)
+        if not self.read_saved_text:
+            # Words picked with a record in view may come from it, so they are not kept for later.
+            self.asked = asked
+        shown = self.earlier.shown if self.earlier and self.follows else []
+        if self.follows and self.follows.same and self.found is None:
+            self.found = self.memory.again(shown)
+        else:
+            more = self.follows and self.follows.more
+            self.found = self.memory.search(asked, skip=shown if more else ())
         self.read_saved_text |= bool(self.found.facts)
         found = []
         for index, fact in enumerate(self.found.facts):
@@ -780,15 +878,40 @@ class WaveAgent:
         return "wave_memory_found" if found else "wave_memory_empty"
 
     def best_matches(self) -> list[int]:
-        return [self.found.facts.index(fact) for fact in self.found.best]
+        """What the app itself may show: only a record that uses a word the person used."""
+        return [
+            self.found.facts.index(fact)
+            for fact in self.found.best
+            if not self.words or self.follows or mentions(fact, self.words)
+        ]
 
     def answered_without_record(self, decision: WaveDecision, message: str) -> bool:
-        """In a new chat there is nothing else to recall from, so the records have to answer."""
+        """Only a record can answer a question about records, unless they told Wave in this chat."""
         return (
             self.found is not None
             and decision.choice == "reply_wave"
-            and not (self.request.history or self.request.previous)
-            and needs_record(message)
+            and (self.follows is not None or self.chose_to_look or needs_record(message))
+            and not self.told_here()
+        )
+
+    def told_here(self) -> bool:
+        """Whether the person said something about this earlier in the chat, beyond asking."""
+        said = [item.text for item in self.request.history if item.role == "user"]
+        said = [text for text in said if not needs_record(text)]
+        if self.request.previous:
+            said.append(self.request.previous)
+        words = stems(self.asked.words)
+        if not words:
+            return bool(said) and not self.follows
+        return any(set(words) & set(stems([text])) for text in said)
+
+    def remember(self, run: StoredRun, sources: list[str] | None = None) -> None:
+        """Keep what they asked for, so a short follow-up can look again."""
+        before = self.earlier.shown if self.earlier and self.follows else []
+        run.wave_recall = WaveRecall(
+            search=self.asked,
+            words=self.words,
+            shown=list(dict.fromkeys([*before, *(sources or [])])),
         )
 
     def show_memory(self, decision: WaveDecision) -> tuple[WaveReply, Outcome]:
@@ -797,15 +920,27 @@ class WaveAgent:
             raise ValueError("Invalid Wave memory")
         self.move_on(self.run)
         facts = [self.found.facts[index] for index in dict.fromkeys(decision.matches)]
+        message, sources = NOT_FOUND, []
+        if facts:
+            # The records they are asking about are theirs, whatever words an edit left in them.
+            shown = self.earlier.shown if self.earlier and self.follows else []
+            known = all(fact.source in shown for fact in facts)
+            message, sources = self.memory.tell(facts, self.found.more, [] if known else self.words)
+        elif self.follows and self.follows.same and not self.found.facts:
+            message = GONE
+        elif self.follows and self.follows.more and self.earlier.shown:
+            message = NO_MORE
+        self.remember(self.run, sources)
         waiting = self.open_operation(self.run) is not None
         return WaveReply(
-            message=self.memory.tell(facts, self.found.more if facts else 0),
+            message=message,
             waiting=waiting,
             can_skip=waiting,
             # Looking something up leaves the unsaved draft where it was.
             offer=self.offer if waiting and self.draft else None,
             draft=self.draft if waiting else None,
-            sources=[fact.source for fact in facts],
+            sources=sources,
+            recalled=bool(sources),
         ), "wave_memory_found" if facts else "wave_memory_empty"
 
     def choice_closed(self, run: StoredRun) -> WaveReply:
@@ -948,6 +1083,7 @@ class WaveAgent:
         choice = decision.choice
         if choice == "read_wave_memory":
             looked = self.found is not None
+            self.chose_to_look |= not looked
             outcome = self.read_memory(decision.memory or WaveMemorySearch())
             if looked and not self.read_saved_text:
                 # Two looks found nothing, so another request would only repeat them.
@@ -1030,7 +1166,8 @@ class WaveAgent:
     def offer_note(self, decision: WaveDecision) -> tuple[WaveReply, Outcome]:
         said = self.run.wave_said
         if self.run.wave_note_declined and not decision.note_requested:
-            return WaveReply(message=heard(decision.question)), "wave_left_unlogged"
+            opening = heard(None if self.read_saved_text else decision.question)
+            return WaveReply(message=opening), "wave_left_unlogged"
         pending = PendingWaveNote(
             day=note_day(decision, self.today),
             text=first_words(decision, said),
@@ -1039,7 +1176,9 @@ class WaveAgent:
         self.keep_only(self.run, note=pending)
         if decision.note_requested:
             return self.note(pending, decision)
-        return invite(f"{heard(decision.question)} {INVITE}"), "wave_note_pending"
+        # With saved records in view, the planner's own words could repeat one.
+        opening = heard(None if self.read_saved_text else decision.question)
+        return invite(f"{opening} {INVITE}"), "wave_note_pending"
 
     def note(self, pending: PendingWaveNote, decision: WaveDecision) -> tuple[WaveReply, Outcome]:
         if self.confirmed and pending.consented and pending.text:

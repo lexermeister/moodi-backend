@@ -6,7 +6,7 @@ never facts.
 """
 
 import re
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Collection, Iterable, Iterator
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from functools import cached_property
@@ -40,12 +40,14 @@ MOST_FACTS = 8
 LONGEST_FACT = 240
 LONGEST_REPLY = 1300
 FOUND = "Here’s what I found in what you’ve saved."
+CLOSEST = "Here’s the closest I found in what you’ve saved."
 MORE = "There’s more. Ask about a date or a detail to narrow it down."
 NOT_FOUND = (
     "I couldn’t find that in what you’ve saved. I can look through your reviewed session "
     "summaries, plan, check-ins and notes, but not past chats."
 )
 GONE = "What I found then has since been changed or deleted."
+NO_MORE = "That’s everything I found about that in what you’ve saved."
 HEADINGS = {
     "note": "Your note",
     "check_in": "Mood check-in",
@@ -76,7 +78,7 @@ SAME = {
     "went": "go",
     "woke": "wake",
 }
-# Different words for one thing, used only when the words themselves find nothing. People are left
+# Different words for one thing, used only when none of those someone used is found. People are left
 # out, because “husband” and “boyfriend” may not be the same person.
 RELATED = (
     "asleep awake bed bedtime drowsy insomnia nap sleep sleepless sleepy tired wake",
@@ -106,7 +108,7 @@ class Fact:
 class Found:
     facts: list[Fact] = field(default_factory=list)
     more: int = 0
-    # The facts that match the most of what was asked. None when only related words matched.
+    # The facts that match the most of what was asked, never by a related word alone.
     best: list[Fact] = field(default_factory=list)
 
 
@@ -122,9 +124,19 @@ def stem(word: str) -> str:
     return word
 
 
-def related(words: list[str]) -> list[str]:
-    groups = [[stem(word) for word in group.split()] for group in RELATED]
-    return [word for group in groups if set(group) & set(words) for word in dict.fromkeys(group)]
+def stems(words: Iterable[str]) -> list[str]:
+    return list(dict.fromkeys(stem(word) for word in search_words(" ".join(words))))
+
+
+def related(words: Collection[str], used: Collection[str]) -> list[str]:
+    """Other ways to say the words that were not found."""
+    groups = [dict.fromkeys(stem(word) for word in group.split()) for group in RELATED]
+    return [
+        word
+        for group in groups
+        if group.keys() & set(words) and not group.keys() & set(used)
+        for word in group
+    ]
 
 
 def _tokens(text: str) -> Iterator[re.Match[str]]:
@@ -134,6 +146,16 @@ def _tokens(text: str) -> Iterator[re.Match[str]]:
 def _alike(one: str, other: str) -> bool:
     short, long = sorted((one, other), key=len)
     return short == long or (len(short) >= 5 and long.startswith(short))
+
+
+def _hits(fact: Fact, words: Iterable[str]) -> set[str]:
+    """The words, as stems, that this fact uses."""
+    has = {stem(token[0]) for token in _tokens(f"{fact.text} {fact.also}".casefold())}
+    return {word for word in words if any(_alike(word, other) for other in has)}
+
+
+def mentions(fact: Fact, words: Iterable[str]) -> bool:
+    return bool(_hits(fact, words))
 
 
 def _clip(text: str, words: list[str]) -> str:
@@ -193,6 +215,8 @@ class WaveMemory:
         sessions = {}
         for recording_id in reviews.recording_ids():
             if history and not history.includes(recording_id):
+                continue
+            if self.services.recording_storage.is_removed(recording_id):
                 continue
             try:
                 review = reviews.load(recording_id)
@@ -428,61 +452,81 @@ class WaveMemory:
 
     # --- Finding and telling ---------------------------------------------------------------------
 
-    def search(self, asked: WaveMemorySearch) -> Found:
+    def search(self, asked: WaveMemorySearch, skip: Collection[str] = ()) -> Found:
         """The few facts that match every date and kind, and at least one word, that were given."""
-        words = list(dict.fromkeys(stem(word) for word in search_words(" ".join(asked.words))))
-        found = self._matching(self.all(asked.kinds), words, asked)
-        if not found and words and asked.kinds:
+        words = stems(asked.words)
+        exact = self._matching(self.all(asked.kinds), words, asked, skip)
+        if not exact and words and asked.kinds:
             # The word says what they meant. The kind was only a guess at where it is.
-            found = self._matching(self.all(), words, asked)
-        guessed = not found and related(words)
-        if guessed:
-            words = guessed
-            found = self._matching(self.all(), words, asked)
+            exact = self._matching(self.all(), words, asked, skip)
+        used = set().union(*(hits for hits, _ in exact))
+        others = related(words, used)
+        found = {fact.source for _, fact in exact}
+        close = self._matching(self.all(), others, asked, found.union(skip)) if others else []
         soonest = asked.kinds == ["upcoming"]
-        found.sort(
-            key=lambda item: (item[0], -item[1].day.toordinal() if soonest else _age(item[1])),
-            reverse=True,
-        )
-        best = max((score for score, _ in found), default=0)
+        for matching in (exact, close):
+            matching.sort(
+                key=lambda item: (
+                    len(item[0]),
+                    -item[1].day.toordinal() if soonest else _age(item[1]),
+                ),
+                reverse=True,
+            )
+        # What someone named comes first. A related word can only fill the places that are left.
         kept = [
-            (score, replace(fact, text=_short(fact, words))) for score, fact in found[:MOST_FACTS]
+            (len(hits), replace(fact, text=_short(fact, [*words, *others])))
+            for hits, fact in (exact + close)[:MOST_FACTS]
         ]
+        named = kept[: len(exact)]
+        most = max((count for count, _ in named), default=0)
         return Found(
             facts=[fact for _, fact in kept],
-            more=len(found) - len(kept),
-            best=[fact for score, fact in kept if score == best and not guessed],
+            more=len(exact or close) - len(named if exact else kept),
+            best=[fact for count, fact in named if count == most],
         )
+
+    def again(self, sources: Collection[str]) -> Found:
+        """The records an answer showed, as they are now."""
+        facts = [replace(fact, text=_short(fact)) for fact in self.all() if fact.source in sources]
+        facts.sort(key=_age, reverse=True)
+        return Found(facts=facts, best=facts)
 
     @staticmethod
     def _matching(
-        facts: list[Fact], words: list[str], asked: WaveMemorySearch
-    ) -> list[tuple[int, Fact]]:
+        facts: list[Fact], words: list[str], asked: WaveMemorySearch, skip: Collection[str]
+    ) -> list[tuple[set[str], Fact]]:
         matching = []
         for fact in facts:
-            if (asked.since or asked.until) and not (
-                fact.day
-                and (asked.since is None or fact.day >= asked.since)
-                and (asked.until is None or fact.day <= asked.until)
+            if fact.source in skip or (
+                (asked.since or asked.until)
+                and not (
+                    fact.day
+                    and (asked.since is None or fact.day >= asked.since)
+                    and (asked.until is None or fact.day <= asked.until)
+                )
             ):
                 continue
-            has = {stem(token[0]) for token in _tokens(f"{fact.text} {fact.also}".casefold())}
-            score = sum(any(_alike(word, other) for other in has) for word in words)
-            if score or not words:
-                matching.append((score, fact))
+            hits = _hits(fact, words)
+            if hits or not words:
+                matching.append((hits, fact))
         return matching
 
     def date_name(self, day: date) -> str:
         return f"{day:%B} {day.day}" + ("" if day.year == self.today.year else f", {day.year}")
 
-    def tell(self, facts: list[Fact], more: int = 0) -> str:
-        """Write the facts as they are saved, under what they are and when they happened."""
-        if not facts:
-            return NOT_FOUND
+    def tell(
+        self, facts: list[Fact], more: int = 0, words: Collection[str] = ()
+    ) -> tuple[str, list[str]]:
+        """Write the facts as they are saved, under what they are and when they happened.
+
+        Returns the text and the sources of the facts that fit in it. `words` are the person's own.
+        When none of the facts uses one, the text does not claim to be what they asked for.
+        """
         # What is true now comes before what happened, and the latest of that comes first.
         current = [fact for fact in facts if fact.kind in ("action", "upcoming")]
         earlier = sorted((fact for fact in facts if fact not in current), key=_age, reverse=True)
-        text, heading = FOUND, None
+        named = not words or any(mentions(fact, words) for fact in facts)
+        text, heading, sources = FOUND if named else CLOSEST, None, []
         ending = f"\n\n{MORE}"
         for fact in current + earlier:
             above = (
@@ -499,17 +543,14 @@ class WaveMemory:
                 more += 1
                 break
             text, heading = text + added, above
-        return text + (ending if more else "")
-
-    def retell(self, sources: list[str]) -> str:
-        """Answer again from the records as they are now."""
-        facts = [replace(fact, text=_short(fact)) for fact in self.all() if fact.source in sources]
-        return self.tell(facts) if facts else GONE
+            sources.append(fact.source)
+        return text + (ending if more else ""), sources
 
 
 def shows_records(text: str) -> bool:
     """Whether this is an earlier reply that `tell` wrote, even if an app cut it short."""
-    return FOUND.replace("’", "'") in " ".join(text.replace("’", "'").split())
+    text = " ".join(text.replace("’", "'").split())
+    return any(start.replace("’", "'") in text for start in (FOUND, CLOSEST))
 
 
 def _age(fact: Fact) -> int:

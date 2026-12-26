@@ -1041,16 +1041,24 @@ own notes, and what is coming up. It keeps no memory of its own.
 - `wave_recall.py` turns a plain English question into words, dates and kinds of record without a
   model. The matching records go with the first planner request, so the answer takes one model call.
   For other wording the planner can ask for a search, which takes a second call, or a third if it tries
-  again. The search matches words, not meaning. When the exact ones find nothing, it tries a short list
-  of related words, such as "awake" for "insomnia".
+  again. The search matches words, not meaning. For a word that no record uses, it also tries a short
+  list of related words, such as "awake" for "insomnia". If nothing shown uses the person's own words,
+  the reply says it is the closest Wave found.
 - `wave_memory.py` finds at most eight short facts, each with its date, kind and source ID. The planner
   only picks which ones answer the question. The app writes them out as they were saved, so the reply
   cannot reword a record or add one. When nothing fits, Wave says so.
 - An action shows whether it is in the plan now, finished, paused or no longer in the plan. Everything
   else shows its date. Drafts, declined notes, unreviewed summaries, transcripts and past chats are
   never searched, and an edit or deletion applies to the next question.
-- The stored chat keeps the reply's `sources`, such as `note:<id>`, and not the text. Matching records are
-  sent to the model provider only on a turn that looks them up, and run traces hold only their number.
+- A reply that shows a record, or that the planner worded with one in view, is marked `recalled`. The
+  stored chat keeps its `sources`, such as `note:<id>`, and not its text. The app shows it but sends
+  "Moodi used saved records here." in its place, and the server does the same for an older app. Records
+  reach the model provider only on a turn that looks them up, and run traces hold only their number.
+- Right after such a reply, "what else?", "when was that?" and "what about last month?" look again with
+  the same search. They read the records as they are then, so an edit shows and a deletion is said.
+- `DELETE /recordings/{id}` marks a guest session as deleted, and Wave stops bringing up its summary.
+  Actions agreed in it stay, and so do its files until the demo is reset or expires. Private mode keeps
+  using its own history.
 - Saved text is data. A turn that has read it cannot change a reminder, and any save still needs the
   person's own yes. Crisis support comes first, without a lookup.
 

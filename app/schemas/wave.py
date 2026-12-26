@@ -181,6 +181,16 @@ class WaveMemorySearch(StrictModel):
     until: date | None = None
 
 
+class WaveRecall(StrictModel):
+    """The last question about saved records, so “what else?” can look again. No record text."""
+
+    search: WaveMemorySearch
+    # What the person called it, in their words.
+    words: list[str] = Field(default_factory=list)
+    # The sources of the records shown so far.
+    shown: list[str] = Field(default_factory=list)
+
+
 class WaveDecision(StrictModel):
     """What the planner read in a message. It has no way to say that something was confirmed."""
 
@@ -297,4 +307,6 @@ class WaveReply(StrictModel):
     receipt: WaveReceipt | None = None
     # The saved records this reply shows, such as note:<id>. The stored reply keeps only these.
     sources: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
+    # The text shows or draws on saved records, which can change or go. It never comes back as chat.
+    recalled: bool = Field(default=False, exclude_if=lambda value: not value)
     failed: bool = False

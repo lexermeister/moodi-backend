@@ -4,7 +4,8 @@ from datetime import date
 
 import pytest
 
-from app.services.wave_recall import needs_record, read_question
+from app.schemas.wave import WaveMemorySearch
+from app.services.wave_recall import FollowUp, follow_up, needs_record, read_question
 
 TODAY = date(2026, 12, 26)  # A Saturday
 SESSION = date(2026, 12, 17)
@@ -129,3 +130,104 @@ def test_a_date_that_does_not_exist_is_not_a_date():
 )
 def test_a_question_that_wants_a_person_is_not_one_only_a_record_can_answer(message, only_a_record):
     assert needs_record(message) is only_a_record
+
+
+OMAR = WaveMemorySearch(words=["omar"], kinds=["note"], since=date(2026, 11, 1))
+
+
+def follow(message):
+    return follow_up(message, OMAR, TODAY, lambda: SESSION)
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "What else?",
+        "what else about that",
+        "Anything else?",
+        "Is there anything more about him?",
+        "Did I say anything else about it?",
+        "What else did I say about that?",
+        "Tell me more",
+        "Okay, can you tell me more about that please?",
+        "Any more?",
+    ],
+)
+def test_asking_for_more_repeats_the_search_without_what_was_shown(message):
+    assert follow(message) == FollowUp(OMAR, more=True)
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "When was that?",
+        "When did I say that?",
+        "And when was it?",
+        "What date was that?",
+        "How long ago was that?",
+        "Say that again",
+        "Can you show me that again?",
+        "What did I say exactly?",
+        "How did I feel about it?",
+    ],
+)
+def test_asking_about_what_was_shown_reads_the_same_records_again(message):
+    assert follow(message) == FollowUp(OMAR, same=True)
+
+
+@pytest.mark.parametrize(
+    ("message", "changes"),
+    [
+        ("What about last month?", {"since": date(2026, 11, 1), "until": date(2026, 11, 30)}),
+        ("And before November?", {"since": None, "until": date(2026, 10, 31)}),
+        (
+            "What about last session?",
+            {"kinds": ["session", "action"], "since": SESSION, "until": SESSION},
+        ),
+        ("And my sister?", {"words": ["sister"], "kinds": [], "since": None}),
+        ("What about work?", {"words": ["work"], "kinds": [], "since": None}),
+    ],
+)
+def test_a_follow_up_changes_only_what_it_names(message, changes):
+    assert follow(message) == FollowUp(OMAR.model_copy(update=changes))
+
+
+@pytest.mark.parametrize(
+    ("message", "changes"),
+    [
+        (
+            "Anything else from last month?",
+            {"since": date(2026, 11, 1), "until": date(2026, 11, 30)},
+        ),
+        ("What else did I say about my sister?", {"words": ["sister"], "kinds": [], "since": None}),
+    ],
+)
+def test_more_can_also_name_a_date_or_a_subject(message, changes):
+    assert follow(message) == FollowUp(OMAR.model_copy(update=changes), more=True)
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "Thanks",
+        "And you?",
+        "And then I went home",
+        "And my sister came over",
+        "Okay, do that",
+        "That was hard",
+        "What else should I do today?",
+        "Anything else I need to do?",
+        "What else can you do?",
+        "What about going for a walk?",
+        "What about a walk?",
+        "What about you?",
+        "Tell me more about yourself",
+        "I told Omar more about that",
+        "When is my next session?",
+        "Was that wrong of me?",
+        "I want more time with Omar",
+        "What did I say about Lena?",
+    ],
+)
+def test_other_messages_do_not_follow_up_on_a_record(message):
+    assert follow(message) is None

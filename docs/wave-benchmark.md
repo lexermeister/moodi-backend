@@ -93,3 +93,16 @@ The last question shares no word with the note it means, which says “lying awa
 related words now finds that note from the words the model really searched for, and a test covers it. That
 fix has not been run with the real model. Expect misses when a question and a record use different words.
 The first four questions were not repeated after the fixes, which changed the planner's instructions.
+
+**Changed since, and checked only offline.** The limit was reached, so no run with the real model covers
+these:
+
+- Text from saved records no longer goes back to the planner as history, and its instructions gained
+  two sentences about the words that take its place.
+- "What else?", "when was that?" and similar follow-ups look the records up again.
+- Related words are now tried for each word that no record uses, not only when nothing at all was found.
+  In the failed question, "breathing" had matched the wrong record and kept "awake" from being tried.
+
+`tests/test_wave_meaning.py` replays the four searches the real model made for that question. Each one now
+offers the right note. The replies are scripted, so this does not show which note the model would pick. A
+wrong pick is shown as the closest Wave found, never as the answer.
