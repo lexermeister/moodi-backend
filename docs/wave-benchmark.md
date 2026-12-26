@@ -233,11 +233,39 @@ the new version. The model asked to read the actions twice. The second time that
 Wave said "I couldn’t finish that. You can try again." The run was stopped and checked before going on.
 Both versions send exactly the same text for this turn, and Main fails in the same way when it is given
 the same two decisions. In the runs above, `eaf141a` failed when the model repeated a saved-record
-search. So the cache is an unlikely cause, but one run cannot rule it out. The gap itself is not fixed
-here. The next try passed on both versions.
+search. So the cache is an unlikely cause, but one run cannot rule it out. The next try passed on both
+versions. The gap was not fixed in `630cba5`. It is fixed since, see below.
 
 The reports are `cache-base-80586d9.json` and `cache-explicit-630cba5.json` in `examples/wave-benchmark`.
 The second one holds the failed attempt too.
+
+### Fixed since, and checked only offline: asking for the plan twice
+
+No more live calls were made. The instructions, the reply schema and the requests did not change, so the
+model can still ask twice. What changed is what the app does then. It has just read the plan, so it
+does not read it again, fail, or ask the model once more. It ignores the rest of that decision and does
+the first of these that fits:
+
+1. If the message mentions self-harm, or the planner flagged a need for support, Wave shows the support
+   message.
+2. If the message asks about saved records and some were looked up, Wave shows the ones that use the
+   person's words, or says that it found none.
+3. If the message is nothing but scores, each next to its measure, Wave shows the usual mood draft.
+   Nothing is saved without a yes.
+4. Otherwise Wave says that it is not sure how to help. It offers the whole plan when that is two to
+   four actions, or asks about the only one. An open draft or question stays as it was.
+
+`tests/test_wave_repeated_read.py` replays the recorded run, up to and including the failed attempt. On
+`f772c48` it stops with "mood_and_walk turn 1 failed", as it did live. Now the same two decisions end with
+the draft "Mood 5/10, Energy 3/10" and no third call.
+
+What this does not cover:
+
+- "Nothing but scores" is a strict, English rule. "Mood 5, energy 3, long day" gets the next step in 4
+  and not a draft, because the app cannot tell what the rest is for.
+- Three different reads in one turn still use up its three calls, and Wave still says that it could not
+  finish. So does a decision that is not allowed for any other reason.
+- How often the model asks twice is not known. It happened once in the 24 live calls.
 
 ### Not done: caching the chat history
 
