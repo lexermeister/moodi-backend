@@ -1,4 +1,5 @@
 import json
+import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -398,6 +399,27 @@ class OpenAIReportNoteSummarizer(_OpenAIInsightsClient):
         return ReportNoteSummary.model_validate(response.output_parsed).text.strip()
 
 
+def cached_instructions(model: str, instructions: str) -> dict[str, Any]:
+    """The start of a request whose instructions are cached and whose other messages are not.
+
+    By default a request writes all of its input to the prompt cache, at a higher price than plain
+    input. What follows Wave's instructions is different in every request, so it is never read back.
+    Models before GPT-5.6 reject these options and get a plain request.
+    """
+    version = re.match(r"gpt-(\d+)(?:\.(\d+))?", model)
+    if not version or (int(version[1]), int(version[2] or 0)) < (5, 6):
+        return {"input": [{"role": "system", "content": instructions}]}
+    block = {
+        "type": "input_text",
+        "text": instructions,
+        "prompt_cache_breakpoint": {"mode": "explicit"},
+    }
+    return {
+        "input": [{"role": "system", "content": [block]}],
+        "prompt_cache_options": {"mode": "explicit"},
+    }
+
+
 class OpenAIReviewPlanner(_OpenAIInsightsClient):
     prompt = (Path(__file__).parents[1] / "prompts" / "session_agent_v1.txt").read_text(
         encoding="utf-8"
@@ -426,13 +448,12 @@ class OpenAIReviewPlanner(_OpenAIInsightsClient):
         self.wave_reasoning_effort = wave_reasoning_effort or reasoning_effort
 
     def decide_wave(self, facts: dict, timeout: float) -> WaveDecision:
+        request = cached_instructions(self.wave_model, self.wave_prompt)
+        request["input"].append({"role": "user", "content": json.dumps(facts)})
         response = self._get_client().responses.parse(
+            **request,
             model=self.wave_model,
             reasoning={"effort": self.wave_reasoning_effort},
-            input=[
-                {"role": "system", "content": self.wave_prompt},
-                {"role": "user", "content": json.dumps(facts)},
-            ],
             text_format=WaveDecision,
             store=False,
             timeout=timeout,

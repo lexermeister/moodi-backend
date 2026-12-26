@@ -282,3 +282,29 @@ def test_a_reply_with_the_wrong_record_or_date_is_an_issue():
     seen = {"saved": {}, "draft": None, "offer": None, "waiting": False, "message": "Omar, today"}
     expect = {"shows": ["omar", "nervous"], "hides": ["today"], "days_ago": [10]}
     assert len(turn_issues(expect, seen)) == 3
+
+
+def test_a_cache_key_keeps_two_versions_from_sharing_a_cache(tmp_path):
+    sent = []
+
+    def metered(**options):
+        provider = wave_provider()
+        parse = provider.responses.parse
+
+        def respond(**kwargs):
+            sent.append(kwargs)
+            response = parse(**kwargs)
+            parsed = response.output_parsed
+            return SimpleNamespace(output_parsed=parsed, usage=USAGE, model="scripted")
+
+        provider.responses.parse = respond
+        return Meter(provider, 25, **options)
+
+    keyed = metered(cache_key="fictional-benchmark-a")
+    bench(keyed, tmp_path, "crisis")
+    assert {request.get("prompt_cache_key") for request in sent} == {"fictional-benchmark-a"}
+    assert {(call["cache_mode"], call["store"]) for call in keyed.calls} == {("explicit", False)}
+
+    sent.clear()
+    bench(metered(), tmp_path, "crisis")
+    assert sent and all("prompt_cache_key" not in request for request in sent)
