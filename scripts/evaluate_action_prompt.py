@@ -95,6 +95,9 @@ def evaluate_case(generator, prompt: str, case: dict, repetition: int) -> dict:
             issues.append("wrong_todo_title_meaning")
         if "expected_schedule" in case:
             issues.extend(schedule_issues(case["expected_schedule"], result.action_candidates))
+        for kind, expected in case.get("expected_schedules", {}).items():
+            found = [item for item in result.action_candidates if item.type == kind]
+            issues.extend(schedule_issues(expected, found))
         source = {turn["id"]: turn["text"] for turn in segments}
         for item in result.action_candidates:
             if not item.source_ids or not set(item.source_ids) <= source.keys():

@@ -88,18 +88,22 @@ class RecordMoodConfiguration(StrictModel):
 
 
 class SuggestedSchedule(StrictModel):
-    """When the model thinks the client agreed to do this. The client reviews every value."""
+    """When the model thinks the client agreed to do this. The client reviews every value.
+
+    The model fills these in order, so it settles whether a time is needed before choosing one,
+    and looks for an interval before listing weekdays.
+    """
 
     # Mood suggestions saved before prompt v0.14.0 have only the time, timezone and duration.
     date: CalendarDate | None = Field(default=None, exclude_if=lambda value: value is None)
+    time_required: bool = Field(default=False, exclude_if=lambda value: not value)
     time: str | None = Field(pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")
     time_zone: str | None
-    days: list[Weekday] = Field(default_factory=list, exclude_if=lambda value: not value)
     every_days: int | None = Field(
         default=None, ge=2, le=30, exclude_if=lambda value: value is None
     )
+    days: list[Weekday] = Field(default_factory=list, exclude_if=lambda value: not value)
     duration_days: int | None = Field(ge=1, le=365)
-    time_required: bool = Field(default=False, exclude_if=lambda value: not value)
 
     @model_validator(mode="after")
     def repair(self) -> "SuggestedSchedule":
@@ -112,10 +116,15 @@ class SuggestedSchedule(StrictModel):
         if self.date and self.date.year in (1, 9999):
             self.date = None
         if self.days:
-            self.every_days = None
             self.days = [day for day in WEEKDAYS if day in self.days]
             while self.date and WEEKDAYS[self.date.weekday()] not in self.days:
                 self.date += timedelta(days=1)
+            # "Every two weeks, on Mondays" can come back as both. The day is then only the start.
+            whole_weeks = self.every_days in (14, 21, 28) and len(self.days) == 1
+            if self.every_days and (whole_weeks or len(self.days) == 7):
+                self.days = []
+            else:
+                self.every_days = None
         return self
 
 

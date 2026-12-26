@@ -9,7 +9,7 @@ from pydantic import ValidationError
 from app.core.config import Settings
 from app.main import create_app
 from app.schemas.action_schedule import ActionSchedule
-from app.schemas.session_insights import SessionInsightsResult, SuggestedSchedule
+from app.schemas.session_insights import WEEKDAYS, SessionInsightsResult, SuggestedSchedule
 from app.services.action_schedule import occurrence_schedule, repeat_label
 from app.services.reminder_scheduler import ReminderSchedule
 from tests.test_action_review_reminders import review_fixture
@@ -139,6 +139,13 @@ def test_a_mood_suggestion_saved_before_this_change_is_unchanged():
         ({"days": ["friday", "wednesday"]}, {"date": date(2026, 12, 30)}),
         ({"days": ["friday", "monday"]}, {"date": MONDAY, "days": ["monday", "friday"]}),
         ({"days": ["monday"], "every_days": 2}, {"days": ["monday"], "every_days": None}),
+        # "Every two weeks, on Fridays" keeps its interval, and starts on a Friday.
+        (
+            {"days": ["friday"], "every_days": 14},
+            {"days": [], "every_days": 14, "date": date(2027, 1, 1)},
+        ),
+        ({"days": ["friday"], "every_days": 7}, {"days": ["friday"], "every_days": None}),
+        ({"days": list(WEEKDAYS), "every_days": 2}, {"days": [], "every_days": 2, "date": MONDAY}),
         ({"time_zone": "Dubai time"}, {"time_zone": None, "time": "19:15"}),
         ({"date": date(9999, 12, 31), "days": ["monday"]}, {"date": None, "days": ["monday"]}),
     ],

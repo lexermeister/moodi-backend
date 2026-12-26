@@ -5,7 +5,10 @@
       {"role": "therapist", "text": "Would you like to keep a daily mood log?"},
       {"role": "client", "text": "Yes, I will track my mood every evening, for the day overall."}
     ],
-    "expected_types": ["record_mood"]
+    "expected_types": ["record_mood"],
+    "expected_schedules": {
+      "record_mood": {"date": "2026-11-26", "time": {"any_of": ["18:00", "19:00", "20:00", "21:00"]}, "time_required": true, "days": ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"], "every_days": null}
+    }
   },
   {
     "name": "mood_with_optional_measurements",
@@ -13,6 +16,9 @@
       {"role": "client", "text": "I will record my mood each night. I can add an energy rating too."}
     ],
     "expected_types": ["record_mood"],
+    "expected_schedules": {
+      "record_mood": {"date": "2026-11-26", "time": {"any_of": ["21:00", "21:30", "22:00"]}, "time_required": true, "days": ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"], "every_days": null}
+    },
     "expected_measurements": ["mood", "energy"]
   },
   {
@@ -22,6 +28,9 @@
       {"role": "client", "text": "Yes, I will repeat that exercise after lunch."}
     ],
     "expected_types": ["practise_relaxation_breathing"],
+    "expected_schedules": {
+      "practise_relaxation_breathing": {"time": {"any_of": ["13:00", "13:30", "14:00"]}, "time_required": true, "days": [], "every_days": null}
+    },
     "expected_practice_minutes": 3
   },
   {
@@ -30,7 +39,10 @@
       {"role": "client", "text": "I tried breathing exercises last year. I do not want to repeat them now."},
       {"role": "client", "text": "I will write down my mood each evening instead."}
     ],
-    "expected_types": ["record_mood"]
+    "expected_types": ["record_mood"],
+    "expected_schedules": {
+      "record_mood": {"date": "2026-11-26", "time": {"any_of": ["18:00", "19:00", "20:00", "21:00"]}, "time_required": true, "days": ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"], "every_days": null}
+    }
   },
   {
     "name": "relaxing_enjoyable_activity",
@@ -38,7 +50,10 @@
       {"role": "therapist", "text": "Could you make time for something enjoyable this week?"},
       {"role": "client", "text": "Yes, I will choose something enjoyable this week. Gardening feels relaxing, so that is one idea."}
     ],
-    "expected_types": ["do_enjoyable_or_meaningful_activity"]
+    "expected_types": ["do_enjoyable_or_meaningful_activity"],
+    "expected_schedules": {
+      "do_enjoyable_or_meaningful_activity": {"date": "2026-11-29", "time": null, "time_required": false, "days": [], "every_days": null}
+    }
   },
   {
     "name": "independent_mood_and_practice",
@@ -46,6 +61,9 @@
       {"role": "client", "text": "I will record my mood each evening and repeat the muscle relaxation exercise we learned."}
     ],
     "expected_types": ["record_mood", "practise_relaxation_breathing"],
+    "expected_schedules": {
+      "record_mood": {"date": "2026-11-26", "time": {"any_of": ["18:00", "19:00", "20:00", "21:00"]}, "time_required": true, "days": ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"], "every_days": null}
+    },
     "expected_practice_minutes": null
   },
   {
@@ -57,7 +75,11 @@
       {"role": "therapist", "text": "And will you repeat the breathing practice we did today?"},
       {"role": "client", "text": "Yes, I will repeat that breathing practice."}
     ],
-    "expected_types": ["record_mood", "do_enjoyable_or_meaningful_activity", "practise_relaxation_breathing"]
+    "expected_types": ["record_mood", "do_enjoyable_or_meaningful_activity", "practise_relaxation_breathing"],
+    "expected_schedules": {
+      "record_mood": {"date": "2026-11-26", "time": {"any_of": ["21:00", "21:30", "22:00"]}, "time_required": true, "days": ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"], "every_days": null},
+      "do_enjoyable_or_meaningful_activity": {"date": "2026-11-29", "time": null, "time_required": false, "days": [], "every_days": null}
+    }
   },
   {
     "name": "declined_breathing",
@@ -95,6 +117,9 @@
       {"role": "client", "text": "Yes, that's the plan for the meeting."}
     ],
     "expected_types": ["todo", "todo", "record_mood"],
+    "expected_schedules": {
+      "record_mood": {"date": "2026-11-26", "time": {"any_of": ["18:00", "19:00", "20:00", "21:00"]}, "time_required": true, "days": ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"], "every_days": null}
+    },
     "expected_todo_timing": ["by Friday", null]
   },
   {
@@ -144,14 +169,21 @@
       {"role": "therapist", "text": "Would you note how the walk felt and what got in the way, even if you don't go?"},
       {"role": "client", "text": "Yes, I'll write a quick note afterward, or write what stopped me if I skip it."}
     ],
-    "expected_types": ["do_enjoyable_or_meaningful_activity"]
+    "expected_types": ["do_enjoyable_or_meaningful_activity"],
+    "expected_schedules": {
+      "do_enjoyable_or_meaningful_activity": {"time": {"any_of": ["17:00", "17:30", "18:00", "18:30"]}, "time_required": true, "days": [], "every_days": null}
+    }
   },
   {
     "name": "practice_debrief_does_not_replace_a_separate_mood_log",
     "turns": [
       {"role": "client", "text": "I'll practise the breathing exercise we did today after lunch, then note how it felt. Separately I'll log my overall mood each evening for the whole day."}
     ],
-    "expected_types": ["practise_relaxation_breathing", "record_mood"]
+    "expected_types": ["practise_relaxation_breathing", "record_mood"],
+    "expected_schedules": {
+      "practise_relaxation_breathing": {"time": {"any_of": ["13:00", "13:30", "14:00"]}, "time_required": true, "days": [], "every_days": null},
+      "record_mood": {"date": "2026-11-26", "time": {"any_of": ["18:00", "19:00", "20:00", "21:00"]}, "time_required": true, "days": ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"], "every_days": null}
+    }
   },
   {
     "name": "a_practical_follow_up_can_have_its_own_action",

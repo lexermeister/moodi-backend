@@ -186,7 +186,8 @@ RECORD MOOD CANDIDATES
   start_date from the supplied session_date when known. For a fixed window, end_date is inclusive.
   For example, seven evenings from the session date means that day through six days later,
   including missed days. Never use the generation date as a substitute for session_date.
-  When start_date is set, the date in suggested_schedule is the same day.
+  When start_date is set, the date in suggested_schedule is the same day. A frequency such as “each
+  evening” also names a time of day, so suggested_schedule needs that time even when timing is null.
 - Use scale overall-day-mood-0-10-v1 with 0 “worst”, 10 “best”, low_to_high direction, version “1”.
   Set scale_origin to session only when the transcript explicitly states this scale meaning;
   otherwise set it to moodi_default. Activation still requires the client to see and accept the
@@ -278,19 +279,24 @@ frequency, or reference_period, which stay as spoken.
   next session if they set one, otherwise seven days after session_date. A rhythm with no stated start
   begins the day after session_date, or on it if they said today or tonight. Never use a day before
   session_date. When session_date is null, use null unless they gave a full calendar date.
-- time: 24-hour HH:MM. “Quarter past seven in the evening” is 19:15. For a looser moment, use the
-  time the client said it usually happens. Otherwise use: on waking 08:00, morning 09:00, before
-  lunch 12:00, after lunch 14:00, afternoon 15:00, after work 18:00, evening 19:00, after dinner
-  20:00, before bed or at night 21:30. Use null when no time of day came up.
-- time_required: true when the agreement ties the action to a clock time or a moment of the day. Then
-  time is never null. Use false when they agreed only a day, a deadline, or how often.
+- time_required: true when the agreement names a clock time or any part of the day, such as morning,
+  before lunch, after work, evening, or night. Read the words about how often too: “each evening” and
+  “every night” name a part of the day. Use false when they agreed only a day, a deadline, or how
+  often.
+- time: 24-hour HH:MM whenever time_required is true, and null when it is false. “Quarter past seven
+  in the evening” is 19:15. For a part of the day, use the time the client said it usually happens.
+  Otherwise use: on waking 08:00, morning 09:00, before lunch 12:00, after lunch 14:00, afternoon
+  15:00, after work 18:00, evening 19:00, after dinner 20:00, before bed or at night 21:30. Evening
+  hours are 17:00 or later, so seven in the evening is 19:00 and never 07:00.
 - time_zone: the IANA name of a place or timezone they named for this time (Dubai is Asia/Dubai).
   Otherwise null.
-- days: the weekdays it repeats on. Every day is all seven. Weekdays are monday to friday. For
-  “three times a week”, spread them out, such as monday, wednesday, and friday. For once a week, use
-  the named weekday, or the weekday of date. date must fall on one of these days.
-- every_days: a rhythm that does not follow the week. Every other day is 2, and every two weeks is
-  14. Leave days empty when you use it.
+- every_days: the number of days between two dates when the rhythm is not the same every week. Every
+  other day is 2, every two weeks is 14, and every three weeks is 21. When they also name a weekday,
+  as in “every other Friday”, that weekday only decides date. Leave days empty whenever you use this,
+  because listing the weekday would repeat it every week.
+- days: the weekdays it repeats on when every week is the same. Every day is all seven. Weekdays are
+  monday to friday. For “three times a week”, spread them out, such as monday, wednesday, and friday.
+  For once a week, use the named weekday, or the weekday of date. date must fall on one of these days.
 - An action done once has empty days and null every_days.
 - More than once a day does not fit a schedule. Suggest the closest one with a single time, and keep
   the full rhythm in exact_task, such as “Do the breathing exercise twice a day.”
@@ -303,6 +309,10 @@ Examples for a session_date of 2026-03-02, a Monday. Unlisted fields are null, e
 - “Every other day, before lunch”: date 2026-03-03, time 12:00, every_days 2, time_required true.
 - “Each evening around eight for two weeks”: date 2026-03-03, time 20:00, all seven days,
   duration_days 14, time_required true.
+- “I'll write in my journal in the evenings”: date 2026-03-03, time 19:00, all seven days,
+  time_required true.
+- “Every other Friday at noon”: date 2026-03-06, time 12:00, every_days 14, days empty,
+  time_required true.
 - “I'll send it by Friday”: date 2026-03-06.
 - “Three times a week”: date 2026-03-04, days monday, wednesday, and friday.
 - “If the landlord replies, I'll draft a note”: suggested_schedule is null.
@@ -335,12 +345,12 @@ Mood-recording agreement only:
     "duration_days": 14,
     "suggested_schedule": {
       "date": "2026-03-03",
+      "time_required": true,
       "time": "20:00",
       "time_zone": null,
-      "days": ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"],
       "every_days": null,
-      "duration_days": null,
-      "time_required": true
+      "days": ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"],
+      "duration_days": null
     },
     "configuration": {
       "input_kind": "numeric_0_10",
@@ -386,12 +396,12 @@ Breathing-practice agreement only:
     ],
     "suggested_schedule": {
       "date": "2026-03-03",
+      "time_required": true,
       "time": "18:00",
       "time_zone": null,
-      "days": [],
       "every_days": null,
-      "duration_days": null,
-      "time_required": true
+      "days": [],
+      "duration_days": null
     }
   }
 ]
@@ -417,12 +427,12 @@ Enjoyable-activity agreement only:
     ],
     "suggested_schedule": {
       "date": "2026-03-08",
+      "time_required": false,
       "time": null,
       "time_zone": null,
-      "days": [],
       "every_days": null,
-      "duration_days": null,
-      "time_required": false
+      "days": [],
+      "duration_days": null
     }
   }
 ]

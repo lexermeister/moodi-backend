@@ -63,6 +63,29 @@ def test_prompt_evaluation_compares_only_the_schedule_fields_a_case_names():
     assert issues(None) == ["wrong_schedule_presence"]
 
 
+def test_prompt_evaluation_checks_the_schedule_of_each_type():
+    def candidate(kind, **schedule):
+        return SimpleNamespace(
+            type=kind,
+            source_ids=["S10"],
+            source_excerpt=CASE["turns"][0]["text"],
+            suggested_schedule=SuggestedSchedule(
+                **{"time": None, "time_zone": None, "duration_days": None} | schedule
+            ),
+        )
+
+    found = [candidate("mood", time="07:00", time_required=True), candidate("walk")]
+    generator = SimpleNamespace(generate=lambda *_: SimpleNamespace(action_candidates=found))
+    case = CASE | {
+        "expected_types": ["mood", "walk"],
+        "expected_schedules": {"mood": {"time": "19:00"}, "walk": {"time_required": True}},
+    }
+    assert evaluate_case(generator, "", case, 1)["issues"] == [
+        "wrong_schedule_time:07:00",
+        "wrong_schedule_time_required:False",
+    ]
+
+
 def test_prompt_evaluation_reports_what_was_suggested():
     walk = SimpleNamespace(
         type="record_mood",
