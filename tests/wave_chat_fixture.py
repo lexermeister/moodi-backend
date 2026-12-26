@@ -69,10 +69,19 @@ CONVERSATION = {
         "outcome": "completed",
         "report": {"feelings_after": "felt lighter"},
     },
+    # Answers the planner makes up. None of them may reach the screen.
     "who can see this?": {
         "choice": "reply_wave",
         "question": "Only you can see what you save here.",
     },
+    "did it go through?": {"choice": "reply_wave", "question": "Yes, it went through."},
+    "was my boss unfair": {
+        "choice": "reply_wave",
+        "reply_kind": "no_opinion",
+        "question": "Your boss was cruel and unfair.",
+    },
+    "what does 10 mean again?": {"choice": "reply_wave", "reply_kind": "rating_scale"},
+    "did i do my walk?": {"choice": "show_wave_actions", "on": "walk"},
     "mood was 4, not 5": {"choice": "continue_wave_mood", "mood_value": 4},
 }
 
@@ -147,7 +156,7 @@ def wave_provider():
         if "break once" in text and text not in failed:
             failed.add(text)
             raise RuntimeError("Fictional planner outage")
-        if facts["pending_note"]:
+        if facts["pending_note"] and "boyfriend" not in text:
             field = "note_feeling" if "hurt" in text else "note_text"
             return answer("continue_wave_note", **{field: facts["message"]})
         if facts["pending_mood"]:
@@ -168,7 +177,7 @@ def wave_provider():
                 return answer("reply_wave", question=f"You wrote: {found[0]['text']}.")
             return answer("show_wave_memory", matches=[item["index"] for item in found])
         if "long story" in text:
-            return answer("reply_wave", question="That sounds like a lot to carry. " * 4)
+            return answer("reply_wave", question="That sounds like a lot.")
         if "record a session" in text:
             return answer("open_wave_recording")
         if "hello" in text or "tell you" in text:

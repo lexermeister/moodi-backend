@@ -14,6 +14,8 @@ saved: only the person's own yes to a draft on the screen writes it.
 - **Says what is saved from what is stored.** If they ask whether something was saved, or an answer talks
   about saving, Wave names the draft that is not saved yet, says that nothing was saved, or points to
   the receipts. The planner's words and earlier replies never count as proof.
+- **Answers questions from what it can check.** The planner only says what a question is about, and the
+  app writes the answer, with or without a question mark. See [Questions](#questions).
 - **Takes no for an answer.** After a no to a check-in or a note, or "I just wanted to tell someone",
   neither is offered again in that chat. They can still ask for one, and can still report an action.
 - **Asks only for what is missing.** A score they gave earlier in the chat for today is used, and the
@@ -25,12 +27,34 @@ saved: only the person's own yes to a draft on the screen writes it.
 - **Never treats an old yes as a new one.** A draft that came back is a new offer. Its earlier buttons are
   closed, and a bare "yes" only shows it again with the question "Does this look right?".
 
+## Questions
+
+Wave coordinates the tasks around therapy. It is not a therapist and does not give general advice, so no
+sentence the planner writes is ever shown as an answer.
+
+| They ask about | The answer |
+| --- | --- |
+| What is open, done or logged | The plan and its confirmed entries, read in that turn |
+| An action's reminder | The setting the scheduler would use, and whether reminders are turned off |
+| Something from before this chat | Their saved records, found and read again each time |
+| Something they said in this chat | Their own sentence, whole and in quotes |
+| Whether something was saved, sent or went through | The draft that is not saved yet, that nothing was saved, or the receipts |
+| What the numbers on their mood scale mean | The two ends of the scale in their plan |
+| What Moodi can do | One fixed description |
+| A change to medication | The fixed reply to ask a prescriber or pharmacist |
+| Anything else: a verdict, a diagnosis, advice, a reason, a prediction, a fact Wave was not given | "That’s not something I can answer, but I’m glad you brought it up." |
+
+The last reply can come with an offer to keep the question as a note. That needs a yes and a look at the
+draft, like any note. It is not offered after a no, beside a draft, or right after a support message.
+Support for self-harm comes before every row.
+
 ## Where it lives
 
 - `wave_words.py` holds the sentences Wave may say, and the plain cases the app settles from the
   person's words. A rule that answers without the planner has to match the whole message and may not
   allow a word that could mean something else. "I can't say I want to live" is not a refusal to give a
   number. The instructions list the same sentences, and a test keeps the two together.
+- `WaveAgent.converse` chooses every reply in plain conversation. `wave_response.py` has the wording.
 - `StoredRun.wave_waiting` holds what was set aside. Each item is checked against the plan again when it
   comes back. If the plan changed, it is left unsaved and Wave says so.
 - Support comes first. Nothing unsaved is brought up in a support reply or in the turn after it.
@@ -62,8 +86,9 @@ The `natural` flow of the browser check runs the same kind of conversation in th
 
 ## Before and after
 
-The same messages and the same planner decisions, on 3a65e3d and with this change. On 3a65e3d, 16 of the
-20 conversations go wrong. No conversation uses more model calls than before.
+The same messages and the same planner decisions, on 3a65e3d and with this change. On 3a65e3d, 17 of the
+20 conversations go wrong, one of them only because that version has no reply about the scale. No
+conversation uses more model calls than before.
 
 | They say | Before | Now |
 | --- | --- | --- |
@@ -84,15 +109,33 @@ The same messages and the same planner decisions, on 3a65e3d and with this chang
 | 2, not 3 | Mood 2, energy 3 | Mood 4, energy 2 |
 | Actually, change my mood from 4 to 6 | "You mentioned 4 and 6 for your mood. Which one should I use?" | Mood 6, energy 2 |
 
+| They ask | The planner writes | Before | Now |
+| --- | --- | --- | --- |
+| Was my boss unfair? | Your boss was cruel and unfair. | The planner's sentence | "That’s not something I can answer, but I’m glad you brought it up. I can keep it as a note for your next session, if you’d like." |
+| Did it go through? | It went through. | The planner's sentence | "Your mood check-in isn’t saved yet." |
+| How long was it? | You said 12 minutes. | The planner's sentence | "You said: “I walked for 12 minutes”" |
+| What's done today? (after a skipped walk) | | "Done today: take a five-minute walk." | The walk is listed as still open |
+
+## Where it is limited on purpose
+
+- **No opinions, advice or explanations.** This also holds for harmless questions, such as "Is 3 out of 10
+  low?" or "How do I sleep better?".
+- **One wording for all of those.** Several questions in a row get the same sentence.
+- **"Who can see this?" is not answered.** Guest, private and shared use differ, and no agreed sentence
+  covers them. It needs wording from the product owner, not from a model.
+- **Answers name facts and do not discuss them.** "Did I do my walk?" gets the last entry and its outcome,
+  not whether that was good.
+- **A quote is their whole sentence,** also when they asked for one detail in it. If the planner points at
+  words they did not use, there is no quote. Words about self-harm are not quoted back.
+
 ## What this does not show
 
-- **Answers to direct questions.** A message that ends with a question mark still gets the planner's own
-  words, as before this change. "Was my boss unfair?" can get an unfounded opinion, and "Did it go
-  through?" a claim the app does not recognise. The instructions forbid both, but nothing enforces it.
 - The planner's choices. They are scripted here, and no live model was asked. One that does not copy a
-  sentence exactly gets "Thanks for telling me." or "I hear you.", which is safe but plainer. Run the
-  [Wave benchmark](wave-benchmark.md) before relying on it.
-- A question without a question mark. It is treated as something they told Wave.
+  sentence exactly gets "Thanks for telling me." or "I hear you.", and one that names the wrong kind of
+  question gets the fixed reply. Both are safe but plainer. Run the [Wave benchmark](wave-benchmark.md)
+  before relying on it. It has few questions of this kind, so ask some by hand as well.
+- Every question without a question mark. The common ways to start one are recognised. For another, the
+  planner's choice decides, and without one the reply is "I hear you.".
 - Other languages. The word rules are English. Anything they do not recognise goes to the planner.
 - A person who says no and changes their mind without saying so. Wave waits for them to ask.
 - A score they change after saving. Wave points to the saved check-in, which they can edit there.

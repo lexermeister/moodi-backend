@@ -15,7 +15,7 @@ from app.schemas.wave import PendingWaveMood, PendingWaveReport, WaveDecision, W
 from app.services.agent_runner import StoredRun
 from app.services.mood_preparation import SUPPORT_MESSAGES
 from app.services.wave_agent import WaveAgent
-from app.services.wave_response import OPEN_DRAFT
+from app.services.wave_response import CANNOT_ANSWER, OPEN_DRAFT
 from tests.test_agent import guest, mock_check_in_models
 from tests.test_wave_conversations import world
 from tests.test_wave_memory import OMAR, records
@@ -451,7 +451,7 @@ def test_a_question_about_the_offer_keeps_its_buttons(world):
         Turn(
             "Who can see that?",
             [say("Only you can see it.")],
-            reply="Only you can see it.",
+            reply=CANNOT_ANSWER,
             buttons=["log_mood", "not_now"],
         ),
         Turn("Not now", reply="Of course. I’ll leave it unlogged.", calls=0),
@@ -719,6 +719,6 @@ def test_the_instructions_cover_open_drafts_and_what_question_may_hold():
         "clarify_about=open_draft",
         "The app does not offer again.",
         "The app shows no other sentence there.",
-        "do not guess at reasons, feelings or intentions.",
+        "never write an answer yourself.",
     ):
         assert rule in prompt

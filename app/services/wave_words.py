@@ -131,7 +131,27 @@ _THING = (
 )
 _WRITE = r"(?:saved?|log(?:ged)?(?! (?:in|out|on|off)\b)|record(?:ed)?|noted|stored?|kept)"
 _ASKS_IF_SAVED = re.compile(
-    rf"\b{_THING}\b.*\b{_WRITE}\b|\b{_WRITE}\b.*\b{_THING}\b", re.IGNORECASE
+    rf"\b{_THING}\b.*\b{_WRITE}\b|\b{_WRITE}\b.*\b{_THING}\b|"
+    rf"\b(?:did|is|was|has) {_THING}\b.*\b(?:through|sent|in (?:there|my (?:journal|journey)))\b",
+    re.IGNORECASE,
+)
+# How a question starts when it is typed without its mark. “Did my walk” and “did it today” are
+# reports. A question this misses gets a plainer reply, never the planner's answer.
+_DID_IT = (
+    r"did (?:it|this|that|them|those)(?:$| (?:this|today|yesterday|already|again|anyway|earlier|"
+    r"once|twice|on|at|in|with|for|before|after|last)\b)"
+)
+_SOMEONE = (
+    r"(?:i|you|he|she|it|we|they|this|that|these|those|there|any\w*|some\w*|every\w*|"
+    r"(?:my|his|her|their|our|the) \w+(?= \w))"
+)
+_VERB = r"(?:is|are|am|was|were|do|does|did|can|could|should|would|will|has|have|had)(?:n't| not)?"
+_ASKS = re.compile(
+    rf"(?:(?:so|well|wait|hey|ok|okay|also|then|or)\s+)*(?:(?:what|how) (?:about|if|come)|"
+    rf"(?:who|why|when|where)(?:'s| {_VERB})|"
+    rf"(?:what|how|which)(?:'s| (?:(?!(?:i|you|he|she|it|we|they|a|an|happened)\b)\w+ )?{_VERB})|"
+    rf"(?!{_DID_IT}){_VERB} {_SOMEONE}|(?:is|are) \w+ \w+)\b",
+    re.IGNORECASE,
 )
 
 
@@ -192,13 +212,22 @@ def is_question(message: str) -> bool:
     return message.rstrip().endswith("?")
 
 
+def _asks(clause: str) -> bool:
+    return clause.endswith("?") or _ASKS.match(clause) is not None
+
+
+def asks(message: str) -> bool:
+    """They ask something, with or without a question mark. This only ever picks a wording."""
+    return any(_asks(clause) for clause in _clauses(message))
+
+
 def claims_a_write(text: str) -> bool:
     return _CLAIM.search(_plain(text)) is not None
 
 
 def asks_if_saved(message: str) -> bool:
     """A question about whether something was kept. What is stored answers it, not the planner."""
-    return is_question(message) and _ASKS_IF_SAVED.search(_plain(message)) is not None
+    return asks(message) and _ASKS_IF_SAVED.search(_plain(message)) is not None
 
 
 def _key(sentence: str) -> str:
@@ -206,11 +235,12 @@ def _key(sentence: str) -> str:
 
 
 def _says_it_was_hard(message: str) -> bool:
-    """They say it plainly: not denied, not supposed, and not beside something good."""
+    """They say it plainly: not asked, denied or supposed, and not beside something good."""
     text = _plain(message)
-    parts = re.split(r"[,.;!?–—]+|\b(?:and|but)\b", text)
+    parts = re.split(r"[,.;!–—]+|(?<=\?)|\b(?:and|but)\b", text)
     return not _BRIGHT.search(text) and any(
-        _HEAVY.search(part) and not _HELD_BACK.search(part) for part in parts
+        _HEAVY.search(part) and not _HELD_BACK.search(part) and not _asks(part.strip())
+        for part in parts
     )
 
 

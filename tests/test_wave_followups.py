@@ -15,7 +15,7 @@ from app.schemas.journey_notes import UpdateJourneyNoteRequest
 from app.services.mood_preparation import SUPPORT_MESSAGES
 from app.services.wave_agent import LOST, RECALLED
 from app.services.wave_memory import FOUND, GONE, NO_MORE, NOT_FOUND, REST_GONE, WaveMemory
-from app.services.wave_response import mentions_self_harm
+from app.services.wave_response import CANNOT_ANSWER, mentions_self_harm
 from tests.test_agent import guest
 from tests.test_wave_agent import answer
 from tests.test_wave_memory import OMAR, Records, ago, asked, found, records, said
@@ -63,12 +63,39 @@ def edit(records, note, text):
 # --- Wave's own words about a record -------------------------------------------------------------
 
 
-def test_what_wave_words_itself_after_reading_a_record_is_marked_and_never_stored(records):
+def asked_an_older_version(records, question):
+    """A chat from before the app wrote every answer. That version kept the question it worded."""
+    _, _, chat = asked(records, question, words(WORDED))
+    folder = records.services.agent_runner.directory
+    path = max(folder.glob("*.json"), key=lambda item: item.stat().st_mtime_ns)
+    run = json.loads(path.read_text())
+    assert run["wave_transcript"][-1]["role"] == "assistant"
+    run["wave_transcript"][-1]["text"] = RECALLED
+    run["wave_recalled"] = [question]
+    path.write_text(json.dumps(run))
+    return chat
+
+
+def test_wave_never_words_a_record_itself_and_nothing_of_it_is_stored(records):
     records.note(OMAR)
     reply, calls, chat = asked(records, "Was I too harsh with Omar?", words(WORDED))
-    assert found(calls[0]) and reply["message"] == WORDED and reply["recalled"] is True
-    assert "sources" not in reply and "nervous" not in stored(records)
-    # A lost reply cannot be repeated, because nothing kept it.
+    assert found(calls[0]) and reply["message"] == CANNOT_ANSWER
+    assert "sources" not in reply and "recalled" not in reply
+    assert "nervous" not in stored(records)
+    # It holds nothing from a record, so a lost reply can be sent again.
+    again = chat.post("Was I too harsh with Omar?").json()["detail"]["reply"]
+    assert again["message"] == CANNOT_ANSWER
+
+
+def test_a_lost_reply_an_older_version_worded_from_a_record_is_not_repeated(records):
+    records.note(OMAR)
+    chat = asked_an_older_version(records, "Was I too harsh with Omar?")
+    path = max(
+        records.services.agent_runner.directory.glob("*.json"), key=lambda p: p.stat().st_mtime_ns
+    )
+    run = json.loads(path.read_text())
+    run["wave_reply"] |= {"message": RECALLED, "recalled": True}
+    path.write_text(json.dumps(run))
     again = chat.post("Was I too harsh with Omar?").json()["detail"]["reply"]
     assert again["message"] == LOST
 
@@ -87,7 +114,7 @@ def test_a_reply_that_shows_records_is_marked_and_an_ordinary_one_is_not(records
 def test_an_older_app_cannot_send_back_what_wave_worded_from_a_record(records, new_run):
     note = records.note(OMAR)
     question = "Was I too harsh with Omar?"
-    _, _, chat = asked(records, question, words(WORDED))
+    chat = asked_an_older_version(records, question)
     records.services.journey_note_service.delete(note.id)
     before = items(("user", "The walk took twelve minutes"), ("assistant", "Nice."))
     history = [*before, *items(("user", question), ("assistant", WORDED))]
@@ -117,7 +144,7 @@ def test_an_older_apps_copy_of_a_shown_record_is_left_out_whatever_was_asked(rec
 
 def test_a_reply_whose_question_was_cut_off_is_left_out_unless_it_was_kept(records):
     records.note(OMAR)
-    _, _, chat = asked(records, "Was I too harsh with Omar?", words(WORDED))
+    chat = asked_an_older_version(records, "Was I too harsh with Omar?")
     say(records, chat, "Hello", words("Hi there."))
     for text, sent in ((WORDED, RECALLED), ("Hi there.", "Hi there.")):
         _, calls = say(records, chat, "Okay", words("Sure."), history=items(("assistant", text)))
@@ -188,7 +215,7 @@ def test_a_record_left_out_of_a_long_reply_is_still_new_to_what_else(records):
 
 def test_an_old_run_that_cannot_be_read_does_not_block_a_new_chat(records):
     records.note(OMAR)
-    asked(records, "Was I too harsh with Omar?", words(WORDED))
+    asked_an_older_version(records, "Was I too harsh with Omar?")
     broken = records.services.agent_runner.directory / f"{uuid4()}.json"
     broken.write_text("{broken")
     history = items(("user", "Was I too harsh with Omar?"), ("assistant", WORDED))
@@ -432,18 +459,18 @@ def test_an_earlier_answer_in_the_chat_does_not_let_model_text_pose_as_a_record(
     assert reply["message"] == NOT_FOUND
     # What they told Wave in this chat can still answer it. Asking tells Wave nothing.
     for message, answered in (
-        ("My sister is moving", True),
-        ("Guess what. My sister is moving! Can you believe it?", True),
-        ("What did I say about my sister", False),
-        ("Can you find what I said about my sister", False),
-        ("Could you bring back that thing about my sister?", False),
-        ("Is my sister moving?", False),
-        ("Show me the one about my sister", False),
-        ("And my sister?", False),
+        ("My sister is moving", "My sister is moving"),
+        ("Guess what. My sister is moving! Can you believe it?", "My sister is moving!"),
+        ("What did I say about my sister", None),
+        ("Can you find what I said about my sister", None),
+        ("Could you bring back that thing about my sister?", None),
+        ("Is my sister moving?", None),
+        ("Show me the one about my sister", None),
+        ("And my sister?", None),
     ):
         history = items(("user", message), ("assistant", "Okay."))
         reply, _, _ = asked(records, "What did I say about my sister?", invented, history=history)
-        expected = "You said your sister is moving." if answered else NOT_FOUND
+        expected = f"You said: “{answered}”" if answered else NOT_FOUND
         assert reply["message"] == expected, message
 
 
@@ -481,7 +508,7 @@ def test_a_follow_up_needs_something_to_follow(records, monkeypatch):
 def test_when_was_that_after_finding_nothing_does_not_claim_a_deletion(records):
     _, _, chat = asked(records, QUESTION, show())
     reply, calls = say(records, chat, "When was that?", words("When was what?"))
-    assert reply["message"] == "When was what?" and "memory" not in calls[0]["observations"]
+    assert reply["message"] == CANNOT_ANSWER and "memory" not in calls[0]["observations"]
 
 
 def test_a_follow_up_that_failed_can_be_asked_again(records):

@@ -218,6 +218,11 @@ def say(text):
     return {"choice": "reply_wave", "question": text}
 
 
+def about(kind, text=None):
+    """A question the planner only names. Whatever it writes as well is not shown."""
+    return {"choice": "reply_wave", "reply_kind": kind, "question": text}
+
+
 MAYA_TURN = Turn(
     MAYA,
     [READ, mood(mood_value=5, energy_value=3)],
@@ -430,8 +435,8 @@ SCENARIOS = [
             MAYA_TURN,
             Turn(
                 "What does 10 mean again?",
-                [say("On your scale, 10 is very good.")],
-                reply="On your scale, 10 is very good.",
+                [about("rating_scale", "Ten means you are fine.")],
+                reply="On your scale, 0 is very low and 10 is very good.",
                 draft=MAYA_DRAFT,
                 buttons=CONFIRM,
             ),

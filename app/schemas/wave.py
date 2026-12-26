@@ -216,7 +216,12 @@ class WaveDecision(StrictModel):
     todo_date: date | None = None
     time: str | None = Field(default=None, pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")
     question: str | None = Field(default=None, max_length=160)
-    reply_kind: MoodSupport | Literal["out_of_scope"] | None = None
+    # What plain conversation is about. The app has its own answer for each.
+    reply_kind: (
+        MoodSupport
+        | Literal["out_of_scope", "save_status", "about_moodi", "rating_scale", "no_opinion"]
+        | None
+    ) = None
     clarify_about: WaveClarification | None = None
     report: WaveReportDetails | None = None
     skip_details: bool = False

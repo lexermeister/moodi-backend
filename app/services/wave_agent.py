@@ -84,8 +84,10 @@ from app.services.wave_recall import (
 from app.services.wave_reminders import open_reminder
 from app.services.wave_report import collect_report, collect_todo_report, save_report
 from app.services.wave_response import (
+    CANNOT_ANSWER,
     LEFT_OUT,
     LEFT_UNLOGGED,
+    NOTE_QUESTION,
     NOTHING_SAVED,
     OPEN_DRAFT,
     SAVED_IS_SHOWN,
@@ -96,10 +98,14 @@ from app.services.wave_response import (
     UNSURE_OPEN,
     UNSURE_PICK,
     UNSURE_REMINDER,
+    action_status,
+    cannot_answer,
     clarification_message,
     fixed_reply,
     listed,
     mentions_self_harm,
+    quoted,
+    reminder_status,
     saved_message,
 )
 from app.services.wave_ui import (
@@ -109,6 +115,7 @@ from app.services.wave_ui import (
     label,
     maybe_action_offer,
     mood_receipt,
+    note_consent_offer,
     note_receipt,
     outcome_offer,
     reminder_receipt,
@@ -118,6 +125,7 @@ from app.services.wave_ui import (
 )
 from app.services.wave_words import (
     acknowledgment,
+    asks,
     asks_if_saved,
     asks_to_log,
     claims_a_write,
@@ -199,6 +207,10 @@ class WaveTurnHandledError(ValueError):
         self.reply = reply
 
 
+# How the planner points at something from earlier in the chat. The app then quotes them.
+YOU_SAID = re.compile(
+    r"you (?:said|told me|mentioned|wrote)\b(?: that)?:?\s*(.+)", re.IGNORECASE | re.DOTALL
+)
 NEVER_MIND = re.compile(
     r"(?:(?:actually|no|oh|ok|okay)[\s,.]+)?(?:cancel|never ?mind|forget it)[\s.!]*", re.IGNORECASE
 )
@@ -989,11 +1001,11 @@ class WaveAgent:
                             allowed.add("update_wave_reminder")
                         continue
                 else:
-                    if not (is_question(message) and self.offer and self.offer.kind in CONSENT):
+                    if not (asks(message) and self.offer and self.offer.kind in CONSENT):
                         self.move_on(run)
                     offer = self.clarify_offer(decision)
                     waiting = self.open_operation(run) is not None
-                    draft, worded = None, False
+                    draft = None
                     if choice == "clarify_wave":
                         about = "action" if decision.matches else decision.clarify_about
                         text = clarification_message(about)
@@ -1006,26 +1018,23 @@ class WaveAgent:
                             else:
                                 text = clarification_message(None)
                     else:
-                        fixed = fixed_reply(decision.reply_kind)
-                        text = fixed or (decision.question or "").strip()
-                        if not fixed and self.is_about_saving(text):
-                            text = self.saved_so_far(run)
-                        elif not fixed and is_question(message):
-                            # The planner's existing read-only conversation can answer or recall.
-                            worded = bool(text)
-                        elif not fixed:
-                            text = acknowledgment(text, run.wave_said, small_talk=True)
+                        text = self.converse(run, decision)
                         # A side question leaves whatever is open where it was.
                         waiting = waiting and decision.reply_kind in SUPPORT_MESSAGES
+                        if decision.reply_kind == "no_opinion" and self.note_question(run, text):
+                            text, offer, waiting = (
+                                f"{text} {NOTE_QUESTION}",
+                                note_consent_offer(),
+                                True,
+                            )
+                            outcome = "wave_note_pending"
                     reply = WaveReply(
-                        message=text or "I hear you.",
+                        message=text,
                         waiting=choice == "clarify_wave" or waiting,
                         can_skip=waiting
                         or (choice == "clarify_wave" and len(decision.matches) > 1),
                         offer=offer,
                         draft=draft,
-                        # The planner's own words, written with saved records in front of it.
-                        recalled=worded and self.read_saved_text,
                     )
                     if self.found:
                         self.remember(run)
@@ -1105,12 +1114,87 @@ class WaveAgent:
         if text and not last.startswith(text) and not reply.message.startswith(text):
             self.opening.insert(0, text)
 
+    def converse(self, run: StoredRun, decision: WaveDecision) -> str:
+        """The app's reply in plain conversation. The planner's own words are never shown.
+
+        It picks what the message is about, or one of the app's sentences by writing it. An answer
+        comes from what is stored or from what they said themselves.
+        """
+        text = (decision.question or "").strip()
+        if fixed := fixed_reply(decision.reply_kind):
+            return fixed
+        if decision.reply_kind == "save_status" or self.is_about_saving(text):
+            return self.saved_so_far(run)
+        if decision.reply_kind == "rating_scale" and (scale := self.rating_scale(run)):
+            return scale
+        if decision.reply_kind in {"rating_scale", "no_opinion"}:
+            return cannot_answer(self.message)
+        asked = asks(self.message)
+        listed_here = range(len(self.inventory))
+        if asked and decision.matches and all(index in listed_here for index in decision.matches):
+            return self.describe(decision.matches)
+        if asked and (said := self.said_before(run, text)):
+            return said
+        if picked := acknowledgment(text, run.wave_said, small_talk=True):
+            return picked
+        return cannot_answer(self.message) if asked else "I hear you."
+
+    def rating_scale(self, run: StoredRun) -> str | None:
+        """What the ends of their agreed mood scale mean, when there is one scale it can be."""
+        moods = [
+            action
+            for action in self.actions.list_actions()
+            if isinstance(action, MoodAction)
+            and (
+                action.id == run.wave_mood.action_id if run.wave_mood else action.state == "active"
+            )
+        ]
+        scales = {
+            (scale.minimum_label, scale.maximum_label)
+            for action in moods
+            if (scale := action.settings.configuration.scale)
+        }
+        if len(scales) != 1:
+            return None
+        low, high = scales.pop()
+        return f"On your scale, 0 is {low.casefold()} and 10 is {high.casefold()}."
+
+    def note_question(self, run: StoredRun, text: str) -> bool:
+        """Open a note with their question, unless they said no or something else is still open."""
+        if (
+            text != CANNOT_ANSWER
+            or run.wave_note_declined
+            or run.wave_waiting
+            or self.after_support
+            or self.open_operation(run)
+            or mentions_self_harm(self.message)
+        ):
+            return False
+        self.open_only(run, PendingWaveNote(day=self.today, text=run.wave_said[-1].strip()))
+        return True
+
+    def said_before(self, run: StoredRun, text: str) -> str | None:
+        """Their own sentence from this chat, whole. The planner only points at it."""
+        pointed = YOU_SAID.match(text)
+        words = set(stems([pointed[1]])) if pointed else set()
+        said = [item.text for item in self.request.history if item.role == "user"]
+        said += [self.request.previous or "", *run.wave_said[:-1]]
+        for message in reversed(said):
+            for part in re.split(r"(?<=[.!?;])\s+", message.strip()):
+                if (
+                    words
+                    and words <= set(stems([part]))
+                    and not (part.endswith("?") or mentions_self_harm(part))
+                ):
+                    return f"You said: “{part}”"
+        return None
+
     def is_about_saving(self, text: str) -> bool:
         """They ask to keep something or whether it was kept, or the planner's answer says so."""
         if asks_to_log(self.message):
             return True
         # A question can also be about an older record. Then what was found answers it.
-        return is_question(self.message) and (
+        return asks(self.message) and (
             claims_a_write(text) or (asks_if_saved(self.message) and not self.read_saved_text)
         )
 
@@ -1277,8 +1361,14 @@ class WaveAgent:
         """
         if self.found is None or decision.choice != "reply_wave":
             return False
+        if self.follows is not None:
+            return True
+        if decision.reply_kind not in (None, "out_of_scope"):
+            # The app's own reply says nothing about a record.
+            return False
         about_records = self.chose_to_look or needs_record(message)
-        return self.follows is not None or (about_records and not self.told_here())
+        told = self.told_here() and self.said_before(self.run, (decision.question or "").strip())
+        return about_records and not told
 
     def told_here(self) -> bool:
         """Whether the person said something about this earlier in the chat, beyond asking."""
@@ -1435,7 +1525,11 @@ class WaveAgent:
             else:
                 attempts = self.attempt_service(action).list_attempts(action.id)
                 recent = [
-                    {"status": item.status, "date": self.attempt_day(item).isoformat()}
+                    {
+                        "status": item.status,
+                        "outcome": item.outcome,
+                        "date": self.attempt_day(item).isoformat(),
+                    }
                     for item in attempts[:3]
                 ]
             item = {
@@ -1491,6 +1585,8 @@ class WaveAgent:
             destination, message = DESTINATIONS[choice]
             return WaveReply(message=message, destination=destination), "wave_opened"
         if choice == "show_wave_actions":
+            if decision.matches:
+                return WaveReply(message=self.describe(decision.matches)), "wave_actions_found"
             return self.overview(), "wave_actions_found"
         if choice == "continue_wave_mood" and self.run.wave_mood:
             action = self.actions.load_mood_action(self.run.wave_mood.action_id)
@@ -1637,7 +1733,10 @@ class WaveAgent:
             if item["kind"] == "To-do":
                 return item["completed_today"]
             return any(
-                entry["status"] == "confirmed" and entry["date"] == self.today.isoformat()
+                entry["status"] == "confirmed"
+                and entry["date"] == self.today.isoformat()
+                # A mood check-in has no outcome. Skipping something is not doing it.
+                and entry.get("outcome", "completed") == "completed"
                 for entry in item["recent"]
             )
 
@@ -1654,6 +1753,38 @@ class WaveAgent:
         if done:
             text += " Done today: " + ", ".join(done[:5]) + "."
         return WaveReply(message=text)
+
+    def describe(self, indices: list[int]) -> str:
+        """What the plan and the entries just read say about these actions, and nothing more."""
+        if any(index < 0 or index >= len(self.inventory) for index in indices):
+            raise ValueError("Invalid Wave match")
+        told = []
+        for index in list(dict.fromkeys(indices))[:4]:
+            action, item = self.inventory[index], self.observations["actions"][index]
+            # Reminders were read only because they asked about one. A done to-do has none to come.
+            if "session_reminder" in self.observations and not item.get("completed"):
+                told.append(self.describe_reminder(action))
+            else:
+                told.append(action_status(item, self.today))
+        return " ".join(told)
+
+    def describe_reminder(self, action) -> str:
+        """The reminder the scheduler would use, so an older rule behind a schedule is ignored."""
+        allowed, services, rule = self.actions.reminder_preferences(), self.services, None
+        if isinstance(action, MoodAction):
+            on = services.mood_reminder_service.enabled and allowed.check_ins
+            on = on and action.reminders_enabled
+        elif isinstance(action, TodoAction):
+            on = services.todo_reminder_service.enabled and allowed.actions
+            rule = action.reminder
+        else:
+            on = services.recurring_reminder_service.enabled and allowed.actions
+            record = self.actions.load_recurring_reminder(action.id)
+            rule = record.rule if record else None
+        if action.schedule and action.schedule.alert != "legacy":
+            rule = action.schedule
+        on = on and self.actions.action_is_confirmed(action)
+        return reminder_status(quoted(label(action)), rule, self.today, on=on)
 
     def open_action(self, action):
         return WaveReply(
