@@ -209,9 +209,16 @@ def cost(
 class Meter:
     """An OpenAI client that counts and times every structured call, and stops at a limit."""
 
-    def __init__(self, client, limit: int, calls: list[dict] | None = None) -> None:
+    def __init__(
+        self,
+        client,
+        limit: int,
+        calls: list[dict] | None = None,
+        cache_key: str | None = None,
+    ) -> None:
         self.client = client
         self.limit = limit
+        self.cache_key = cache_key
         self.calls: list[dict] = [] if calls is None else calls
         self.stopped: RuntimeError | None = None
         self.responses = SimpleNamespace(parse=self.parse)
@@ -224,7 +231,11 @@ class Meter:
             "purpose": kwargs["text_format"].__name__,
             "requested_model": kwargs["model"],
             "effort": (kwargs.get("reasoning") or {}).get("effort"),
+            "store": kwargs.get("store"),
+            "cache_mode": (kwargs.get("prompt_cache_options") or {}).get("mode", "implicit"),
         }
+        if self.cache_key:
+            kwargs["prompt_cache_key"] = self.cache_key
         self.calls.append(call)
         started = perf_counter()
         try:
@@ -806,7 +817,7 @@ def run_local(options, chats, used: list[dict], left: int, report: dict) -> list
     effort = getattr(config, "openai_wave_reasoning_effort", None) or effort
     report |= {"model": model, "effort": effort, "prices_usd_per_million": PRICES}
     client = OpenAI(api_key=config.openai_api_key, timeout=INSIGHTS_PROVIDER_TIMEOUT, max_retries=0)
-    meter = Meter(client, left, used)
+    meter = Meter(client, left, used, options.cache_key)
     with (
         TemporaryDirectory(prefix="moodi-wave-benchmark-") as folder,
         local_site(meter, Path(folder), model, effort) as site,
@@ -833,6 +844,7 @@ def main() -> int:
     runner.add_argument("--code", type=Path, default=ROOT, help="checkout to load app from")
     runner.add_argument("--env-file", type=Path, default=ROOT / ".env")
     runner.add_argument("--plan", type=Path, default=PLAN, help="approved fictional plan")
+    runner.add_argument("--cache-key", help="a new name for each version, so none reads another's")
     runner.add_argument("--url", help="a deployed test site, in place of a local checkout")
     runner.add_argument("--user", default="")
     runner.add_argument("--password-file", type=Path)

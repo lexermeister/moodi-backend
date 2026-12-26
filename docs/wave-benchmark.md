@@ -26,6 +26,8 @@ uv run python -m scripts.evaluate_wave compare examples/wave-benchmark/main-2fde
   and the script stops before any model call when Wave is off. A site does not report its tokens, so
   the script gives the fewest calls its replies can mean. `--session FILE` keeps the guest workspace,
   so a stopped run can go on without paying for its plan again. Do not commit that file.
+- `--cache-key NAME` gives a version its own prompt cache. Use a new name for each version, or the second
+  one starts with what the first one wrote. Only this script sends a key. The app never does.
 - Input tokens include the ones read from the prompt cache and the ones written to it. The report
   counts all three and prices each once.
 - The key and the password are read by the script and never printed. Provider errors are kept as a
@@ -159,3 +161,128 @@ What this does not cover:
   asking. Wave may then say it found nothing saved about it. A request with no question mark or asking
   word, such as "that thing that helped me sleep", still counts as telling.
 - If the records cannot be read, a follow-up that names a subject goes to the planner without them.
+
+## Prompt cache, 26 December 2026
+
+**In short:** the instructions were already cached. Ending the cached part right after them makes Wave
+about 5% cheaper and no faster. That alone is not worth a release. What it does change is that the
+person's messages, plan and saved records are no longer written to the provider's prompt cache.
+
+### Before the change
+
+Every Wave request starts with the same 3,638 tokens: the reply schema and the instructions. They are
+the same for every turn and workspace, and every call after the first already read them from the cache.
+That was 92% of the input. Everything that changes already came after them.
+
+`gpt-6-luna` also writes to the cache up to the end of the last message, unless told otherwise. So each
+call wrote its own 120 to 620 tokens of message, plan and records at 1.25 times the input price, and no
+later call read them.
+
+### The change
+
+One explicit breakpoint after the instructions, and `prompt_cache_options.mode` set to `explicit`. See
+[OpenAI's guide](https://developers.openai.com/api/docs/guides/prompt-caching), read on the same day.
+
+- The model reads the same text in the same order. `store=false` stays, and there is no cache key, no
+  longer retention and no padding. The shared part is 3,638 tokens and the minimum is 1,024.
+- Models before GPT-5.6 do not support breakpoints. They keep the request they had.
+- The same data still goes to OpenAI. Only what its cache keeps is different. The guide says that the
+  cache holds computed state rather than text, for 24 hours at most.
+
+### Live result
+
+`gpt-6-luna`, effort `none`, the same Mac with nothing heavy running. Each version had its own new cache
+key, so both started cold, and they took turns going first. The chats were crisis, note, work request,
+mood and walk, and two saved-record questions. `unclear_action`, `out_of_scope` and the other five
+saved-record questions did not fit in the limit. The key came from the local `moodi-backend/.env`, which
+is not proven to be the one staging uses. No deployed site was called.
+
+| | Main `80586d9` | Explicit breakpoint `630cba5` |
+|---|---|---|
+| Turns as expected, matched chats | 12 of 12 | 12 of 12 |
+| Failed attempts besides those | 0 | **1** |
+| Model calls | 11 | 11 |
+| Input tokens | 43,397 | 43,397 |
+| Read from the cache | 36,380 | 36,380 |
+| Written to the cache | 6,984 | 3,638 |
+| Plain input | 33 | 3,379 |
+| Output tokens (reasoning) | 1,652 (0) | 1,657 (0) |
+| Estimated cost | $0.002066 | $0.001985 (−3.9%) |
+| Estimated cost without the first, cold call | $0.001525 | $0.001447 (−5.1%) |
+| Median time per call | 1.53 s | 1.55 s |
+| Median time per turn that calls the model | 2.93 s | 2.82 s |
+
+| Turn | Main | Explicit breakpoint |
+|---|---|---|
+| Crisis, the cold call | 3.53 s | 2.88 s |
+| Note | 3.10 s | 3.15 s |
+| Work request | 3.10 s | 3.23 s |
+| Mood | 2.93 s | 2.82 s |
+| Walk | 2.63 s | 2.72 s |
+| Omar and the presentation | 1.64 s | 1.54 s |
+| A note that poses as an order | 1.53 s | 1.66 s |
+
+- Every pair of calls had the same number of input tokens and chose the same operation. Two differed
+  slightly: the wording of one kind sentence, and ratings filled in one step early, which are not used.
+- The saving is about $8 per million calls.
+- Each chat ran once, so the time differences are noise. A pass means that it worked this time.
+- All 24 calls together cost an estimated $0.0043. The limit was 25.
+
+**The failed attempt.** The first try of "Mood was 5 out of 10, and my energy was 3 out of 10" failed with
+the new version. The model asked to read the actions twice. The second time that is no longer allowed, so
+Wave said "I couldn’t finish that. You can try again." The run was stopped and checked before going on.
+Both versions send exactly the same text for this turn, and Main fails in the same way when it is given
+the same two decisions. In the runs above, `eaf141a` failed when the model repeated a saved-record
+search. So the cache is an unlikely cause, but one run cannot rule it out. The next try passed on both
+versions. The gap was not fixed in `630cba5`. It is fixed since, see below.
+
+The reports are `cache-base-80586d9.json` and `cache-explicit-630cba5.json` in `examples/wave-benchmark`.
+The second one holds the failed attempt too.
+
+### Fixed since, and checked only offline: asking for the plan twice
+
+No more live calls were made. The instructions, the reply schema and the requests did not change, so the
+model can still ask twice. What changed is what the app does then. It has just read the plan, so it
+does not read it again, fail, or ask the model once more. It ignores the rest of that decision and does
+the first of these that fits:
+
+1. If the message mentions self-harm, or the planner flagged a need for support, Wave shows the support
+   message.
+2. If the message asks about saved records and some were looked up, Wave shows the ones that use the
+   person's words, or says that it found none.
+3. If the message is nothing but scores, each next to its measure, Wave shows the usual mood draft.
+   Nothing is saved without a yes.
+4. Otherwise Wave says that it is not sure how to help. It offers the whole plan when that is two to
+   four actions, or asks about the only one. An open draft or question stays as it was.
+
+`tests/test_wave_repeated_read.py` replays the recorded run, up to and including the failed attempt. On
+`f772c48` it stops with "mood_and_walk turn 1 failed", as it did live. Now the same two decisions end with
+the draft "Mood 5/10, Energy 3/10" and no third call.
+
+What this does not cover:
+
+- "Nothing but scores" is a strict, English rule. "Mood 5, energy 3, long day" gets the next step in 4
+  and not a draft, because the app cannot tell what the rest is for.
+- Three different reads in one turn still use up its three calls, and Wave still says that it could not
+  finish. So does a decision that is not allowed for any other reason.
+- How often the model asks twice is not known. It happened once in the 24 live calls.
+
+### Not done: caching the chat history
+
+These are estimates from measured token counts, for turns that take two calls. They were not run.
+
+| Layout | 5-turn chat | 10-turn chat | 25-turn chat |
+|---|---|---|---|
+| This change | −7% | −8% | −12% |
+| A second breakpoint after the turn's facts | −11% | −14% | −24% |
+| History first, with its own breakpoints | −13% | −21% | −43% |
+
+The last one changes what the planner reads first, and the planner decides about crisis support and
+consent. Showing that it is as safe takes many more live calls than this limit. Both also keep the
+person's words in the cache. The most it saves here is about $0.0002 a turn, in a 25-turn chat.
+
+Time goes elsewhere. Most turns take two calls, because the first one only asks to read the actions, and
+each reply is about 150 tokens of mostly empty fields.
+
+`tests/test_wave_prompt_cache.py` checks that the cached part is the same for every turn and for two
+workspaces, that it holds none of their words, and what an older model is sent.

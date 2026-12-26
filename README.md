@@ -1066,6 +1066,10 @@ own notes, and what is coming up. It keeps no memory of its own.
 - Saved text is data. A turn that has read it cannot change a reminder, and any save still needs the
   person's own yes. Crisis support comes first, without a lookup.
 
+If the planner asks for the plan again in the turn that already read it, the app settles it without
+another request. Plain scores such as "mood 5, energy 3" become the usual draft. Anything else gets a
+next step, and nothing is saved or guessed.
+
 A turn can carry a `reminder` reference instead of words. Wave reads that reminder again from the
 services behind `/reminders`, says why it matters and offers what comes next, without a model call
 or a save. See [docs/reminder-wave-handoff.md](docs/reminder-wave-handoff.md).

@@ -71,6 +71,7 @@ from app.services.wave_note import (
     invite,
     note_day,
 )
+from app.services.wave_ratings import only_ratings
 from app.services.wave_recall import (
     FollowUp,
     follow_up,
@@ -83,6 +84,12 @@ from app.services.wave_reminders import open_reminder
 from app.services.wave_report import collect_report, collect_todo_report, save_report
 from app.services.wave_response import (
     LEFT_UNLOGGED,
+    UNSURE,
+    UNSURE_EMPTY,
+    UNSURE_NAME,
+    UNSURE_OPEN,
+    UNSURE_PICK,
+    UNSURE_REMINDER,
     clarification_message,
     fixed_reply,
     mentions_self_harm,
@@ -121,7 +128,8 @@ DESTINATIONS = {
     "open_wave_brief": ("brief", "Opening your next-session brief."),
     "open_wave_reminders": ("reminders", "Opening reminders."),
 }
-READS = {"read_wave_actions", "read_wave_reminders", "read_wave_memory"}
+PLAN_READS = {"read_wave_actions", "read_wave_reminders"}
+READS = {*PLAN_READS, "read_wave_memory"}
 MEMORY = {"read_wave_memory", "show_wave_memory"}
 BASE = {*READS, "clarify_wave", "reply_wave", *DESTINATIONS}
 TARGET_OPERATIONS = {
@@ -615,6 +623,11 @@ class WaveAgent:
                 ):
                     # Nothing is a note, or out of scope, until it was checked against the plan.
                     decision = WaveDecision(choice="read_wave_actions")
+                repeated = None
+                if decision.choice in PLAN_READS and decision.choice not in allowed:
+                    # This turn has just read that. Another read, or another request, adds nothing.
+                    repeated = decision.choice
+                    decision = self.without_rereading(run, message)
                 choice = decision.choice
                 if choice not in allowed:
                     raise ValueError("Unavailable Wave operation")
@@ -681,6 +694,8 @@ class WaveAgent:
                         outcome = "wave_note_pending" if run.wave_note else None
                     else:
                         reply = self.ask_match(matches)
+                elif repeated and choice == "clarify_wave":
+                    reply = self.guide(run, repeated)
                 elif choice not in {"clarify_wave", "reply_wave"}:
                     call = run.event(
                         "tool_call",
@@ -815,6 +830,54 @@ class WaveAgent:
         run.wave_reply = reply
         self.runner._stop(run, reason)
         return reply
+
+    def without_rereading(self, run: StoredRun, message: str) -> WaveDecision:
+        """What to do when the planner only asks again for the plan this turn already read.
+
+        Nothing else in its decision counts. Only the person's own words can settle it, when they
+        have one meaning, and then with the same checks and the same yes as any other choice.
+        """
+        if not self.request.choice:
+            if mentions_self_harm(message):
+                return WaveDecision(choice="reply_wave", reply_kind="self_harm")
+            if self.found and (self.follows or (needs_record(message) and not self.told_here())):
+                # They asked for a record, and what fits was already found.
+                return WaveDecision(choice="show_wave_memory", matches=self.best_matches())
+            operation = self.open_operation(run)
+            asking = run.wave_mood.asking if run.wave_mood else None
+            if operation in {None, "continue_wave_mood"} and only_ratings(message, asking):
+                return WaveDecision(choice=operation or "log_wave_mood")
+        return WaveDecision(choice="clarify_wave")
+
+    def guide(self, run: StoredRun, repeated: WaveOperation) -> WaveReply:
+        """Say that this is not clear yet, and what they can do next. Nothing they have changes."""
+        if self.found:
+            self.remember(run)
+        waiting = self.open_operation(run) is not None
+        picked = next((item for item in self.inventory if item.id == self.picked_action), None)
+        offer = draft = None
+        if picked:
+            text = f"What would you like to tell me about “{sentence(label(picked))}”?"
+        elif waiting and run.wave_question in {EDIT, ADD}:
+            # The same question again, so that the next message still answers it.
+            text = run.wave_question
+        elif waiting:
+            text, offer, draft = UNSURE_OPEN, self.offer, self.draft
+        elif repeated == "read_wave_reminders":
+            text = UNSURE_REMINDER
+        elif not self.inventory:
+            text = UNSURE_EMPTY
+        elif len(self.inventory) == 1:
+            (action,) = self.inventory
+            text = f"{UNSURE} Is it about “{sentence(label(action))}”?"
+            offer = maybe_action_offer(action.id, DESTINATION_BY_KIND[action.type])
+        else:
+            # All of the plan or none of it. Showing a part would be a guess.
+            offer = self.offer_actions(self.inventory) if len(self.inventory) <= 4 else None
+            text = UNSURE_PICK if offer else UNSURE_NAME
+        return WaveReply(
+            message=text, waiting=True, can_skip=waiting or bool(offer), offer=offer, draft=draft
+        )
 
     @staticmethod
     def move_on(run: StoredRun) -> None:

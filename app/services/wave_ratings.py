@@ -52,6 +52,8 @@ PLAIN_ANSWER = re.compile(
     re.IGNORECASE,
 )
 SHARED = re.compile(r"\b(?:both|all|everything|each)\b", re.IGNORECASE)
+# What may stand around the scores in a message that gives nothing but scores.
+AROUND = re.compile(r"(?:[\s.,;:!&]|\b(?:and|my|the|today(?:.s)?|overall)\b)*", re.IGNORECASE)
 
 
 @dataclass
@@ -66,16 +68,7 @@ def read_ratings(
     proposed: dict[MoodMeasurement, int | None],
     asking: MoodMeasurement | None = None,
 ) -> Ratings:
-    scores: list[int] = []
-
-    def mark(match: re.Match) -> str:
-        if match["top"] and match["top"].casefold() not in {"10", "ten"}:
-            return match[0]
-        word = match["value"].casefold()
-        scores.append(WORDS.index(word) if word in WORDS else int(word))
-        return f"⟦{len(scores) - 1}⟧"
-
-    marked = RATING.sub(mark, message)
+    marked, scores = _marked(message)
     named, placed = _named(marked, scores)
     if asking and not named and len(scores) == 1 and PLAIN_ANSWER.fullmatch(marked):
         return Ratings(values={asking: scores[0]})
@@ -95,6 +88,34 @@ def read_ratings(
         elif found:
             result.conflicts[measure] = sorted(found)
     return result
+
+
+def only_ratings(message: str, asking: MoodMeasurement | None = None) -> bool:
+    """Whether the message is nothing but scores, each with the measure it belongs to.
+
+    Then it has one meaning without a planner. A question, another day, another scale, someone
+    else's mood or anything else they add makes it more than that.
+    """
+    marked, scores = _marked(message)
+    named, placed = _named(marked, scores)
+    if asking and not named and len(scores) == 1 and PLAIN_ANSWER.fullmatch(marked):
+        return True
+    rest = BACKWARD.sub(" ", FORWARD.sub(" ", marked))
+    return bool(scores) and len(placed) == len(scores) and AROUND.fullmatch(rest) is not None
+
+
+def _marked(message: str) -> tuple[str, list[int]]:
+    """The message with every score replaced by its place in the list of scores."""
+    scores: list[int] = []
+
+    def mark(match: re.Match) -> str:
+        if match["top"] and match["top"].casefold() not in {"10", "ten"}:
+            return match[0]
+        word = match["value"].casefold()
+        scores.append(WORDS.index(word) if word in WORDS else int(word))
+        return f"⟦{len(scores) - 1}⟧"
+
+    return RATING.sub(mark, message), scores
 
 
 def _named(marked: str, scores: list[int]) -> tuple[dict[MoodMeasurement, set[int]], set[int]]:

@@ -16,6 +16,20 @@ SELF_HARM = re.compile(
     re.IGNORECASE,
 )
 LEFT_UNLOGGED = "Of course. I’ll leave it unlogged."
+# What Wave says when the plan is read and it still cannot tell what someone wants.
+UNSURE = "I’m not sure how to help with that yet."
+UNSURE_PICK = f"{UNSURE} If it’s about something in your plan, pick it here. Or tell me a bit more."
+UNSURE_NAME = (
+    f"{UNSURE} If it’s about something in your plan, tell me which one. Or tell me a bit more."
+)
+UNSURE_EMPTY = f"{UNSURE} Nothing in your plan is active right now. Can you tell me a bit more?"
+UNSURE_REMINDER = (
+    f"{UNSURE} Tell me which reminder to change and the new time, "
+    "or say “open reminders” to see them all."
+)
+UNSURE_OPEN = (
+    "I’m not sure what to do with that, so I’ve left this as it was. Could you say it another way?"
+)
 
 CLARIFICATIONS = {
     "action": "Which action did you mean?",
