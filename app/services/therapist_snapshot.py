@@ -17,6 +17,7 @@ from app.schemas.session_insights import (
     StrictModel,
     TodoCandidate,
 )
+from app.services.action_schedule import repeat_label
 from app.services.actions import ActionConflictError, ActionNotFoundError
 from app.services.recording_storage import DEMO_SESSION_SUFFIX, RecordingNotFoundError
 from app.services.session_insights_review import (
@@ -285,20 +286,17 @@ def _schedule_details(
     | TodoCandidate
     | None,
 ) -> dict:
-    frequencies = {"daily": "Daily", "weekdays": "Weekdays", "weekly": "Weekly"}
-    frequency = frequencies.get(schedule.repeat)
-    if schedule.repeat == "weekly" and schedule.date:
-        frequency = f"Weekly on {WEEKDAYS[schedule.date.weekday()]}"
     details = {
         "Starts" if schedule.repeat else "Date": schedule.date,
         "Time": f"{schedule.time} ({schedule.time_zone})" if schedule.time else None,
-        "Frequency": frequency,
+        "Frequency": repeat_label(schedule),
         "Ends": schedule.end_date,
     }
-    if candidate is None:
+    if candidate is None or (candidate.suggested_schedule and candidate.suggested_schedule.date):
+        # The schedule was read from the agreed wording and approved by the patient.
         return details
 
-    # The patient sees agreed wording that adds context to the editable calendar schedule.
+    # Older summaries have no suggestion, so wording that a schedule may miss stays visible.
     instructions = candidate.exact_task.casefold()
     timing = (candidate.timing or "").strip()
     timing_text = timing.casefold().rstrip(".!?")
