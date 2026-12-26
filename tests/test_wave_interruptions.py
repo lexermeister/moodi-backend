@@ -66,6 +66,40 @@ def run_of(world) -> StoredRun:
     return world.records.services.agent_runner._read(world.chat.path.rsplit("/", 1)[1])
 
 
+# --- Changing their mind after a no ---------------------------------------------------------------
+
+
+def test_the_same_report_after_a_no_is_a_new_draft_that_saves_once(world):
+    refused = Turn(tap="discard", reply="Of course. I’ll leave it unlogged.", buttons=[], calls=0)
+    play(
+        world,
+        WALK_TURN,
+        refused,
+        # Neither the closed button nor a bare yes brings back what they refused.
+        Turn(tap="save", offer_from=0, has=("has closed",), buttons=[], calls=0),
+        Turn("Yes", [say("I hear you.")], reply="I hear you.", buttons=[]),
+        # Word for word the same report. Only its own Save writes it.
+        WALK_TURN,
+        Turn(tap="save", offer_from=0, has=("has closed",), draft=WALK_DRAFT, calls=0),
+        Turn(tap="save", saves="activity", calls=0),
+        # A second tap on that Save, and a late one on the first.
+        Turn(tap="save", offer_from=4, has=("has closed",), calls=0),
+        Turn(tap="save", offer_from=0, has=("has closed",), calls=0),
+        saved={"activity": [world_walk()]},
+    )
+
+
+def test_a_repeated_request_after_a_no_opens_no_second_draft(world):
+    play(world, WALK_TURN, Turn(tap="discard", calls=0), WALK_TURN)
+    chat, before, calls = world.chat, world.stored(), len(world.calls)
+    again = chat.post(WALKED)
+    assert again.status_code == 409
+    assert again.json()["detail"] == {"code": "wave_turn_handled", "reply": chat.reply}
+    assert world.stored() == before and len(world.calls) == calls
+    chat.tap("save")
+    assert world.saved()["activity"] == [world_walk()]
+
+
 # --- Drafts that wait ----------------------------------------------------------------------------
 
 
