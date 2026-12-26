@@ -98,6 +98,7 @@ class RecordMoodActionSettings(StrictModel):
 
 class ScheduledAction(StrictModel):
     schedule: ActionSchedule | None = Field(default=None, exclude_if=lambda value: value is None)
+    time_required: bool = Field(default=False, exclude_if=lambda value: not value)
 
 
 class MoodAction(ScheduledAction):

@@ -58,7 +58,8 @@ For a kept task return:
 
 Choosing what goes on the card:
 - Timing has its own line on the card. When timing is not null, leave its days, dates, times, and
-  deadlines out of title, brief, and points. When timing is null and exact_task gives a time
+  deadlines out of title, brief, and points. That line cannot show more than one time a day, so keep
+  a rhythm like twice a day in the brief. When timing is null and exact_task gives a time
   window, keep that window in the brief.
 - Say each thing once. Leave out a point that repeats the title, the brief, or another point, or
   that only describes a natural part of the step, such as waiting for a reply.

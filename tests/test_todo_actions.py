@@ -386,6 +386,7 @@ def test_saved_todo_draft_without_a_title_stays_readable(recordings_dir: Path):
             for bullet in section["bullets"]:
                 bullet.pop("item_id")
         input_data = json.loads(fake.responses.calls[-1]["input"][1]["content"].split("\n", 1)[1])
+        del input_data["calendar"]
         service = client.app.state.session_insights_service
         stored["request_fingerprint"] = service._request_fingerprint(
             input_data, prompt_version="v0.9.0"

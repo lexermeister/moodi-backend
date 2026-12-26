@@ -9,14 +9,35 @@ import json
 import re
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from datetime import date
 from pathlib import Path
 from time import monotonic
 from uuid import uuid4
 
 from app.core.config import Settings
+from app.services.session_insights import schedule_calendar
 from app.services.transcription import OpenAISessionInsightsGenerator
 
 ROOT = Path(__file__).resolve().parents[1]
+SESSION_DATE = date(2026, 11, 25)  # A Wednesday.
+
+
+def schedule_issues(expected: dict | None, candidates: list) -> list[str]:
+    """Compare the fields that a case names. A list means any one of its values is right."""
+    if len(candidates) != 1:
+        return []
+    schedule = candidates[0].suggested_schedule
+    if expected is None or schedule is None:
+        return [] if expected is schedule else ["wrong_schedule_presence"]
+    found = schedule.model_dump(mode="json", exclude_unset=False)
+    defaults = {"date": None, "days": [], "every_days": None, "time_required": False}
+    issues = []
+    for field, value in expected.items():
+        actual = (defaults | found)[field]
+        accepted = value["any_of"] if isinstance(value, dict) else [value]
+        if actual not in accepted:
+            issues.append(f"wrong_schedule_{field}:{actual}")
+    return issues
 
 
 def evaluate_case(generator, prompt: str, case: dict, repetition: int) -> dict:
@@ -28,7 +49,8 @@ def evaluate_case(generator, prompt: str, case: dict, repetition: int) -> dict:
     data = {
         "session_id": str(recording_id),
         "source_version": f"synthetic:{recording_id}",
-        "session_date": "2026-11-25",
+        "session_date": SESSION_DATE.isoformat(),
+        "calendar": schedule_calendar(SESSION_DATE),
         "coverage": "complete_for_input",
         "preferred_variant": None,
         "output_language": "en",
@@ -63,6 +85,8 @@ def evaluate_case(generator, prompt: str, case: dict, repetition: int) -> dict:
             for title in titles
         ):
             issues.append("wrong_todo_title_meaning")
+        if "expected_schedule" in case:
+            issues.extend(schedule_issues(case["expected_schedule"], result.action_candidates))
         source = {turn["id"]: turn["text"] for turn in segments}
         for item in result.action_candidates:
             if not item.source_ids or not set(item.source_ids) <= source.keys():

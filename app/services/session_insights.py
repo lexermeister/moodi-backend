@@ -5,7 +5,7 @@ import re
 import unicodedata
 from contextlib import AbstractContextManager, nullcontext, suppress
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from threading import Lock
 from time import monotonic
@@ -15,6 +15,7 @@ from uuid import UUID
 from app.core.logging import get_logger
 from app.schemas.session_insights import (
     TODO_POINT_LENGTH,
+    WEEKDAYS,
     ActionCandidate,
     ActivityMention,
     EnjoyableActivityCandidate,
@@ -35,9 +36,10 @@ from app.schemas.session_insights import (
 )
 from app.services.transcript_store import TranscriptStore
 
-SESSION_INSIGHTS_PROMPT_VERSION = "v0.13.0"
+SESSION_INSIGHTS_PROMPT_VERSION = "v0.14.0"
 CACHE_COMPATIBLE_PROMPT_VERSIONS = {
     SESSION_INSIGHTS_PROMPT_VERSION,
+    "v0.13.0",
     "v0.12.0",
     "v0.11.0",
     "v0.10.3",
@@ -50,6 +52,7 @@ CACHE_COMPATIBLE_PROMPT_VERSIONS = {
     "v0.8.0",
 }
 MAX_GENERATION_ATTEMPTS = 2
+CALENDAR_DAYS = 22
 # Every new summary uses these headings in this order. The app opens the first section, so the
 # takeaways lead. Older summaries can also have a today_focus section.
 SUMMARY_HEADINGS: dict[InsightSectionKey, str] = {
@@ -238,6 +241,31 @@ def _with_mood_suggestion(result: SessionInsightsResult) -> SessionInsightsResul
     return result.model_copy(update={"action_candidates": [*result.action_candidates, suggestion]})
 
 
+def schedule_calendar(session_date: date | None) -> dict[str, str]:
+    if session_date is None:
+        return {}
+    days = (session_date + timedelta(days=offset) for offset in range(CALENDAR_DAYS))
+    return {day.isoformat(): WEEKDAYS[day.weekday()] for day in days}
+
+
+def _with_possible_dates(
+    result: SessionInsightsResult, session_date: date | None
+) -> SessionInsightsResult:
+    """Drop a suggested date before the session. The client is then asked to choose one."""
+
+    def checked(candidate: ActionCandidate) -> ActionCandidate:
+        schedule = candidate.suggested_schedule
+        if not (session_date and schedule and schedule.date and schedule.date < session_date):
+            return candidate
+        return candidate.model_copy(
+            update={"suggested_schedule": schedule.model_copy(update={"date": None})}
+        )
+
+    return result.model_copy(
+        update={"action_candidates": [checked(item) for item in result.action_candidates]}
+    )
+
+
 @dataclass(frozen=True)
 class CompletedSessionInsights:
     recording_id: UUID
@@ -364,10 +392,12 @@ class SessionInsightsService:
         )
 
         result: SessionInsightsResult | None = None
+        # Reading a weekday from a list is more reliable than working it out.
+        model_input = input_data | {"calendar": schedule_calendar(session_date)}
         prompt = self.prompt
         for attempt in range(1, MAX_GENERATION_ATTEMPTS + 1):
             try:
-                candidate = self.generator.generate(recording_id, prompt, input_data)
+                candidate = self.generator.generate(recording_id, prompt, model_input)
             except InsightsProviderError as error:
                 if (
                     error.provider_error_type
@@ -467,6 +497,7 @@ class SessionInsightsService:
                 reason="missing_valid_result",
             )
         result = self._refine_todo_wording(recording_id, result, segments)
+        result = _with_possible_dates(result, session_date)
         result = _with_summary_layout(_with_mood_suggestion(result))
 
         completed = CompletedSessionInsights(
@@ -626,7 +657,7 @@ class SessionInsightsService:
             and normalize(item.timing) in normalize(item.exact_task)
         ):
             # The task already carries the condition's window without a separate due date.
-            item = item.model_copy(update={"timing": None})
+            item = item.model_copy(update={"timing": None, "suggested_schedule": None})
         return item.model_copy(update={"extracted_task": None})
 
     @staticmethod

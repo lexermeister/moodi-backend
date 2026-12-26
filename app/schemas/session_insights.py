@@ -1,9 +1,10 @@
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
+from datetime import date as CalendarDate
 from typing import Literal
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 type InsightVariant = Literal["P01", "P02", "P03"]
 type MoodMeasurement = Literal["mood", "energy", "sleep_quality", "motivation"]
@@ -86,20 +87,36 @@ class RecordMoodConfiguration(StrictModel):
         return self
 
 
-class SuggestedMoodSchedule(StrictModel):
+class SuggestedSchedule(StrictModel):
+    """When the model thinks the client agreed to do this. The client reviews every value."""
+
+    # Mood suggestions saved before prompt v0.14.0 have only the time, timezone and duration.
+    date: CalendarDate | None = Field(default=None, exclude_if=lambda value: value is None)
     time: str | None = Field(pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")
     time_zone: str | None
+    days: list[Weekday] = Field(default_factory=list, exclude_if=lambda value: not value)
+    every_days: int | None = Field(
+        default=None, ge=2, le=30, exclude_if=lambda value: value is None
+    )
     duration_days: int | None = Field(ge=1, le=365)
+    time_required: bool = Field(default=False, exclude_if=lambda value: not value)
 
-    @field_validator("time_zone")
-    @classmethod
-    def validate_time_zone(cls, value: str | None) -> str | None:
-        if value is not None:
+    @model_validator(mode="after")
+    def repair(self) -> "SuggestedSchedule":
+        # One slip should not cost the client the whole summary.
+        if self.time_zone is not None:
             try:
-                ZoneInfo(value)
-            except (ZoneInfoNotFoundError, ValueError) as error:
-                raise ValueError("Suggested timezone must be a valid IANA timezone") from error
-        return value
+                ZoneInfo(self.time_zone)
+            except (ZoneInfoNotFoundError, ValueError):
+                self.time_zone = None
+        if self.date and self.date.year in (1, 9999):
+            self.date = None
+        if self.days:
+            self.every_days = None
+            self.days = [day for day in WEEKDAYS if day in self.days]
+            while self.date and WEEKDAYS[self.date.weekday()] not in self.days:
+                self.date += timedelta(days=1)
+        return self
 
 
 class RecordMoodCandidate(StrictModel):
@@ -116,7 +133,7 @@ class RecordMoodCandidate(StrictModel):
     start_date: date | None
     end_date: date | None
     duration_days: Literal[14] = 14
-    suggested_schedule: SuggestedMoodSchedule | None = Field(
+    suggested_schedule: SuggestedSchedule | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
     configuration: RecordMoodConfiguration | None
@@ -166,6 +183,9 @@ class EnjoyableActivityCandidate(StrictModel):
     reference_period: str | None = Field(default=None, max_length=200)
     source_excerpt: str
     source_ids: list[str] = Field(min_length=1)
+    suggested_schedule: SuggestedSchedule | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
     @model_validator(mode="after")
     def validate_assignment(self) -> "EnjoyableActivityCandidate":
@@ -189,6 +209,9 @@ class PracticeCandidate(StrictModel):
     timing: str | None = Field(default=None, max_length=200)
     source_excerpt: str
     source_ids: list[str] = Field(min_length=1)
+    suggested_schedule: SuggestedSchedule | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 class TodoCandidate(StrictModel):
@@ -207,6 +230,9 @@ class TodoCandidate(StrictModel):
     timing: str | None = Field(max_length=200)
     source_excerpt: str
     source_ids: list[str] = Field(min_length=1)
+    suggested_schedule: SuggestedSchedule | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 TODO_POINT_LENGTH = 160
