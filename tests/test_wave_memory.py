@@ -19,6 +19,7 @@ from app.schemas.wave import WaveMemorySearch
 from app.services.mood_preparation import SUPPORT_MESSAGES
 from app.services.wave_agent import RECALLED
 from app.services.wave_memory import GONE, NOT_FOUND, WaveMemory
+from app.services.wave_response import CANNOT_ANSWER
 from tests.test_agent import guest  # noqa: F401
 from tests.test_private import A, B, app_for, bearer
 from tests.test_wave_agent import answer
@@ -444,11 +445,11 @@ def test_model_text_about_a_record_is_replaced_by_the_record(records):
     assert OMAR in reply["message"] and "proud" not in reply["message"]
 
 
-def test_an_emotional_question_still_gets_a_human_answer(records):
+def test_an_emotional_question_gets_a_warm_reply_without_a_verdict_or_a_record(records):
     records.note(OMAR)
     warm = answer("reply_wave", question="That sounds like it’s weighing on you.")
     reply, _, _ = asked(records, "Was I too harsh with Omar?", warm)
-    assert reply["message"] == "That sounds like it’s weighing on you."
+    assert reply["message"] == CANNOT_ANSWER
 
 
 def test_the_planner_can_search_when_the_message_was_not_a_plain_question(records):
@@ -500,7 +501,7 @@ def test_recall_in_the_same_chat_still_uses_the_chat(records):
     ]
     kept = answer("reply_wave", question="You said twelve minutes.")
     reply, _, _ = asked(records, "What did I say about the walk?", kept, history=history)
-    assert reply["message"] == "You said twelve minutes."
+    assert reply["message"] == "You said: “The walk took twelve minutes”"
 
 
 def test_an_ordinary_message_reads_no_records(records, monkeypatch):
@@ -516,7 +517,7 @@ def test_a_failed_lookup_ahead_of_the_planner_does_not_break_the_turn(records, m
     monkeypatch.setattr(WaveMemory, "search", broken)
     warm = answer("reply_wave", question="Tell me more.")
     reply, calls, _ = asked(records, "Was I too harsh with Omar?", warm)
-    assert reply["message"] == "Tell me more." and "memory" not in calls[0]["observations"]
+    assert reply["message"] == CANNOT_ANSWER and "memory" not in calls[0]["observations"]
     reply, _, _ = asked(records, "Bring back Omar", answer("read_wave_memory", memory={}))
     assert reply["failed"] and reply["message"] == "I couldn’t finish that. You can try again."
 

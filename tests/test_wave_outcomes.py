@@ -3,6 +3,7 @@
 import pytest
 
 from app.services.mood_preparation import SUPPORT_MESSAGES
+from app.services.wave_response import CANNOT_ANSWER
 from tests.test_agent import guest  # noqa: F401
 from tests.test_wave_agent import answer
 from tests.test_wave_offers import Chat, ids, planner, todo_action, write  # noqa: F401
@@ -302,7 +303,7 @@ def test_a_question_during_a_draft_keeps_the_draft_open(plan):
     chat = plan.chat(decide)
     draft = chat.say("I did my walk")
     reply = chat.say("Who can see this?")
-    assert reply["message"] == "Only you can see it."
+    assert reply["message"] == CANNOT_ANSWER
     assert reply["draft"] == draft["draft"] and reply["offer"] == draft["offer"]
     # A typed yes now answers that reply, so only the button can save.
     assert not chat.say("ok")["changed"] and plan.saved() == []

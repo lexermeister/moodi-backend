@@ -1026,6 +1026,9 @@ adds to the draft, and `compose` asks the client to put text in the message box 
   one could fit, Wave asks one question. If none does, it says so and logs nothing.
 - **Notes** are for things that are not on the plan. Wave offers one, or makes one when asked. A note
   receipt has no `action_id`. Crisis and safety routing always comes first.
+- **Changing the subject** sets an unsaved draft aside. It comes back by itself, and needs its own yes.
+  A no, a correction and "I just wanted to tell someone" are taken as said. See
+  [docs/wave-conversation.md](docs/wave-conversation.md).
 
 Saved notes are listed by `GET /journey-notes`, changed with `PUT /journey-notes/{id}` (409 when
 `expected_revision` is out of date) and removed with `DELETE`. There is no route to create one: that
@@ -1077,7 +1080,7 @@ or a save. See [docs/reminder-wave-handoff.md](docs/reminder-wave-handoff.md).
 For a browser check of the chat with scripted replies and fictional actions, build the guest
 web export (`EXPO_NO_DOTENV=1 EXPO_PUBLIC_WORKSPACES=1 npm run build:web`) and run
 `MOODI_REVIEW_WAVE=1 uv run python -m tests.web_review ../moodi-mobile/apps/mobile/dist`.
-It covers suggestions, tools, drafts and consent, notes, recall, receipts, retries, scrolling, recording, the idle
+It covers suggestions, tools, drafts and consent, interruptions, notes, recall, receipts, retries, scrolling, recording, the idle
 archive, guest isolation and opened reminders. The check stops if the app changed after the build, because an
 old build gives misleading results. Set `MOODI_REVIEW_SCREENSHOTS` to a folder to keep screenshots,
 or `MOODI_REVIEW_ONLY=mood,retry` to run some of the flows.

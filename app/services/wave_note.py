@@ -3,7 +3,6 @@
 The note holds their words, never the planner's. It is not an action, a mood check-in or advice.
 """
 
-import re
 from datetime import date, timedelta
 
 from app.schemas.journey_notes import MAX_NOTE
@@ -12,6 +11,7 @@ from app.services.wave_draft import (
     LOOKS_RIGHT,
     add_words,
     draft_reply,
+    left_out,
     own_words,
     want_to_add,
 )
@@ -33,18 +33,9 @@ TOO_LONG = (
 )
 EDIT_NOTE = "Send the note as you’d like it to read."
 LEFT_UNSAVED = "Of course. I haven’t saved anything."
-# The planner may write one warm sentence. It may not claim an action, advise or ask.
-NOT_LISTENING = re.compile(
-    r"\?|\b(?:sav(?:e|ed|ing)|logg?(?:ed|ing)?|not(?:e|ed|ing)|record(?:ed|ing)?|added|sent|told|"
-    r"shared|remind\w*|alert\w*|schedul\w*|diagnos\w*|symptom\w*|disorder\w*|therap\w*|"
-    r"should|must|need to|have to|try|recommend\w*|suggest\w*)\b",
-    re.IGNORECASE,
-)
-
-
-def heard(text: str | None) -> str:
-    text = (text or "").strip()
-    return "Thanks for telling me." if not text or NOT_LISTENING.search(text) else text
+# After something else in this chat was saved.
+LEFT_NOTE_UNSAVED = "Of course. I haven’t saved that."
+HEARD = "Thanks for telling me."
 
 
 def note_day(decision: WaveDecision, today: date) -> date:
@@ -84,7 +75,9 @@ def collect_note(
         update={
             "consented": True,
             "text": text,
-            "feeling": None if "feeling" in decision.remove else feeling,
+            "feeling": None
+            if left_out("feeling", decision.remove, pending.feeling, feeling)
+            else feeling,
         }
     )
     if not pending.text:
