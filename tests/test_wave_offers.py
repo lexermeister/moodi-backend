@@ -486,7 +486,9 @@ def test_scope_and_safety_replies_use_fixed_copy_during_an_open_report(planner, 
     )
     assert reply["message"] == expected
     assert len(calls) == 1 and reply["waiting"] and not reply["changed"]
-    assert reply["offer"] is None and reply["receipt"] is None and reply["destination"] is None
+    # Support stands alone. An off-topic question leaves the open one, and its buttons, in place.
+    assert reply["offer"] == (opened["offer"] if kind == "out_of_scope" else None)
+    assert reply["receipt"] is None and reply["destination"] is None
     assert client.get(f"/api/actions/{activity.id}/activity-attempts").json()["attempts"] == []
 
 

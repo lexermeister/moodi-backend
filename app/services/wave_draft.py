@@ -4,6 +4,7 @@ A draft is the only way to a write. The planner fills one in; it can never confi
 """
 
 import re
+from collections.abc import Sequence
 from datetime import date
 from typing import Literal
 
@@ -90,6 +91,11 @@ def add_words(old: str | None, new: str | None, limit: int, *, replace: bool) ->
     else:
         text = old if same_words(new, old) else f"{old}\n{new}"
     return text[:limit].strip() if text else None
+
+
+def left_out(field: str, remove: Sequence[str], old: str | None, new: str | None) -> bool:
+    """Whether a removal stands. With new words for the same field, they meant to replace it."""
+    return field in remove and not (new and not same_words(new, old or ""))
 
 
 def same_words(part: str, whole: str) -> bool:

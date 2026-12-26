@@ -51,6 +51,26 @@ PLAIN_ANSWER = re.compile(
     rf"(?:\s|,|about|around|maybe|probably|an?\b|i.d say|i would say|it was|say|like)*{MARK}\W*",
     re.IGNORECASE,
 )
+# “4, not 5” and “change it from 5 to 4” name the score that was wrong. The new one replaces it.
+CORRECTIONS = (
+    re.compile(
+        rf"(?P<new>{MARK})\s*,?\s*(?:and )?(?:not|instead of|rather than)\s+(?P<old>{MARK})"
+    ),
+    re.compile(
+        rf"\bnot\s+(?P<old>{MARK})\s*,?\s*(?:but |it was |it.s |more like )?(?P<new>{MARK})", re.I
+    ),
+    re.compile(
+        r"(?P<head>\b(?:change|correct|update|switch|fix|make|move)\b[^⟦]*?)\bfrom\s+"
+        rf"(?P<old>{MARK})\s+to\s+(?P<new>{MARK})",
+        re.I,
+    ),
+)
+NOT_TODAY = re.compile(
+    r"\?|\b(?:yesterday|tomorrow|last|ago|if|usually|normally|used to|before|goal|"
+    r"(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b|"
+    r"(?:\b(?:his|her|their|your|our)|\w[’']s) (?:mood|energy|motivation|sleep)",
+    re.IGNORECASE,
+)
 SHARED = re.compile(r"\b(?:both|all|everything|each)\b", re.IGNORECASE)
 # What may stand around the scores in a message that gives nothing but scores.
 AROUND = re.compile(r"(?:[\s.,;:!&]|\b(?:and|my|the|today(?:.s)?|overall)\b)*", re.IGNORECASE)
@@ -61,21 +81,42 @@ class Ratings:
     values: dict[MoodMeasurement, int] = field(default_factory=dict)
     # More than one score was given for the measure. Only the person can say which one counts.
     conflicts: dict[MoodMeasurement, list[int]] = field(default_factory=dict)
+    # A corrected score that fits more than one measure, and the measures it could be for.
+    unplaced: tuple[int, list[MoodMeasurement]] | None = None
 
 
 def read_ratings(
     message: str,
     proposed: dict[MoodMeasurement, int | None],
     asking: MoodMeasurement | None = None,
+    current: dict[MoodMeasurement, int | None] | None = None,
 ) -> Ratings:
     marked, scores = _marked(message)
+    marked, replaced = _corrected(marked)
     named, placed = _named(marked, scores)
-    if asking and not named and len(scores) == 1 and PLAIN_ANSWER.fullmatch(marked):
+    if (
+        asking
+        and not named
+        and not replaced
+        and len(scores) == 1
+        and PLAIN_ANSWER.fullmatch(marked)
+    ):
         return Ratings(values={asking: scores[0]})
 
-    free = [score for index, score in enumerate(scores) if index not in placed]
-    shared = bool(SHARED.search(message))
     result = Ratings()
+    for new, old in replaced.items():
+        held = [key for key, value in (current or {}).items() if value == scores[old]]
+        if new in placed or not held:
+            continue
+        # The score they name says which measure they mean, whatever the planner made of it.
+        placed.add(new)
+        if len(held) == 1:
+            named.setdefault(held[0], set()).add(scores[new])
+        else:
+            result.unplaced = (scores[new], held)
+    wrong = set(replaced.values())
+    free = [score for index, score in enumerate(scores) if index not in placed | wrong]
+    shared = bool(SHARED.search(message))
     for measure in MEASURES:
         found = set(named.get(measure, ()))
         value = proposed.get(measure)
@@ -88,6 +129,19 @@ def read_ratings(
         elif found:
             result.conflicts[measure] = sorted(found)
     return result
+
+
+def scores_from_before(messages: list[str]) -> dict[MoodMeasurement, int]:
+    """Scores they named earlier in this chat, so a check-in does not ask for them again.
+
+    The latest one counts. A question, another day, someone else's score or two different scores in
+    one message say nothing about today.
+    """
+    found: dict[MoodMeasurement, int] = {}
+    for message in messages:
+        if not NOT_TODAY.search(message):
+            found |= read_ratings(message, {}).values
+    return found
 
 
 def only_ratings(message: str, asking: MoodMeasurement | None = None) -> bool:
@@ -104,6 +158,10 @@ def only_ratings(message: str, asking: MoodMeasurement | None = None) -> bool:
     return bool(scores) and len(placed) == len(scores) and AROUND.fullmatch(rest) is not None
 
 
+def measures_named(message: str) -> list[MoodMeasurement]:
+    return list(dict.fromkeys(_measures(message)))
+
+
 def _marked(message: str) -> tuple[str, list[int]]:
     """The message with every score replaced by its place in the list of scores."""
     scores: list[int] = []
@@ -116,6 +174,20 @@ def _marked(message: str) -> tuple[str, list[int]]:
         return f"⟦{len(scores) - 1}⟧"
 
     return RATING.sub(mark, message), scores
+
+
+def _corrected(marked: str) -> tuple[str, dict[int, int]]:
+    """The message without the scores it takes back, and which score each new one replaces."""
+    replaced: dict[int, int] = {}
+
+    def keep_new(match: re.Match) -> str:
+        new, old = (int(match[name].strip("⟦⟧")) for name in ("new", "old"))
+        replaced[new] = old
+        return (match.groupdict().get("head") or "") + match["new"]
+
+    for pattern in CORRECTIONS:
+        marked = pattern.sub(keep_new, marked)
+    return marked, replaced
 
 
 def _named(marked: str, scores: list[int]) -> tuple[dict[MoodMeasurement, set[int]], set[int]]:

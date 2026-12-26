@@ -31,6 +31,8 @@ UNSURE_OPEN = (
     "I’m not sure what to do with that, so I’ve left this as it was. Could you say it another way?"
 )
 
+OPEN_DRAFT = "Should I change the draft with that, or is it something separate?"
+
 CLARIFICATIONS = {
     "action": "Which action did you mean?",
     "completed_action": "Which action did you finish?",
@@ -38,7 +40,11 @@ CLARIFICATIONS = {
     "reminder_day": "What day would you like the reminder?",
     "reminder_time": "What time would you like the reminder?",
     "reminder_schedule": "When would you like the reminder?",
+    "open_draft": OPEN_DRAFT,
 }
+NOTHING_SAVED = "I haven’t saved anything from that."
+STILL_HERE = "is still here, not saved yet."
+LEFT_OUT = "Okay, I’ll leave that out."
 REPORT_SUBJECTS = {"todo": "the to-do", "activity": "the activity", "practice": "the practice"}
 REPORT_OUTCOMES = {
     "completed": "complete",

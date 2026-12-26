@@ -36,6 +36,7 @@ type WaveClarification = Literal[
     "reminder_day",
     "reminder_time",
     "reminder_schedule",
+    "open_draft",
 ]
 
 
@@ -138,6 +139,10 @@ class PendingWaveMood(StrictModel):
     # The measure in the last question, and the optional ones that were already asked about.
     asking: MoodMeasurement | None = None
     asked: list[MoodMeasurement] = Field(default_factory=list)
+    # A corrected score that fits more than one measure, until they say which one it is for.
+    correcting: int | None = Field(
+        default=None, ge=0, le=10, exclude_if=lambda value: value is None
+    )
     label: str | None = Field(default=None, max_length=120)
     feeling: str | None = Field(default=None, max_length=500)
     context: str | None = Field(default=None, max_length=1500)

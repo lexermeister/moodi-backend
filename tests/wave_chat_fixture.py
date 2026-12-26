@@ -48,6 +48,46 @@ REASONS = {
 }
 
 
+# The planner's side of the conversation in the natural flow. "on" is a word in the action's name.
+CONVERSATION = {
+    "i just wanted to tell someone i got through the team meeting.": {
+        "choice": "offer_wave_note",
+        "question": "Getting through that meeting is good to hear.",
+        "note_text": "I got through the team meeting",
+    },
+    "mood 5 out of 10, energy 3 out of 10. omar cancelled on me.": {
+        "choice": "log_wave_mood",
+        "on": "mood",
+        "mood_value": 5,
+        "energy_value": 3,
+        "mood_context": "Omar cancelled on me",
+        "question": "A cancelled plan can change a whole day.",
+    },
+    "i did take the walk, and felt lighter.": {
+        "choice": "complete_wave_action",
+        "on": "walk",
+        "outcome": "completed",
+        "report": {"feelings_after": "felt lighter"},
+    },
+    "who can see this?": {
+        "choice": "reply_wave",
+        "question": "Only you can see what you save here.",
+    },
+    "mood was 4, not 5": {"choice": "continue_wave_mood", "mood_value": 4},
+}
+
+
+def converse(facts, step):
+    if step["choice"] in ("reply_wave", "continue_wave_mood"):
+        return answer(**step)
+    if not facts["observations"]:
+        return answer("read_wave_actions")
+    names = [item["label"].casefold() for item in facts["observations"]["actions"]]
+    word = step.get("on")
+    matches = [index for index, name in enumerate(names) if word and word in name]
+    return answer(**{key: value for key, value in step.items() if key != "on"}, matches=matches)
+
+
 def prepare_reminder(text_format, payload):
     """What the scheduler asks a model for before it publishes a reminder."""
     if text_format is MoodReminderDecision:
@@ -97,6 +137,8 @@ def wave_provider():
         text = facts["message"].casefold()
         if "slowly" in text:
             time.sleep(1.5)
+        if step := CONVERSATION.get(text):
+            return converse(facts, step)
         if text in ("when was that?", "can you show me that again?"):
             raise AssertionError("The app answers this from the records, without a model")
         if "bring back that thing" in text and "memory" not in facts["observations"]:
