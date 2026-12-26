@@ -30,6 +30,7 @@ _POLITE = r"(?:please|thanks|thank you|and|then)"
 _ONLY_YES = re.compile(
     rf"(?:{_YES}|{_SAVE})(?:[\s,.!]+(?:{_YES}|{_SAVE}|{_POLITE}))*[\s.!]*", re.IGNORECASE
 )
+_NAMED = re.compile(r"\b(?:the note|my mood)\b", re.IGNORECASE)
 _SAYS_SAVE = re.compile(rf"\b{_SAVE}\b", re.IGNORECASE)
 _NO = re.compile(r"(?:no|nope|not quite|not really)[\s.!]*", re.IGNORECASE)
 NOTHING_MORE = re.compile(
@@ -39,8 +40,14 @@ NOTHING_MORE = re.compile(
 )
 
 
-def read_answer(message: str, question: str) -> Literal["save", "add", "edit", "done"] | None:
+def read_answer(
+    message: str, question: str, kind: Literal["mood", "note", "report"]
+) -> Literal["save", "add", "edit", "done"] | None:
     """What a short reply to an open draft means. None is anything else, for the planner."""
+    named = _NAMED.search(message)
+    if named and named[0].casefold().split()[-1] != kind:
+        # “Log my mood” beside a walk is about a check-in, never a yes to the walk.
+        return None
     checking = question.startswith(LOOKS_RIGHT)
     if _ONLY_YES.fullmatch(message):
         if checking or _SAYS_SAVE.search(message):

@@ -60,6 +60,9 @@ class StoredRun(BaseModel):
     wave_waiting: list[PendingWaveMood | PendingWaveReport | PendingWaveNote] = []
     # They would rather just talk, so no note or check-in is offered again unless they ask.
     wave_note_declined: bool = False
+    # The report they last chose not to log. Only telling it again or asking for it brings it back,
+    # as a draft that needs its own yes.
+    wave_refused: PendingWaveReport | None = None
     # What a short follow-up such as “what else?” refers to. The next turn uses it or drops it.
     wave_recall: WaveRecall | None = None
     # Messages answered from saved records. An app may still send its copy of those answers.
