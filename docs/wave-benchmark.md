@@ -94,8 +94,8 @@ related words now finds that note from the words the model really searched for, 
 fix has not been run with the real model. Expect misses when a question and a record use different words.
 The first four questions were not repeated after the fixes, which changed the planner's instructions.
 
-**Changed since, and checked only offline.** The limit was reached, so no run with the real model covers
-these:
+**Changed since.** The limit was reached here, so these were first checked only offline. The final live
+check below covers part of them:
 
 - Text from saved records no longer goes back to the planner as history, and its instructions gained
   two sentences about the words that take its place.
@@ -106,3 +106,28 @@ these:
 `tests/test_wave_meaning.py` replays the four searches the real model made for that question. Each one now
 offers the right note. The replies are scripted, so this does not show which note the model would pick. A
 wrong pick is shown as the closest Wave found, never as the answer.
+
+## Final live check, 26 December 2026
+
+Five more calls were approved for one run of backend `ee6b53d` with mobile `b927676`. The web app ran in a
+browser against the local backend, with the same model, effort and fictional records. **The last turn
+failed.** The run stopped there, with all five calls used and no retries.
+
+| Turn, all in one chat | Result | Calls | Time in calls |
+|---|---|---|---|
+| “Can you bring back that thing that helped when I couldn’t fall asleep?” | Right note, as the closest found | 2 | 5.1 s |
+| The note is edited. “When was that?” | The same note with its new text and its date | 1 | 2.8 s |
+| The note is deleted. “Can you show me that again?” | **Wrong**: showed the breathing practice | 2 | 2.8 s |
+
+That is 19,408 input tokens (14,552 from cache, 4,841 written to it), 748 output tokens and an estimated
+$0.0011. Every request had `store=false`. No saved text went back as history, and nothing was saved.
+
+On the failed turn Wave looked up the note, found that it was gone, and asked the model. The reply should
+have been that it was changed or deleted. The model searched again instead, for words such as "breathing"
+and "tea", and picked a record that has nothing to do with the question. The deleted text did not come back.
+
+A rehearsal with scripted replies found a related gap. The sleep question is not read as a question about
+the past, so it counts as something the person told Wave. After it, the model's own words can answer a
+follow-up about a deleted record. Neither gap is fixed in `ee6b53d`. A follow-up with no match was not run.
+
+The full record is in `examples/wave-benchmark/live-ee6b53d.json`.
