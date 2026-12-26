@@ -6,10 +6,14 @@ saved: only the person's own yes to a draft on the screen writes it.
 
 ## What it does
 
-- **Answers the person first.** The planner may write one short sentence about what they just said.
-  The app adds its own question after it. The sentence is left out if it asks, advises, explains,
-  promises, names a condition or person they did not mention, claims to have saved something, or runs
-  past 160 characters. It is also left out when saved records are in view.
+- **Answers the person first.** When someone tells Wave something, it answers with one of the app's own
+  sentences, such as "I'm glad you told me." The planner only picks which one. Anything else it writes
+  is not shown, so blame, advice and guesses do not have to be recognised. "That sounds hard" and the
+  other sorry sentences need the person to have said that it was hard. No sentence approves of
+  anything, because the planner may have missed what it would be approving of.
+- **Says what is saved from what is stored.** If they ask whether something was saved, or an answer talks
+  about saving, Wave names the draft that is not saved yet, says that nothing was saved, or points to
+  the receipts. The planner's words and earlier replies never count as proof.
 - **Takes no for an answer.** After a no to a check-in or a note, or "I just wanted to tell someone",
   neither is offered again in that chat. They can still ask for one, and can still report an action.
 - **Asks only for what is missing.** A score they gave earlier in the chat for today is used, and the
@@ -21,14 +25,12 @@ saved: only the person's own yes to a draft on the screen writes it.
 - **Never treats an old yes as a new one.** A draft that came back is a new offer. Its earlier buttons are
   closed, and a bare "yes" only shows it again with the question "Does this look right?".
 
-If the planner says something was saved when nothing was, the app replaces it with what is not saved.
-
 ## Where it lives
 
-- `wave_words.py` holds the plain cases the app settles from the person's words, and the filter for the
-  planner's sentence. A rule that answers without the planner has to match the whole message and may
-  not allow a word that could mean something else. "I can't say I want to live" is not a refusal to
-  give a number.
+- `wave_words.py` holds the sentences Wave may say, and the plain cases the app settles from the
+  person's words. A rule that answers without the planner has to match the whole message and may not
+  allow a word that could mean something else. "I can't say I want to live" is not a refusal to give a
+  number. The instructions list the same sentences, and a test keeps the two together.
 - `StoredRun.wave_waiting` holds what was set aside. Each item is checked against the plan again when it
   comes back. If the plan changed, it is left unsaved and Wave says so.
 - Support comes first. Nothing unsaved is brought up in a support reply or in the turn after it.
@@ -45,9 +47,12 @@ above the receipt, and it does not ignore a second tap on Save that lands on the
 `tests/wave_conversations.py` has 20 fictional conversations, each with what Wave must say, show and
 save after every message. The planner is scripted, and in some of them it gets things wrong on purpose.
 `tests/test_wave_interruptions.py` covers replays, outages, distress and other workspaces.
+`tests/test_wave_grounding.py` has the planner make things up on every route, and checks that the reply
+is the same whatever it writes.
 
 ```bash
-uv run pytest tests/test_wave_conversations.py tests/test_wave_interruptions.py tests/test_wave_words.py
+uv run pytest tests/test_wave_conversations.py tests/test_wave_interruptions.py \
+  tests/test_wave_grounding.py tests/test_wave_words.py
 ```
 
 Set `MOODI_WAVE_TRANSCRIPTS` to a folder to keep the conversations as JSON. To compare with another
@@ -69,9 +74,9 @@ The same messages and the same planner decisions, on 3a65e3d and with this chang
 
 | They say | Before | Now |
 | --- | --- | --- |
-| Today was rough. My manager moved the deadline again and I couldn’t focus. | "Would you like to record that as today’s mood check-in?" | "A deadline that keeps moving makes a day hard. Would you like to record that as today’s mood check-in?" |
+| Today was rough. My manager moved the deadline again and I couldn’t focus. | "Would you like to record that as today’s mood check-in?" | "That sounds hard. Would you like to record that as today’s mood check-in?" |
 | No thanks | "Of course. I’ll leave it unlogged." | The same |
-| I also snapped at my sister and I feel bad about it. | "Would you like to record that as today’s mood check-in?" | "Snapping at someone close can stay with you." |
+| I also snapped at my sister and I feel bad about it. | "Would you like to record that as today’s mood check-in?" | "I’m sorry to hear that." |
 
 | They say, with mood 5 and energy 3 in the draft | Before | Now |
 | --- | --- | --- |
@@ -81,8 +86,13 @@ The same messages and the same planner decisions, on 3a65e3d and with this chang
 
 ## What this does not show
 
-- The planner's own wording and choices. The sentences above are scripted, and no live model was asked.
-  Run the [Wave benchmark](wave-benchmark.md) before relying on them.
+- **Answers to direct questions.** A message that ends with a question mark still gets the planner's own
+  words, as before this change. "Was my boss unfair?" can get an unfounded opinion, and "Did it go
+  through?" a claim the app does not recognise. The instructions forbid both, but nothing enforces it.
+- The planner's choices. They are scripted here, and no live model was asked. One that does not copy a
+  sentence exactly gets "Thanks for telling me." or "I hear you.", which is safe but plainer. Run the
+  [Wave benchmark](wave-benchmark.md) before relying on it.
+- A question without a question mark. It is treated as something they told Wave.
 - Other languages. The word rules are English. Anything they do not recognise goes to the planner.
 - A person who says no and changes their mind without saying so. Wave waits for them to ask.
 - A score they change after saving. Wave points to the saved check-in, which they can edit there.

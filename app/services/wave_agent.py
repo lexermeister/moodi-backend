@@ -88,6 +88,7 @@ from app.services.wave_response import (
     LEFT_UNLOGGED,
     NOTHING_SAVED,
     OPEN_DRAFT,
+    SAVED_IS_SHOWN,
     STILL_HERE,
     UNSURE,
     UNSURE_EMPTY,
@@ -117,6 +118,7 @@ from app.services.wave_ui import (
 )
 from app.services.wave_words import (
     acknowledgment,
+    asks_if_saved,
     asks_to_log,
     claims_a_write,
     corrects_action,
@@ -512,7 +514,7 @@ class WaveAgent:
         self.close(run)
         turn = run.snapshot.events[-1].turn if run.snapshot.events else 0
         run.event("verification", turn, outcome="wave_left_unlogged")
-        unsaved = LEFT_NOTE_UNSAVED if self.wrote_before(run) else LEFT_UNSAVED
+        unsaved = LEFT_NOTE_UNSAVED if self.may_have_saved(run) else LEFT_UNSAVED
         return self.finish_reply(run, WaveReply(message=unsaved if note else LEFT_UNLOGGED))
 
     @staticmethod
@@ -1004,19 +1006,15 @@ class WaveAgent:
                             else:
                                 text = clarification_message(None)
                     else:
-                        # The planner's existing read-only conversation can acknowledge or recall.
                         fixed = fixed_reply(decision.reply_kind)
                         text = fixed or (decision.question or "").strip()
-                        worded = bool(text and not fixed)
-                        if (
-                            worded
-                            and claims_a_write(text)
-                            and (waiting or not self.wrote_before(run))
-                        ):
-                            # Only a receipt can say that. This names what is not written.
-                            text, worded = NOTHING_SAVED, False
-                            if item := run.wave_mood or run.wave_report or run.wave_note:
-                                text = f"Your {self.name_of(item)} isn’t saved yet."
+                        if not fixed and self.is_about_saving(text):
+                            text = self.saved_so_far(run)
+                        elif not fixed and is_question(message):
+                            # The planner's existing read-only conversation can answer or recall.
+                            worded = bool(text)
+                        elif not fixed:
+                            text = acknowledgment(text, run.wave_said, small_talk=True)
                         # A side question leaves whatever is open where it was.
                         waiting = waiting and decision.reply_kind in SUPPORT_MESSAGES
                     reply = WaveReply(
@@ -1090,15 +1088,16 @@ class WaveAgent:
         return reply
 
     def heard(self, run: StoredRun, decision: WaveDecision) -> str | None:
-        """The planner's sentence about what they just said, if it does nothing else."""
-        if self.read_saved_text:
-            # With saved records in view, the planner's own words could repeat one.
-            return None
+        """The app's sentence for what they just said, if the planner picked one."""
         return acknowledgment(decision.question, run.wave_said)
 
     def acknowledge(self, run: StoredRun, decision: WaveDecision, reply: WaveReply) -> None:
         """Answer the person before the app's own question, once and never beside a bare number."""
-        text = None if only_ratings(self.message) else self.heard(run, decision)
+        if only_ratings(self.message):
+            return
+        text = self.heard(run, decision)
+        if text is None and (decision.question or "").strip() and not reply.draft:
+            text = HEARD
         last = next(
             (item.text for item in reversed(run.wave_transcript or []) if item.role == "assistant"),
             "",
@@ -1106,13 +1105,28 @@ class WaveAgent:
         if text and not last.startswith(text) and not reply.message.startswith(text):
             self.opening.insert(0, text)
 
-    def wrote_before(self, run: StoredRun) -> bool:
-        """Whether this chat holds a save that the planner may be recalling."""
-        if any(event.outcome == "wave_saved" for event in run.snapshot.events):
+    def is_about_saving(self, text: str) -> bool:
+        """They ask to keep something or whether it was kept, or the planner's answer says so."""
+        if asks_to_log(self.message):
             return True
-        # An app can carry a chat into a new run. Its earlier replies come with the message.
-        return any(
-            item.role == "assistant" and claims_a_write(item.text) for item in self.request.history
+        # A question can also be about an older record. Then what was found answers it.
+        return is_question(self.message) and (
+            claims_a_write(text) or (asks_if_saved(self.message) and not self.read_saved_text)
+        )
+
+    def saved_so_far(self, run: StoredRun) -> str:
+        """What is saved and what is not, from what is stored and never from what was said."""
+        waiting = run.wave_waiting[-1] if run.wave_waiting else None
+        if item := run.wave_mood or run.wave_report or run.wave_note or waiting:
+            return f"Your {self.name_of(item)} isn’t saved yet."
+        return SAVED_IS_SHOWN if self.may_have_saved(run) else NOTHING_SAVED
+
+    @staticmethod
+    def may_have_saved(run: StoredRun) -> bool:
+        """Something was saved in this chat, or it began in an earlier run that this cannot see."""
+        events = run.snapshot.events
+        return bool(events and events[0].count) or any(
+            event.outcome == "wave_saved" for event in events
         )
 
     def without_rereading(self, run: StoredRun, message: str) -> WaveDecision:

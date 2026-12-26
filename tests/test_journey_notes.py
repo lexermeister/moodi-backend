@@ -96,14 +96,14 @@ def test_a_disclosure_is_heard_first_and_saved_only_as_a_note_they_confirm(notes
 def test_someone_who_is_just_sharing_is_not_asked_again(notes, words):
     sorry = answer("offer_wave_note", question="I’m sorry that happened.", note_text=FIGHT)
     later = "He still hasn’t called me back."
-    again = answer("offer_wave_note", question="That sounds hard to wait on.", note_text=later)
+    again = answer("offer_wave_note", question="I hear you.", note_text=later)
     chat = notes.chat({FIGHT: sorry, later: again, words: answer("reply_wave")})
     chat.say(FIGHT)
     left = chat.say(words)
     assert left["message"] == "Of course. I haven’t saved anything."
     assert not left["waiting"] and left["offer"] is None
     heard = chat.say(later)
-    assert heard["message"] == "That sounds hard to wait on." and heard["offer"] is None
+    assert heard["message"] == "I hear you." and heard["offer"] is None
     assert notes.saved() == []
     # Asking for a note themselves still works.
     please = "Actually, please note that for my therapist"

@@ -120,7 +120,7 @@ def test_no_to_a_draft_that_came_back_leaves_it(world):
         WALK_TURN,
         Turn(tap="discard", has=(KEPT,), draft=MAYA_DRAFT, calls=0),
         Turn("No thanks", [more_mood()], reply="Of course. I’ll leave it unlogged.", calls=0),
-        Turn("Yes", [say("Okay.")], reply="Okay.", buttons=[]),
+        Turn("Yes", [say("I hear you.")], reply="I hear you.", buttons=[]),
     )
 
 
@@ -144,12 +144,12 @@ def test_three_open_things_come_back_one_by_one_and_each_needs_its_own_yes(world
 
 
 def test_the_person_is_answered_before_the_app_talks_about_its_drafts(world):
-    offer = {"choice": "offer_wave_note", "question": "I’m sorry about your aunt."}
+    offer = {"choice": "offer_wave_note", "question": "I’m sorry to hear that."}
     play(world, MAYA_TURN)
     world.script, world.taken = [READ, offer | {"note_text": "my aunt is in hospital"}], 0
     reply = world.chat.say(AUNT)
     assert reply["message"].startswith(
-        "I’m sorry about your aunt. I’ve set your mood check-in aside. It isn’t saved yet. "
+        "I’m sorry to hear that. I’ve set your mood check-in aside. It isn’t saved yet. "
         "If you’d like, I can help you note"
     )
 
@@ -160,7 +160,7 @@ def test_dont_save_anything_clears_what_was_set_aside_too(world):
         MAYA_TURN,
         WALK_TURN,
         Turn("Don’t save anything", reply="Of course. I’ll leave it unlogged.", calls=0),
-        Turn("Yes", [say("Okay.")], reply="Okay.", buttons=[]),
+        Turn("Yes", [say("I hear you.")], reply="I hear you.", buttons=[]),
     )
     assert run_of(world).wave_waiting == []
 
@@ -234,7 +234,7 @@ def test_a_planner_outage_puts_everything_back_where_it_was(world, monkeypatch):
 def test_a_failed_turn_says_only_that_it_failed(world, monkeypatch):
     play(world, MAYA_TURN)
     monkeypatch.setattr("app.services.wave_agent.invite", lambda _: 1 / 0)
-    offer = {"choice": "offer_wave_note", "question": "I’m sorry about your aunt."}
+    offer = {"choice": "offer_wave_note", "question": "I’m sorry to hear that."}
     world.script, world.taken = [READ, offer], 0
     failed = world.chat.say(AUNT)
     assert failed["failed"] and failed["message"] == FAILURE
@@ -427,8 +427,8 @@ def test_a_score_beside_a_refusal_is_not_logged(world):
         world,
         Turn(
             "Mood was 4 out of 10, but don’t log it.",
-            [READ, mood(mood_value=4, question="That’s a low one.")],
-            reply="That’s a low one.",
+            [READ, mood(mood_value=4, question="I hear you.")],
+            reply="I hear you.",
             buttons=[],
         ),
     )
@@ -469,11 +469,11 @@ def test_someone_who_said_no_can_still_ask_for_a_note(world):
                 READ,
                 {
                     "choice": "offer_wave_note",
-                    "question": "I’m sorry about your aunt.",
+                    "question": "I’m sorry to hear that.",
                     "note_text": "my aunt is in hospital",
                 },
             ],
-            reply="I’m sorry about your aunt.",
+            reply="I’m sorry to hear that.",
             buttons=[],
         ),
         Turn(
@@ -695,13 +695,13 @@ def test_saved_words_never_come_back_as_an_acknowledgment(world):
 
 
 def test_the_same_acknowledgment_is_not_said_twice(world):
-    heard = "That’s a full day."
+    heard = "That sounds hard."
     play(
         world,
         Turn(ROUGH, [READ, mood(mood_feeling="rough", question=heard)], has=(heard,)),
         Turn(tap="log_mood", lacks=(heard,)),
-        Turn("Too much at work", [more_mood(question=heard)], has=(heard,)),
-        Turn("And no lunch", [more_mood(question=heard)], lacks=(heard,)),
+        Turn("Work was awful", [more_mood(question=heard)], has=(heard,)),
+        Turn("I slept badly too", [more_mood(question=heard)], lacks=(heard,)),
     )
 
 
@@ -718,6 +718,7 @@ def test_the_instructions_cover_open_drafts_and_what_question_may_hold():
         "set_aside names what is waiting.",
         "clarify_about=open_draft",
         "The app does not offer again.",
-        "Do not say how they must feel, why it happened or what to do.",
+        "The app shows no other sentence there.",
+        "do not guess at reasons, feelings or intentions.",
     ):
         assert rule in prompt

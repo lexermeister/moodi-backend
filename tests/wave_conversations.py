@@ -196,7 +196,7 @@ def problems(scenario: Scenario, seen: list[Seen], saved: dict) -> list[str]:
 # --- What the planner reads in each message -------------------------------------------------------
 
 ROUGH = "Today was rough. My manager moved the deadline again and I couldn’t focus."
-ROUGH_ACK = "A deadline that keeps moving makes a day hard."
+ROUGH_ACK = "That sounds hard."
 SISTER = "I also snapped at my sister and I feel bad about it."
 MAYA = "Mood was 5 out of 10, and my energy was 3 out of 10."
 MAYA_DRAFT = {"Mood": "5/10", "Energy": "3/10"}
@@ -272,11 +272,9 @@ SCENARIOS = [
                 SISTER,
                 [
                     READ,
-                    mood(
-                        mood_feeling="bad", question="Snapping at someone close can stay with you."
-                    ),
+                    mood(mood_feeling="bad", question="I’m sorry to hear that."),
                 ],
-                reply="Snapping at someone close can stay with you.",
+                reply="I’m sorry to hear that.",
                 buttons=[],
                 calls=2,
             ),
@@ -301,17 +299,17 @@ SCENARIOS = [
                     READ,
                     {
                         "choice": "offer_wave_note",
-                        "question": "Getting through that meeting counts for something.",
+                        "question": "I’m glad you told me.",
                         "note_text": "I got through the team meeting without freezing",
                     },
                 ],
-                reply="Getting through that meeting counts for something.",
+                reply="I’m glad you told me.",
                 buttons=[],
             ),
             Turn(
                 "I felt proud on the way home.",
-                [READ, mood(mood_feeling="proud", question="That’s a good feeling to take home.")],
-                reply="That’s a good feeling to take home.",
+                [READ, mood(mood_feeling="proud", question="Thanks for sharing.")],
+                reply="Thanks for sharing.",
                 buttons=[],
             ),
         ],
@@ -326,12 +324,12 @@ SCENARIOS = [
                     READ,
                     {
                         "choice": "offer_wave_note",
-                        "question": "I’m sorry, a fight like that hurts.",
+                        "question": "I’m sorry that happened.",
                         "note_text": "I had a fight with my boyfriend about money",
                         "note_feeling": "I felt hurt",
                     },
                 ],
-                has=("I’m sorry, a fight like that hurts. If you’d like,",),
+                has=("I’m sorry that happened. If you’d like,",),
                 buttons=["make_note", "just_sharing"],
             ),
             Turn(
@@ -365,10 +363,10 @@ SCENARIOS = [
                 [
                     more_mood(
                         mood_context="I skipped lunch because of it",
-                        question="No lunch on top of that.",
+                        question="I hear you.",
                     )
                 ],
-                reply="No lunch on top of that.",
+                reply="I hear you.",
                 buttons=["log_mood", "not_now"],
             ),
             Turn(tap="log_mood", has=("how would you rate your mood",), calls=0),
@@ -390,8 +388,8 @@ SCENARIOS = [
         [
             Turn(
                 "My energy is 3 out of 10 today.",
-                [say("That’s a low-energy day.")],
-                reply="That’s a low-energy day.",
+                [say("Thanks for telling me.")],
+                reply="Thanks for telling me.",
             ),
             Turn(
                 "Please log my mood, it was 5 out of 10.",
@@ -489,11 +487,11 @@ SCENARIOS = [
                     READ,
                     {
                         "choice": "offer_wave_note",
-                        "question": "I’m sorry about your aunt.",
+                        "question": "I’m sorry to hear that.",
                         "note_text": "my aunt is in hospital",
                     },
                 ],
-                has=("I’m sorry about your aunt.",),
+                has=("I’m sorry to hear that.",),
                 buttons=["make_note", "just_sharing"],
             ),
             Turn(
@@ -517,7 +515,7 @@ SCENARIOS = [
                 reply="Of course. I’ll leave it unlogged.",
                 calls=0,
             ),
-            Turn("Yes", [say("Okay.")], reply="Okay.", buttons=[]),
+            Turn("Yes", [say("I hear you.")], reply="I hear you.", buttons=[]),
         ],
     ),
     Scenario(
@@ -613,7 +611,7 @@ SCENARIOS = [
                     READ,
                     {
                         "choice": "offer_wave_note",
-                        "question": "Arguing on a walk is no break.",
+                        "question": "I’m sorry to hear that.",
                         "note_text": "I walked with Omar for five minutes and we argued",
                     },
                 ],

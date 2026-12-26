@@ -67,7 +67,7 @@ def make_review_site(
         def wave_choice(facts):
             text = facts["message"]
             if text.startswith("History check "):
-                return answer("reply_wave", question="Saw " + text.lower() + ".")
+                return answer("reply_wave", question="Saw " + text.lower().rstrip("?") + ".")
             if text == "What did I rate it?":
                 assert any(item["text"] == "Four out of ten" for item in facts["history"])
                 return answer("reply_wave", question="You rated it four.")

@@ -1,4 +1,4 @@
-"""What a person's own words settle, and which of the planner's words may be shown.
+"""What a person's own words settle, and the few sentences Wave may say back to them.
 
 The planner reads meaning. This only holds the few plain cases where a wrong reading would save
 something, offer something again after a no, or put words in Moodi's mouth. Anything that is not
@@ -75,39 +75,63 @@ _DAY = re.compile(
     r"\d{1,2}[/.]\d{1,2}[/.]\d{2,4}|\d{4}-\d{2}-\d{2})\b",
     re.IGNORECASE,
 )
-# Text that says something was written. “I haven't saved anything” and “not saved yet” do not.
-_WRITTEN = r"(?:saved|logged|recorded|noted|kept|stored|added|updated|marked|scheduled|set)"
-_CLAIM = re.compile(
-    rf"\bi(?:'ve| have)? (?:just |already |now )?{_WRITTEN}\b|"
-    rf"\b(?:it|that|this|everything|check-?in|mood|note|report|reminder|to-?do|draft)"
-    rf"(?:'s| is| has been| was)(?: now| all| already)? {_WRITTEN}\b|^(?:all )?{_WRITTEN}\b",
+# Everything Wave says back when someone tells it something. The planner picks a sentence by writing
+# it, and the app shows its own copy. No other sentence of the planner's is shown there, so nothing
+# has to be recognised as blame, advice or a guess.
+NEUTRAL = (
+    "Thanks for telling me.",
+    "Thanks for sharing.",
+    "I’m glad you told me.",
+    "I hear you.",
+)
+# These say that it was hard, so the person has to say so first. No sentence here approves of
+# anything: “I feel great since I stopped my pills” must never be met with gladness.
+SORRY = (
+    "That sounds hard.",
+    "That sounds like a lot.",
+    "I’m sorry that happened.",
+    "I’m sorry to hear that.",
+)
+GREETING = ("Hello.", "Hi.", "Hi there.", "Take your time.", "I’m here to listen.")
+# After a request these would sound as if it was done, so they only answer a thank-you.
+WELCOME = ("You’re welcome.", "Glad to help.", "Any time.")
+_THANKS = re.compile(r"\b(?:thanks|thank you|thx|cheers|appreciate)\b", re.IGNORECASE)
+# A word missing here only makes a reply plainer. It never lets another sentence through.
+_HEAVY = re.compile(
+    r"\b(?:rough|awful|terrible|horrible|bad|badly|worse|worst|sad|upset|hurt|cried|crying|lonely|"
+    r"tired|exhausted|drained|anxious|worried|scared|afraid|nervous|stressed|stressful|"
+    r"overwhelmed|overwhelming|angry|frustrated|frustrating|ashamed|guilty|hopeless|struggling|"
+    r"struggled|difficult|painful|died|death|hospital|fight|fought|argued|argument|"
+    r"(?:is|was|been|felt|feels|really|too|very|so|a) hard|(?:feel|feeling|felt) (?:\w+ )?low)\b",
     re.IGNORECASE,
+)
+_BRIGHT = re.compile(
+    r"\b(?:proud|happy|glad|great|good|better|best|relieved|calm|calmer|excited|grateful|thankful|"
+    r"enjoyed|fun|lovely|wonderful|nice|loved|lighter)\b",
+    re.IGNORECASE,
+)
+_HELD_BACK = re.compile(
+    r"\b(?:no|not|never|nothing|without|hardly|barely|less|if|\w+n't)\b", re.IGNORECASE
 )
 
-# The planner may write one short, warm sentence about what they just said. It may not say what
-# Moodi did or will do, advise, explain, name a condition, promise anything or ask.
-_OWN_CLAIMS = re.compile(
-    r"\b(?:i(?!'m (?:so |really |very )?(?:sorry|glad|happy)\b| hear\b)(?:'\w+)?|we(?:'\w+)?|us)\b",
+# Any talk of something having been written, true or not. The app says that itself, from what is
+# stored. “You saved a note about it” is about the person and is left alone.
+_WRITTEN = (
+    r"(?:saved|logged|recorded|noted|kept|stored|added|updated|marked|scheduled|submitted|sent)"
+)
+_CLAIM = re.compile(
+    rf"(?<!\byou )(?<!\byou've )(?<!\byou have )\b{_WRITTEN}\b|"
+    r"\b(?:in|to|on) (?:your|the) (?:journal|journey|notes?|diary|records?|plan|history|log)\b|"
+    r"\ball (?:set|done)\b|(?:'s|\bis|\bare|\bbeen|\bi|\bi've) (?:now |already )?(?:set|done)\b|"
+    r"^(?:(?:yes|yep|ok|okay)[\s,.!]+)?done\b",
     re.IGNORECASE,
 )
-_NOT_ACKNOWLEDGING = re.compile(
-    r"[?\n\d]|\b(?:sav(?:e|ed|ing)|log|logged|logging|not(?:e|ed|es|ing)|record\w*|stored?|added|"
-    r"sent|told|shared|remind\w*|alert\w*|schedul\w*|"
-    r"should|must|need to|have to|had better|(?:may|might|could|would) help|recommend\w*|"
-    r"suggest\w*|therap\w*|diagnos\w*|symptom\w*|disorder\w*|medicat\w*|pills?|dos(?:e|es|age)|"
-    r"because|means?|that's why|clearly|obviously|"
-    r"you(?:'re| are| were| seem\w*| sound\w*| look\w*| feel| felt|'ll| will| can| could)|"
-    r"will|always|never|any ?time|here for you|here to|rely|lean on|promise\w*)\b|"
-    r"(?:^|[.!;,]\s+|\bplease )"
-    r"(?:try|stop|start|take|avoid|consider|go|keep|let|talk|ask|call|do)\b",
-    re.IGNORECASE,
+_THING = (
+    r"(?:it|this|that|them|both|all|anything|everything|mood|note|check-?in|report|draft|reminder)"
 )
-SHORT = 160
-# Words for a condition may only come back to someone who used them.
-_CONDITIONS = re.compile(
-    r"\b(depress|anxi|panic|trauma|burn ?out|burnt|bipolar|ptsd|adhd|ocd|addict|mani[ac]|psycho|"
-    r"insomnia|phobi|suicid|dissociat|paranoi)\w*",
-    re.IGNORECASE,
+_WRITE = r"(?:saved?|log(?:ged)?(?! (?:in|out|on|off)\b)|record(?:ed)?|noted|stored?|kept)"
+_ASKS_IF_SAVED = re.compile(
+    rf"\b{_THING}\b.*\b{_WRITE}\b|\b{_WRITE}\b.*\b{_THING}\b", re.IGNORECASE
 )
 
 
@@ -172,20 +196,32 @@ def claims_a_write(text: str) -> bool:
     return _CLAIM.search(_plain(text)) is not None
 
 
-def acknowledgment(text: str | None, said: list[str]) -> str | None:
-    """The planner's sentence, if it does nothing but respond to what the person said."""
-    text = (text or "").strip()
-    plain = text.translate(PLAIN)
-    if (
-        not text
-        or len(text) > SHORT
-        or _NOT_ACKNOWLEDGING.search(plain)
-        or _OWN_CLAIMS.search(plain)
-    ):
-        return None
-    theirs = " ".join(said).translate(PLAIN).casefold()
-    if any(match[1].casefold() not in theirs for match in _CONDITIONS.finditer(plain)):
-        return None
-    # A name they never mentioned came from somewhere else.
-    names = re.findall(r"(?<![.!]\s)(?<!^)\b[A-Z]\w+", plain)
-    return None if any(name.casefold() not in theirs for name in names) else text
+def asks_if_saved(message: str) -> bool:
+    """A question about whether something was kept. What is stored answers it, not the planner."""
+    return is_question(message) and _ASKS_IF_SAVED.search(_plain(message)) is not None
+
+
+def _key(sentence: str) -> str:
+    return _plain(sentence).rstrip(" .!").casefold()
+
+
+def _says_it_was_hard(message: str) -> bool:
+    """They say it plainly: not denied, not supposed, and not beside something good."""
+    text = _plain(message)
+    parts = re.split(r"[,.;!?–—]+|\b(?:and|but)\b", text)
+    return not _BRIGHT.search(text) and any(
+        _HEAVY.search(part) and not _HELD_BACK.search(part) for part in parts
+    )
+
+
+def acknowledgment(text: str | None, said: list[str], *, small_talk: bool = False) -> str | None:
+    """The app's copy of the one or two sentences the planner picked, or None for anything else."""
+    message = said[-1] if said else ""
+    allowed = [*NEUTRAL]
+    if small_talk:
+        allowed += [*GREETING, *(WELCOME if _THANKS.search(message) else ())]
+    if _says_it_was_hard(message):
+        allowed += SORRY
+    known = {_key(sentence): sentence for sentence in allowed}
+    picked = [known.get(_key(part)) for part in re.split(r"(?<=[.!])\s+", (text or "").strip())]
+    return " ".join(picked) if len(picked) <= 2 and all(picked) else None

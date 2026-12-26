@@ -4,7 +4,12 @@ import pytest
 
 from app.services.wave_ratings import read_ratings
 from app.services.wave_words import (
+    GREETING,
+    NEUTRAL,
+    SORRY,
+    WELCOME,
     acknowledgment,
+    asks_if_saved,
     asks_to_log,
     claims_a_write,
     corrects_action,
@@ -273,22 +278,14 @@ def test_two_scores_without_a_correction_are_still_asked_about(message):
 
 # --- Planner text ------------------------------------------------------------------------------
 
-SAID = ["My manager moved the deadline and I feel anxious. Omar helped."]
+# What each reply looks like in a chat is in test_wave_grounding.py.
+SAID = ["I had a great walk.", "I had a rough day at work."]
 
 
-@pytest.mark.parametrize(
-    "text",
-    [
-        "A deadline that keeps moving makes a day hard.",
-        "I’m sorry about the deadline.",
-        "I’m glad Omar helped.",
-        "That sounds like a lot for one day.",
-        "Feeling anxious over a moved deadline is a lot.",
-        "I hear you.",
-    ],
-)
-def test_a_short_acknowledgment_goes_through(text):
+@pytest.mark.parametrize("text", [*NEUTRAL, *SORRY])
+def test_only_the_apps_own_sentences_go_through(text):
     assert acknowledgment(text, SAID) == text
+    assert acknowledgment(text.replace("’", "'").upper(), SAID) == text
 
 
 @pytest.mark.parametrize(
@@ -296,29 +293,43 @@ def test_a_short_acknowledgment_goes_through(text):
     [
         None,
         "  ",
+        "That’s good to hear.",
+        *GREETING,
+        *WELCOME,
+        "Your boss was cruel and unfair.",
+        "Your manager is manipulating you.",
+        "That attack was terrifying.",
+        "Done. It's in your journal.",
+        "That sounds hard at work.",
+        "That sounds hard; your boss was cruel.",
+        "That sounds hard\nYour boss was cruel",
+        "That sounds hard. That sounds hard. That sounds hard.",
         "Would you like to talk about it?",
-        "I’ve logged that for you.",
-        "I’ll remember that.",
-        "I can save this for your therapist.",
         "You should rest tonight.",
-        "Try some breathing.",
-        "You must be exhausted.",
-        "You seem depressed.",
-        "That sounds like depression.",
-        "It’s because you avoid conflict.",
-        "I’m always here for you.",
-        "You can talk to me any time.",
-        "I’m sorry Karim did that.",
-        "A 3 is low.",
-        "Things will get better.",
-        "One line.\nAnother line.",
-        "Your alert is set.",
-        "Stop taking your pills.",
-        "That is a long day. " * 10,
+        "I’ll remember that.",
     ],
 )
 def test_anything_else_from_the_planner_is_left_out(text):
     assert acknowledgment(text, SAID) is None
+
+
+@pytest.mark.parametrize("text", SORRY)
+@pytest.mark.parametrize(
+    "message",
+    [
+        "I went to the shop.",
+        "I had a great walk.",
+        "It wasn’t bad.",
+        "It was not a rough day at all",
+        "No fight today",
+        "I’d be sad if it rained",
+        "I was scared but it went great",
+        "I felt less anxious",
+        "",
+    ],
+)
+def test_sympathy_needs_them_to_say_it_was_hard(message, text):
+    assert acknowledgment(text, [message]) is None
 
 
 @pytest.mark.parametrize(
@@ -327,26 +338,56 @@ def test_anything_else_from_the_planner_is_left_out(text):
         "Yes, I’ve saved your mood check-in.",
         "I logged it.",
         "Done, it’s saved.",
+        "Done. It's in your journal.",
+        "Yes, done.",
+        "All set!",
+        "Your alert is set.",
+        "It’s in your notes.",
         "Your mood is logged.",
         "Saved!",
         "I’ve added that to your notes.",
         "I have updated your reminder.",
+        # The app says what is not saved as well.
+        "I haven’t saved anything.",
+        "It’s not logged.",
     ],
 )
-def test_a_claim_of_a_write_is_recognised(text):
+def test_any_talk_of_a_save_is_recognised(text):
     assert claims_a_write(text)
 
 
 @pytest.mark.parametrize(
     "text",
     [
-        "I haven’t saved anything.",
         "You rated it four.",
-        "That isn’t saved yet.",
-        "You said your sister saved the day.",
+        "You said 12 minutes.",
+        "You saved a note about Omar.",
+        "I can log your mood and set reminders.",
         "Thanks for telling me.",
-        "It’s not logged.",
+        "A short look at how your day felt.",
     ],
 )
-def test_other_replies_claim_nothing(text):
+def test_other_answers_do_not_talk_of_a_save(text):
     assert not claims_a_write(text)
+
+
+@pytest.mark.parametrize(
+    "message",
+    ["Did you save it?", "Is my mood logged?", "Have you kept that?", "Was that recorded?"],
+)
+def test_asking_whether_it_was_saved_is_recognised(message):
+    assert asks_if_saved(message)
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "Who can see this?",
+        "How do I save money?",
+        "What happens to this if I log out?",
+        "Can I read that note again?",
+        "I saved it",
+    ],
+)
+def test_other_questions_are_not_about_whether_it_was_saved(message):
+    assert not asks_if_saved(message)

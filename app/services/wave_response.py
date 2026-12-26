@@ -42,7 +42,9 @@ CLARIFICATIONS = {
     "reminder_schedule": "When would you like the reminder?",
     "open_draft": OPEN_DRAFT,
 }
-NOTHING_SAVED = "I haven’t saved anything from that."
+NOTHING_SAVED = "I haven’t saved anything you’ve told me in this chat."
+# Each save in a chat has its receipt, so this is true whatever was saved, here or before.
+SAVED_IS_SHOWN = "Anything I’ve saved from this chat is shown above as saved."
 STILL_HERE = "is still here, not saved yet."
 LEFT_OUT = "Okay, I’ll leave that out."
 REPORT_SUBJECTS = {"todo": "the to-do", "activity": "the activity", "practice": "the practice"}

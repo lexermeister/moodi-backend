@@ -52,7 +52,7 @@ REASONS = {
 CONVERSATION = {
     "i just wanted to tell someone i got through the team meeting.": {
         "choice": "offer_wave_note",
-        "question": "Getting through that meeting is good to hear.",
+        "question": "I’m glad you told me.",
         "note_text": "I got through the team meeting",
     },
     "mood 5 out of 10, energy 3 out of 10. omar cancelled on me.": {
@@ -61,7 +61,7 @@ CONVERSATION = {
         "mood_value": 5,
         "energy_value": 3,
         "mood_context": "Omar cancelled on me",
-        "question": "A cancelled plan can change a whole day.",
+        "question": "Thanks for telling me.",
     },
     "i did take the walk, and felt lighter.": {
         "choice": "complete_wave_action",
