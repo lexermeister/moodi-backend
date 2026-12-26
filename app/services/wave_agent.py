@@ -501,7 +501,7 @@ class WaveAgent:
                 elif decision.choice in MEMORY and mentions_self_harm(message):
                     decision = WaveDecision(choice="reply_wave", reply_kind="self_harm")
                 elif decision.choice == "read_wave_memory" and self.found and not left:
-                    # It has looked with other words too, and nothing fits.
+                    # It has looked twice, and nothing fits.
                     decision = WaveDecision(choice="show_wave_memory")
                 elif self.answered_without_record(decision, message):
                     decision = WaveDecision(choice="show_wave_memory", matches=self.best_matches())
@@ -604,7 +604,7 @@ class WaveAgent:
                     if reply is None and self.mood_to_save:
                         turn += 1
                         reply = self.finish_mood(run, turn, self.mood_to_save)
-                    if choice == "read_wave_memory":
+                    if choice == "read_wave_memory" and reply is None:
                         allowed.add("show_wave_memory")
                         if self.read_saved_text:
                             allowed.discard("update_wave_reminder")
@@ -933,7 +933,12 @@ class WaveAgent:
     def execute(self, decision: WaveDecision, target) -> tuple[WaveReply | None, Outcome]:
         choice = decision.choice
         if choice == "read_wave_memory":
-            return None, self.read_memory(decision.memory or WaveMemorySearch())
+            looked = self.found is not None
+            outcome = self.read_memory(decision.memory or WaveMemorySearch())
+            if looked and not self.read_saved_text:
+                # Two looks found nothing, so another request would only repeat them.
+                return self.show_memory(WaveDecision(choice="show_wave_memory"))
+            return None, outcome
         if choice == "show_wave_memory" and self.found:
             return self.show_memory(decision)
         if choice in READS:

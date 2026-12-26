@@ -356,6 +356,25 @@ def test_a_search_matches_words_dates_and_kinds_and_nothing_else(records):
     assert records.find("omar", since=ago(5)) == []
 
 
+def test_a_word_for_the_same_thing_is_found_only_when_the_exact_one_is_not(records):
+    records.note("I lay awake for an hour", days=6)
+    result = records.memory().search(WaveMemorySearch(words=["insomnia", "bedtime"]))
+    assert [fact.day for fact in result.facts] == [ago(6)]
+    # It is only a guess, so the planner has to choose it.
+    assert result.best == []
+    records.note("My bedtime is too late", days=2)
+    result = records.memory().search(WaveMemorySearch(words=["insomnia", "bedtime"]))
+    assert [fact.day for fact in result.facts] == [ago(2)] and result.best == result.facts
+    assert records.find("wedding") == []
+
+
+def test_a_guess_at_the_meaning_is_never_shown_as_the_answer_by_the_app(records):
+    records.note("I lay awake for an hour")
+    text = answer("reply_wave", question="You told me about your insomnia.")
+    reply, calls, _ = asked(records, "What did I say about my insomnia?", text)
+    assert len(found(calls[0])) == 1 and reply["message"] == NOT_FOUND
+
+
 def test_a_kind_that_holds_no_match_does_not_hide_one_that_does(records):
     records.note(OMAR)
     assert len(records.find("omar", kinds=["session"])) == 1
@@ -445,10 +464,10 @@ def test_the_planner_can_search_when_the_message_was_not_a_plain_question(record
 
 def test_a_search_that_finds_nothing_can_be_tried_once_more_with_other_words(records):
     records.note(OMAR)
-    first = answer("read_wave_memory", memory={"words": ["anxious"]})
-    second = answer("read_wave_memory", memory={"words": ["nervous", "worried"]})
+    first = answer("read_wave_memory", memory={"words": ["speech"]})
+    second = answer("read_wave_memory", memory={"words": ["talk", "presentation"]})
     show = answer("show_wave_memory", matches=[0])
-    reply, calls, _ = asked(records, "Bring back what made me anxious", first, second, show)
+    reply, calls, _ = asked(records, "Bring back that speech", first, second, show)
     assert found(calls[1]) == [] and "read_wave_memory" in calls[1]["allowed"]
     assert "read_wave_memory" not in calls[2]["allowed"]
     assert OMAR in reply["message"]
@@ -457,7 +476,19 @@ def test_a_search_that_finds_nothing_can_be_tried_once_more_with_other_words(rec
 def test_a_search_that_never_finds_anything_says_so_and_is_not_an_error(records):
     records.note(OMAR)
     search = answer("read_wave_memory", memory={"words": ["wedding"]})
-    reply, calls, _ = asked(records, "Bring back the wedding", search, search, search)
+    reply, calls, _ = asked(records, "Bring back the wedding", search, search)
+    assert reply["message"] == NOT_FOUND and not reply["failed"] and len(calls) == 2
+    # The app already looked once for a plain question, so one more look is enough.
+    more = answer("read_wave_memory", memory={"words": ["sister", "wedding", "marriage"]})
+    question = "What did I tell you about my sister’s wedding?"
+    reply, calls, _ = asked(records, question, more)
+    assert reply["message"] == NOT_FOUND and not reply["failed"] and len(calls) == 1
+
+
+def test_a_third_search_ends_the_turn_without_an_error(records):
+    records.note(OMAR)
+    search = answer("read_wave_memory", memory={"words": ["Omar"]})
+    reply, calls, _ = asked(records, "Bring back the film", search, search, search)
     assert reply["message"] == NOT_FOUND and not reply["failed"] and len(calls) == 3
 
 

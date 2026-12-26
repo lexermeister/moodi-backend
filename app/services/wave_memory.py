@@ -76,6 +76,17 @@ SAME = {
     "went": "go",
     "woke": "wake",
 }
+# Different words for one thing, used only when the words themselves find nothing. People are left
+# out, because “husband” and “boyfriend” may not be the same person.
+RELATED = (
+    "asleep awake bed bedtime drowsy insomnia nap sleep sleepless sleepy tired wake",
+    "afraid anxiety anxious fear nervous panic scared stress stressed tense worried worry",
+    "cry crying depressed depression hopeless low sad unhappy upset",
+    "anger angry annoyed argue argument fight frustrated irritated mad",
+    "alone isolated loneliness lonely",
+    "boss colleague deadline job manager office work workload",
+    "exercise gym run sport swim walk workout yoga",
+)
 
 
 @dataclass(frozen=True)
@@ -95,7 +106,7 @@ class Fact:
 class Found:
     facts: list[Fact] = field(default_factory=list)
     more: int = 0
-    # The facts that match the most of what was asked.
+    # The facts that match the most of what was asked. None when only related words matched.
     best: list[Fact] = field(default_factory=list)
 
 
@@ -109,6 +120,11 @@ def stem(word: str) -> str:
                 word = word[:-1]
             break
     return word
+
+
+def related(words: list[str]) -> list[str]:
+    groups = [[stem(word) for word in group.split()] for group in RELATED]
+    return [word for group in groups if set(group) & set(words) for word in dict.fromkeys(group)]
 
 
 def _tokens(text: str) -> Iterator[re.Match[str]]:
@@ -419,6 +435,10 @@ class WaveMemory:
         if not found and words and asked.kinds:
             # The word says what they meant. The kind was only a guess at where it is.
             found = self._matching(self.all(), words, asked)
+        guessed = not found and related(words)
+        if guessed:
+            words = guessed
+            found = self._matching(self.all(), words, asked)
         soonest = asked.kinds == ["upcoming"]
         found.sort(
             key=lambda item: (item[0], -item[1].day.toordinal() if soonest else _age(item[1])),
@@ -431,7 +451,7 @@ class WaveMemory:
         return Found(
             facts=[fact for _, fact in kept],
             more=len(found) - len(kept),
-            best=[fact for score, fact in kept if score == best],
+            best=[fact for score, fact in kept if score == best and not guessed],
         )
 
     @staticmethod
