@@ -12,7 +12,7 @@ class DemoResetError(Exception):
 
 _RECORDING_FILE = re.compile(
     r"^(?P<id>[0-9a-f-]{36})(?:\.m4a|\.aac|\.wav|\.demo-session|\.transcript\.json|"
-    r"\.insights\.json|\.insights-review\.json)$"
+    r"\.insights\.json|\.insights-review\.json|\.removed)$"
 )
 _TEMPORARY_FILE = re.compile(
     r"^\.(?P<id>[0-9a-f-]{36})(?:\.tmp|\.transcript\.tmp|"

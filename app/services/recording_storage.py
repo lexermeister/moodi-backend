@@ -7,6 +7,7 @@ from uuid import UUID, uuid4
 from fastapi import UploadFile
 
 DEMO_SESSION_SUFFIX = ".demo-session"
+REMOVED_SUFFIX = ".removed"
 CHUNK_SIZE_BYTES = 1024 * 1024
 
 ALLOWED_CONTENT_TYPES_BY_EXTENSION = {
@@ -103,6 +104,14 @@ class RecordingStorage:
             raise RecordingNotFoundError(f"Recording {recording_id} was not found")
 
         return matches[0]
+
+    def remove(self, recording_id: UUID) -> None:
+        """Mark a session as deleted. Its files stay, because agreed actions still refer to them."""
+        self.find(recording_id, include_demo=True)
+        (self.directory / f"{recording_id}{REMOVED_SUFFIX}").touch()
+
+    def is_removed(self, recording_id: UUID) -> bool:
+        return (self.directory / f"{recording_id}{REMOVED_SUFFIX}").exists()
 
     @staticmethod
     def _remove_partial_file(path: Path) -> None:
