@@ -56,7 +56,7 @@ def collect_report(
     if activity and not pending.activity:
         question = "What activity would you like to log?"
     elif not pending.outcome:
-        question = "How did it go? Did you finish, do part of it, or skip it?"
+        question = "Did you finish, do part of it, or skip it?"
         offer = outcome_offer(pending.kind)
     elif (
         decision.skip_details
@@ -84,7 +84,7 @@ def collect_report(
                 pieces.append("how long you practiced")
             if not all(key in details for key in ("tension_before", "tension_after")):
                 pieces.append("how tense you felt before and after (0–10)")
-        question = f"Want to add {' or '.join(pieces)}? You can also say ‘just log it’."
+        question = f"Want to add {' or '.join(pieces)}? You can say ‘just log it’."
         offer = report_details_offer()
     return pending, WaveReply(message=question, waiting=True, can_skip=True, offer=offer)
 
@@ -111,7 +111,7 @@ def collect_todo_report(
         return pending, None
     pending.asked_details = True
     return pending, WaveReply(
-        message="Want to add a note? You can also say ‘just log it’.",
+        message="Want to add a note? You can say ‘just log it’.",
         waiting=True,
         can_skip=True,
         offer=report_details_offer(),

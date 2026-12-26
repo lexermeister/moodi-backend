@@ -81,7 +81,7 @@ def make_review_site(
             if not facts["observations"]:
                 return answer("read_wave_actions")
             if facts["message"] == "I finished it":
-                return answer("clarify_wave", question="Which action did you finish?")
+                return answer("clarify_wave", clarify_about="completed_action")
             if facts["message"] == "I called my sister":
                 return answer("complete_wave_action", outcome="completed")
             if facts["message"] == "I just wanted to tell you":

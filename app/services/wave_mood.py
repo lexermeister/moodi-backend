@@ -6,9 +6,9 @@ from app.schemas.actions import ConfirmMoodEntryRequest, MoodAction, MoodEntry, 
 from app.schemas.agent import Outcome
 from app.schemas.wave import PendingWaveMood, WaveDecision, WaveReply
 from app.services.actions import ActionConflictError, ActionService
+from app.services.wave_response import LEFT_UNLOGGED
 from app.services.wave_ui import mood_consent_offer, mood_details_offer
 
-THANKS = "Thanks for telling me. Is there anything else you’d like to share?"
 DECLINE = re.compile(r"^(?:no(?: thanks)?|not now|nope)[.!]?$", re.I)
 ASSENT = re.compile(r"^(?:yes(?: please)?|yeah|sure|go ahead|please do)[.!]?$", re.I)
 DIRECT_REQUEST = re.compile(
@@ -57,7 +57,7 @@ def collect_mood(
     if not first and decision.mood_consent == "no":
         return (
             None,
-            WaveReply(message=f"Of course. I’ll leave it unlogged. {THANKS}"),
+            WaveReply(message=LEFT_UNLOGGED),
             "wave_left_unlogged",
         )
     consent = pending.consented or (
@@ -68,7 +68,7 @@ def collect_mood(
     if not consent and not first and DECLINE.fullmatch(message):
         return (
             None,
-            WaveReply(message=f"Of course. I’ll leave it unlogged. {THANKS}"),
+            WaveReply(message=LEFT_UNLOGGED),
             "wave_left_unlogged",
         )
 
@@ -89,7 +89,7 @@ def collect_mood(
         return (
             pending,
             WaveReply(
-                message="Thanks for telling me. Would you like to record that as a mood check-in?",
+                message="Would you like to record that as today’s mood check-in?",
                 waiting=True,
                 can_skip=True,
                 offer=mood_consent_offer(),
@@ -131,7 +131,7 @@ def collect_mood(
     question = (
         "Anything about your day you’d like to add? You can skip this."
         if pending.feeling or pending.label
-        else "What feeling stood out today, and what was going on? You can skip this."
+        else "Would you like to add how you felt today? You can skip this."
     )
     return (
         pending,

@@ -76,7 +76,7 @@ def wave_provider():
             return answer("read_wave_actions")
         names = [item["label"].casefold() for item in facts["observations"]["actions"]]
         if "which" in text:
-            return answer("clarify_wave", matches=[0, 1], question="Which one did you finish?")
+            return answer("clarify_wave", matches=[0, 1], clarify_about="completed_action")
         if "breathing" in text:
             index = next(i for i, name in enumerate(names) if "breath" in name)
             return answer("open_wave_action", matches=[index])

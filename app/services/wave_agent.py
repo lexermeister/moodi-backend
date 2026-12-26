@@ -38,8 +38,14 @@ from app.schemas.wave import (
 from app.services.action_schedule import alert_occurrence, occurrence_schedule
 from app.services.actions import ActionConflictError, ActionError, ActionNotFoundError
 from app.services.agent_runner import StoredRun
-from app.services.wave_mood import SKIP_MOOD_DETAILS, THANKS, collect_mood, save_mood
+from app.services.wave_mood import SKIP_MOOD_DETAILS, collect_mood, save_mood
 from app.services.wave_report import collect_report, collect_todo_report, save_report
+from app.services.wave_response import (
+    LEFT_UNLOGGED,
+    clarification_message,
+    fixed_reply,
+    saved_message,
+)
 from app.services.wave_ui import (
     action_offer,
     choice_decision,
@@ -242,7 +248,7 @@ class WaveAgent:
             activity=action.settings.agreed_activity,
         )
         message = (
-            "How did your activity go? Tell me what you did and how it felt."
+            "How did your activity go? Pick an outcome or tell me in your own words."
             if action.settings.agreed_activity
             else "What did you do? You can tell me how it went, too."
         )
@@ -277,15 +283,11 @@ class WaveAgent:
                 )
             )
         ):
-            was_mood = run.wave_mood is not None
             run.wave_mood = None
             run.wave_report = None
             turn = run.snapshot.events[-1].turn if run.snapshot.events else 0
             run.event("verification", turn, outcome="wave_left_unlogged")
-            reply = "Of course. I’ll leave it unlogged."
-            return self.finish_reply(
-                run, WaveReply(message=f"{reply} {THANKS}" if was_mood else reply)
-            )
+            return self.finish_reply(run, WaveReply(message=LEFT_UNLOGGED))
         deadline = monotonic() + 15
         allowed = set(BASE)
         if run.wave_report:
@@ -406,10 +408,7 @@ class WaveAgent:
                         )
                     elif choice == "log_wave_mood" and not matches:
                         reply = WaveReply(
-                            message=(
-                                "Thanks for telling me. There’s no active mood check-in right now. "
-                                "Is there anything else you’d like to share?"
-                            )
+                            message="There isn’t an active mood check-in in your plan right now."
                         )
                     else:
                         reply = self.ask_match(matches)
@@ -451,13 +450,14 @@ class WaveAgent:
                             allowed.add("update_wave_reminder")
                         continue
                 else:
+                    if choice == "clarify_wave":
+                        about = "action" if decision.matches else decision.clarify_about
+                        text = clarification_message(about)
+                    else:
+                        # The planner's existing read-only conversation can acknowledge or recall.
+                        text = fixed_reply(decision.reply_kind) or (decision.question or "").strip()
                     reply = WaveReply(
-                        message=decision.question
-                        or (
-                            "Tell me a little more?"
-                            if choice == "clarify_wave"
-                            else "Thanks for telling me."
-                        ),
+                        message=text or "I hear you.",
                         waiting=choice == "clarify_wave" or bool(run.wave_report or run.wave_mood),
                         can_skip=bool(run.wave_report or run.wave_mood)
                         or (choice == "clarify_wave" and len(decision.matches) > 1),
@@ -491,17 +491,16 @@ class WaveAgent:
                     )
                     if report and note and note.strip():
                         turn += 1
-                        summary = self.after_save(run, self.summarize_report, turn, report)
-                        if summary:
-                            reply.message += "\n\n" + summary
+                        self.after_save(run, self.summarize_report, turn, report)
+                    mood_summary = None
                     if self.mood_to_summarize and self.mood_to_summarize.values.summary_input():
                         turn += 1
-                        summary = self.after_save(
+                        mood_summary = self.after_save(
                             run, self.summarize_mood, turn, self.mood_to_summarize
                         )
-                        if summary:
-                            reply.message += "\n\n" + summary
-                    reply.message += "\n\n" + THANKS
+                    reply.message = saved_message(
+                        reply.receipt, reply.message, mood_summary=mood_summary
+                    )
                     run.event("verification", turn, outcome="wave_saved")
                 return self.finish_reply(run, reply)
         except TimeoutError:
@@ -512,7 +511,7 @@ class WaveAgent:
             reason = "limit"
         # Keep the open choices, so trying the same tap again still refers to this question.
         reply = WaveReply(
-            message="I couldn’t finish that. Try again.", failed=True, offer=self.offer
+            message="I couldn’t finish that. You can try again.", failed=True, offer=self.offer
         )
         self.record_message(run, "assistant", reply.message)
         reply.archive_after = run.wave_archive_after
@@ -690,9 +689,7 @@ class WaveAgent:
     def ask_match(self, candidates):
         if not candidates:
             return WaveReply(
-                message=(
-                    "Thanks for telling me. Is that in your plan, or did you just want to share?"
-                ),
+                message="I couldn’t match that to your plan. Did you want to log it or just share?",
                 waiting=True,
             )
         names = " or ".join(f"{label(action)} ({KINDS[action.type]})" for action in candidates[:4])
@@ -965,7 +962,7 @@ class WaveAgent:
 
     def summarize_report(
         self, run: StoredRun, turn: int, attempt: ActivityAttempt | PracticeAttempt
-    ) -> str | None:
+    ) -> None:
         practice = isinstance(attempt, PracticeAttempt)
         call = run.event(
             "tool_call",
@@ -989,7 +986,6 @@ class WaveAgent:
         call.state = "succeeded"
         call.elapsed_ms = round((monotonic() - started) * 1000)
         run.event("observation", turn, based_on=call.id, outcome=outcome)
-        return summary
 
     def mood_day(self, action):
         zone = ZoneInfo(action.settings.preferred_time_zone or self.request.time_zone)
@@ -1017,14 +1013,14 @@ class WaveAgent:
                 action.settings.end_date and day > action.settings.end_date
             ):
                 return WaveReply(
-                    message=("That mood plan isn’t open today. Anything else you’d like to share?")
+                    message="Your mood check-in isn’t open today."
                 ), "wave_left_unlogged"
             if any(
                 entry.status == "confirmed"
                 for entry in self.actions.list_entries(action.id, day, day)
             ):
                 return WaveReply(
-                    message="Today’s mood is already logged. Anything else you’d like to share?"
+                    message="You’ve already logged today’s mood."
                 ), "wave_already_saved"
             self.run.wave_report = None
         draft = pending or PendingWaveMood(
