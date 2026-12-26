@@ -18,6 +18,7 @@ from app.api import (
     demo_reset,
     demo_transcripts,
     health,
+    journey_notes,
     mood_reminders,
     practice_attempts,
     pre_session_insights,
@@ -39,6 +40,7 @@ from app.services.activity_attempts import ActivityAttemptService
 from app.services.agent_runner import AgentRunner
 from app.services.agent_tools import ReviewTools
 from app.services.expo_push import ExpoPush
+from app.services.journey_notes import JourneyNoteService
 from app.services.mood_preparation import MoodPreparationService
 from app.services.mood_reminders import MoodReminderService
 from app.services.practice_attempts import PracticeAttemptService
@@ -155,6 +157,7 @@ def configure_workspace_services(
     state.practice_attempt_service = PracticeAttemptService(
         directory, action_service, report_note_summarizer.summarize
     )
+    state.journey_note_service = JourneyNoteService(directory)
     state.pre_session_insights_service = PreSessionInsightsService(
         storage,
         state.session_insights_review_service,
@@ -359,6 +362,7 @@ def create_app(
         reminders.router,
         activity_attempts.router,
         practice_attempts.router,
+        journey_notes.router,
         pre_session_insights.router,
         wave.router,
     ):

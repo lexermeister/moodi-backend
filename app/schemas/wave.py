@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from pydantic import Field, field_validator, model_validator
 
 from app.schemas.mood_preparation import MoodSupport
-from app.schemas.session_insights import StrictModel
+from app.schemas.session_insights import MoodMeasurement, StrictModel
 
 type WaveOperation = Literal[
     "read_wave_actions",
@@ -24,6 +24,8 @@ type WaveOperation = Literal[
     "clarify_wave",
     "reply_wave",
     "continue_wave_report",
+    "offer_wave_note",
+    "continue_wave_note",
 ]
 type WaveClarification = Literal[
     "action",
@@ -125,19 +127,56 @@ class PendingWaveMood(StrictModel):
     action_id: UUID
     action_revision: int
     day: date
+    # They want a check-in. Saving one still needs a yes to the draft.
     consented: bool = False
     value: int | None = Field(default=None, ge=0, le=10)
+    energy_value: int | None = Field(default=None, ge=0, le=10)
+    sleep_quality_value: int | None = Field(default=None, ge=0, le=10)
+    motivation_value: int | None = Field(default=None, ge=0, le=10)
+    # The measure in the last question, and the optional ones that were already asked about.
+    asking: MoodMeasurement | None = None
+    asked: list[MoodMeasurement] = Field(default_factory=list)
     label: str | None = Field(default=None, max_length=120)
     feeling: str | None = Field(default=None, max_length=500)
     context: str | None = Field(default=None, max_length=1500)
     asked_details: bool = False
 
 
+class PendingWaveNote(StrictModel):
+    # Chosen before the note is saved, so a repeated yes cannot save it twice.
+    note_id: UUID = Field(default_factory=uuid4)
+    day: date
+    consented: bool = False
+    text: str | None = Field(default=None, max_length=1500)
+    feeling: str | None = Field(default=None, max_length=500)
+    asked_details: bool = False
+
+
+type WaveDraftField = Literal[
+    "energy",
+    "sleep_quality",
+    "motivation",
+    "feeling",
+    "context",
+    "actual_minutes",
+    "how_it_went",
+    "feelings_after",
+    "tension_before",
+    "tension_after",
+    "notes",
+]
+
+
 class WaveDecision(StrictModel):
+    """What the planner read in a message. It has no way to say that something was confirmed."""
+
     choice: WaveOperation
     matches: list[int] = Field(default_factory=list, max_length=8)
     outcome: ReportOutcome | None = None
     mood_value: int | None = Field(default=None, ge=0, le=10, strict=True)
+    energy_value: int | None = Field(default=None, ge=0, le=10, strict=True)
+    sleep_quality_value: int | None = Field(default=None, ge=0, le=10, strict=True)
+    motivation_value: int | None = Field(default=None, ge=0, le=10, strict=True)
     mood_label: str | None = Field(default=None, max_length=120)
     mood_feeling: str | None = Field(default=None, max_length=500)
     mood_context: str | None = Field(default=None, max_length=1500)
@@ -151,9 +190,16 @@ class WaveDecision(StrictModel):
     clarify_about: WaveClarification | None = None
     report: WaveReportDetails | None = None
     skip_details: bool = False
+    # Details of the open draft that the person asked to leave out.
+    remove: list[WaveDraftField] = Field(default_factory=list, max_length=8)
+    # Excerpts of the person's own messages, for a separate note.
+    note_text: str | None = Field(default=None, max_length=1500)
+    note_feeling: str | None = Field(default=None, max_length=500)
+    note_requested: bool = False
 
 
 type WaveActionKind = Literal["mood", "activity", "practice", "todo"]
+type WaveDraftKind = WaveActionKind | Literal["note"]
 
 
 class WaveChoice(StrictModel):
@@ -170,15 +216,40 @@ class WaveOffer(StrictModel):
     """Choices for the question in this reply. Built from saved state, never from model text."""
 
     id: UUID = Field(default_factory=uuid4)
-    kind: Literal["mood_consent", "mood_details", "outcome", "report_details", "action", "reminder"]
+    # Nothing builds mood_details or report_details now. A chat stored before this may hold one.
+    kind: Literal[
+        "mood_consent",
+        "mood_details",
+        "outcome",
+        "report_details",
+        "action",
+        "reminder",
+        "confirm",
+        "note_consent",
+    ]
     choices: list[WaveChoice] = Field(min_length=1, max_length=5)
+
+
+class WaveDraftLine(StrictModel):
+    label: str = Field(min_length=1, max_length=60)
+    value: str = Field(min_length=1, max_length=2000)
+
+
+class WaveDraft(StrictModel):
+    """Exactly what a yes would save, built from the open report and never from a stored record."""
+
+    kind: WaveDraftKind
+    title: str
+    day: date
+    lines: list[WaveDraftLine] = Field(min_length=1, max_length=8)
 
 
 class WaveReceipt(StrictModel):
     """What was stored, copied from the saved record after the write succeeded."""
 
-    kind: WaveActionKind | Literal["reminder"]
-    action_id: UUID
+    kind: WaveDraftKind | Literal["reminder"]
+    # Every receipt except a note is about an agreed action.
+    action_id: UUID | None = None
     entry_id: UUID | None = None
     title: str
     day: date | None = None
@@ -188,6 +259,9 @@ class WaveReceipt(StrictModel):
     actual_minutes: float | None = None
     mood_value: int | None = None
     mood_label: str | None = None
+    energy_value: int | None = None
+    sleep_quality_value: int | None = None
+    motivation_value: int | None = None
 
 
 class WaveReply(StrictModel):
@@ -202,5 +276,8 @@ class WaveReply(StrictModel):
     ) = None
     action_id: UUID | None = None
     offer: WaveOffer | None = None
+    draft: WaveDraft | None = None
+    # The next message is the text of their note. This is what it says so far.
+    compose: str | None = None
     receipt: WaveReceipt | None = None
     failed: bool = False

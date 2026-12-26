@@ -16,8 +16,23 @@ from app.schemas.practice_attempts import (
     SavePracticeAttemptRequest,
 )
 from app.schemas.wave import PendingWaveReport, WaveDecision, WaveReply, WaveReportDetails
-from app.services.wave_ui import attempt_receipt, outcome_offer, report_details_offer
+from app.services.wave_draft import (
+    LOOKS_RIGHT,
+    add_words,
+    draft_reply,
+    own_words,
+    want_to_add,
+)
+from app.services.wave_ui import attempt_receipt, outcome_offer
 
+OUTCOMES = {
+    "completed": "Completed",
+    "partly_completed": "Partly completed",
+    "skipped": "Skipped",
+    "stopped_early": "Stopped early",
+}
+TODO_OUTCOMES = OUTCOMES | {"skipped": "Not done"}
+LIMITS = {"how_it_went": 2000, "feelings_after": 1000, "notes": 2000}
 type ReportResult = tuple[WaveReply, Outcome, ActivityAttempt | PracticeAttempt | None]
 
 
@@ -37,14 +52,48 @@ def report_details(action, details: WaveReportDetails) -> dict:
     return values
 
 
+def spoken_details(
+    updates: dict,
+    current: dict,
+    said: list[str],
+    *,
+    keep_story: bool = True,
+    replace: bool = False,
+) -> dict:
+    """Text in a report has to be the person's own words, not the planner's version of them."""
+    kept = {}
+    for field, value in updates.items():
+        if not isinstance(value, str):
+            kept[field] = value
+        elif words := own_words(value, said):
+            # A story grows as they tell it. How they felt afterward is one answer.
+            kept[field] = add_words(
+                current.get(field),
+                words,
+                LIMITS[field],
+                replace=replace or field == "feelings_after",
+            )
+        elif keep_story and said and field in {"how_it_went", "notes"} and not current.get(field):
+            # The planner reworded it. Keep what they wrote instead of losing what happened.
+            kept[field] = said[-1].strip()
+    return kept
+
+
 def collect_report(
     action: ActivityAction | PracticeAction,
     pending: PendingWaveReport,
     decision: WaveDecision,
+    said: list[str],
+    name: str,
+    *,
+    confirmed: bool = False,
+    editing: bool = False,
 ) -> tuple[PendingWaveReport, WaveReply | None]:
     activity = isinstance(action, ActivityAction)
+    current = report_details(action, pending.details)
     updates = report_details(action, decision.report) if decision.report else {}
-    details = report_details(action, pending.details) | updates
+    details = current | spoken_details(updates, current, said, replace=editing)
+    details = {key: value for key, value in details.items() if key not in decision.remove}
     pending = pending.model_copy(
         update={
             "outcome": decision.outcome or pending.outcome,
@@ -52,50 +101,77 @@ def collect_report(
             "details": WaveReportDetails(**details),
         }
     )
-    offer = None
     if activity and not pending.activity:
-        question = "What activity would you like to log?"
-    elif not pending.outcome:
-        question = "Did you finish, do part of it, or skip it?"
-        offer = outcome_offer(pending.kind)
-    elif (
-        decision.skip_details
-        or (pending.asked_details and updates)
-        or (
-            activity
-            and details.get("actual_minutes")
-            and (details.get("feelings_after") or details.get("how_it_went"))
+        return pending, WaveReply(
+            message="What activity would you like to log?", waiting=True, can_skip=True
         )
-        or not activity
-        and all(key in details for key in ("tension_before", "tension_after"))
-    ):
+    if not pending.outcome:
+        return pending, WaveReply(
+            message="Did you finish, do part of it, or skip it?",
+            waiting=True,
+            can_skip=True,
+            offer=outcome_offer(pending.kind),
+        )
+    if confirmed:
         return pending, None
-    else:
-        pending.asked_details = True
-        if activity:
-            pieces = []
-            if "actual_minutes" not in details:
-                pieces.append("how long you spent")
-            if "feelings_after" not in details and "how_it_went" not in details:
-                pieces.append("how it felt")
-        else:
-            pieces = []
-            if "actual_minutes" not in details:
-                pieces.append("how long you practiced")
-            if not all(key in details for key in ("tension_before", "tension_after")):
-                pieces.append("how tense you felt before and after (0–10)")
-        question = f"Want to add {' or '.join(pieces)}? You can say ‘just log it’."
-        offer = report_details_offer()
-    return pending, WaveReply(message=question, waiting=True, can_skip=True, offer=offer)
+
+    pieces = []
+    if not pending.asked_details and not decision.skip_details and pending.outcome != "skipped":
+        if activity and not (details.get("feelings_after") or details.get("how_it_went")):
+            pieces = [] if "actual_minutes" in details else ["how long you spent"]
+            pieces.append("how it felt")
+        elif not activity and not all(
+            key in details for key in ("tension_before", "tension_after")
+        ):
+            pieces = [] if "actual_minutes" in details else ["how long you practiced"]
+            pieces.append("how tense you felt before and after (0–10)")
+    pending.asked_details = True
+    return pending, report_draft(pending, pending.activity or name, pieces)
+
+
+def report_draft(pending: PendingWaveReport, name: str, pieces: list[str]) -> WaveReply:
+    details = pending.details
+    minutes = details.actual_minutes
+    outcomes = TODO_OUTCOMES if pending.kind == "todo" else OUTCOMES
+    return draft_reply(
+        pending.kind,
+        name,
+        pending.day,
+        [
+            ("Outcome", outcomes[pending.outcome]),
+            ("Time", None if minutes is None else f"{minutes:g} min"),
+            ("How it went", details.how_it_went),
+            ("How you felt after", details.feelings_after),
+            ("Tension before", rated(details.tension_before)),
+            ("Tension after", rated(details.tension_after)),
+            ("Note", details.notes),
+        ],
+        want_to_add(pieces) if pieces else LOOKS_RIGHT,
+    )
+
+
+def rated(value: int | None) -> str | None:
+    return None if value is None else f"{value}/10"
 
 
 def collect_todo_report(
-    pending: PendingWaveReport, decision: WaveDecision, message: str
+    pending: PendingWaveReport,
+    decision: WaveDecision,
+    said: list[str],
+    name: str,
+    *,
+    confirmed: bool = False,
+    editing: bool = False,
 ) -> tuple[PendingWaveReport, WaveReply | None]:
-    # The planner can select a quote from the current message. It cannot write the note.
-    note = decision.report.notes if decision.report and not decision.skip_details else None
-    if not note or not note.strip() or note not in message:
-        note = pending.details.notes
+    current = pending.details.model_dump(include={"notes"}, exclude_none=True)
+    updates = (
+        decision.report.model_dump(include={"notes"}, exclude_none=True) if decision.report else {}
+    )
+    # Later replies are often about the draft itself, so only the first report keeps its whole text.
+    details = current | spoken_details(
+        updates, current, said, keep_story=not pending.asked_details, replace=editing
+    )
+    note = None if "notes" in decision.remove else details.get("notes")
     outcome = decision.outcome or pending.outcome
     pending = pending.model_copy(
         update={"outcome": outcome, "details": WaveReportDetails(notes=note)}
@@ -107,15 +183,11 @@ def collect_todo_report(
             can_skip=True,
             offer=outcome_offer("todo"),
         )
-    if outcome == "completed" or note or decision.skip_details:
+    if confirmed:
         return pending, None
+    ask = not (note or pending.asked_details or decision.skip_details)
     pending.asked_details = True
-    return pending, WaveReply(
-        message="Want to add a note? You can say ‘just log it’.",
-        waiting=True,
-        can_skip=True,
-        offer=report_details_offer(),
-    )
+    return pending, report_draft(pending, name, ["a note"] if ask else [])
 
 
 def save_report(action, service, pending, attempt_day, name: str) -> ReportResult:

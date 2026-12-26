@@ -100,7 +100,12 @@ def wave_provider():
         if "break once" in text and text not in failed:
             failed.add(text)
             raise RuntimeError("Fictional planner outage")
+        if facts["pending_note"]:
+            field = "note_feeling" if "hurt" in text else "note_text"
+            return answer("continue_wave_note", **{field: facts["message"]})
         if facts["pending_mood"]:
+            if "energy" in text:
+                return answer("continue_wave_mood")
             if "out of ten" in text:
                 return answer("continue_wave_mood", mood_value=4)
             return answer("continue_wave_mood", mood_context=facts["message"])
@@ -119,6 +124,36 @@ def wave_provider():
         if not facts["observations"]:
             return answer("read_wave_actions")
         names = [item["label"].casefold() for item in facts["observations"]["actions"]]
+        if "out of 10" in text:
+            # The planner that dropped energy in the live demo. The app still has to keep it.
+            index = next(i for i, name in enumerate(names) if "mood" in name)
+            return answer("log_wave_mood", matches=[index], mood_value=5)
+        if "work-request" in text:
+            index = next(i for i, name in enumerate(names) if "work-request" in name)
+            learned = facts["message"].partition("notes. ")[2]
+            return answer(
+                "complete_wave_action",
+                matches=[index],
+                outcome="completed",
+                report={"notes": learned},
+            )
+        if "lobby" in text:
+            index = next(i for i, name in enumerate(names) if "walk" in name)
+            return answer(
+                "complete_wave_action",
+                matches=[index],
+                outcome="partly_completed",
+                report={"actual_minutes": 2, "how_it_went": facts["message"]},
+            )
+        if "boyfriend" in text:
+            return answer(
+                "offer_wave_note",
+                question="I’m sorry that happened.",
+                note_text=facts["message"],
+            )
+        if "note that " in text:
+            words = facts["message"].partition("note that ")[2].rstrip("?.")
+            return answer("offer_wave_note", note_requested=True, note_text=words)
         if "which" in text:
             return answer("clarify_wave", matches=[0, 1], clarify_about="completed_action")
         if "breathing" in text:
@@ -213,13 +248,33 @@ def fictional_actions():
     }
 
 
+def maya_actions():
+    """The plan from the live demo: mood with energy, and a to-do people describe in other words."""
+    items = fictional_actions()
+    mood = items["mood"].settings.model_dump() | {"what_to_record": ["mood", "energy"]}
+    request = items["todo"].settings.model_copy(
+        update={
+            "exact_task": "Write down one work request you could answer differently, "
+            "and the words you would use."
+        }
+    )
+    return {
+        "mood_energy": items["mood"].model_copy(
+            update={"settings": RecordMoodActionSettings(**mood)}
+        ),
+        "request": items["todo"].model_copy(
+            update={"title": "Write a work-request example", "settings": request}
+        ),
+    }
+
+
 def seed(services, kinds, session=None, zone="UTC"):
     """Save the named fictional actions, and an appointment a number of minutes from now."""
     actions = services.action_service
     # These actions skip the session review that would normally confirm them.
     actions.action_is_confirmed = lambda _: True
     actions._todo_is_approved = lambda _: True
-    items = fictional_actions()
+    items = fictional_actions() | maya_actions()
     for kind in kinds:
         item = items[kind]
         actions._atomic_write(actions._action_path(item.id), item.model_dump(mode="json"))

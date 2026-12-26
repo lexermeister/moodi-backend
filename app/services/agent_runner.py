@@ -19,6 +19,7 @@ from app.schemas.agent import (
 )
 from app.schemas.wave import (
     PendingWaveMood,
+    PendingWaveNote,
     PendingWaveReport,
     WaveReply,
     WaveTranscriptMessage,
@@ -48,6 +49,13 @@ class StoredRun(BaseModel):
     wave_sequence: int | None = None
     # Private conversation state. Inspector responses return only the snapshot.
     wave_transcript: list[WaveTranscriptMessage] | None = None
+    # What the person typed, without button labels. A draft may only quote these.
+    wave_said: list[str] = []
+    wave_note: PendingWaveNote | None = None
+    # The open question. A failed turn keeps it, because it was never answered.
+    wave_question: str = ""
+    # They would rather just talk, so notes are not offered again unless they ask.
+    wave_note_declined: bool = False
     wave_archive_after: datetime | None = None
     # The reply to wave_sequence, so a turn whose response was lost can be answered again.
     wave_reply: WaveReply | None = None
