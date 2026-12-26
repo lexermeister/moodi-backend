@@ -16,6 +16,7 @@ from app.schemas.practice_attempts import (
     SavePracticeAttemptRequest,
 )
 from app.schemas.wave import PendingWaveReport, WaveDecision, WaveReply, WaveReportDetails
+from app.services.wave_ui import attempt_receipt, outcome_offer, report_details_offer
 
 type ReportResult = tuple[WaveReply, Outcome, ActivityAttempt | PracticeAttempt | None]
 
@@ -51,10 +52,12 @@ def collect_report(
             "details": WaveReportDetails(**details),
         }
     )
+    offer = None
     if activity and not pending.activity:
         question = "What activity would you like to log?"
     elif not pending.outcome:
         question = "How did it go? Did you finish, do part of it, or skip it?"
+        offer = outcome_offer(pending.kind)
     elif (
         decision.skip_details
         or (pending.asked_details and updates)
@@ -82,7 +85,8 @@ def collect_report(
             if not all(key in details for key in ("tension_before", "tension_after")):
                 pieces.append("how tense you felt before and after (0–10)")
         question = f"Want to add {' or '.join(pieces)}? You can also say ‘just log it’."
-    return pending, WaveReply(message=question, waiting=True, can_skip=True)
+        offer = report_details_offer()
+    return pending, WaveReply(message=question, waiting=True, can_skip=True, offer=offer)
 
 
 def collect_todo_report(
@@ -101,6 +105,7 @@ def collect_todo_report(
             message="Did you finish the to-do, do part of it, or leave it undone?",
             waiting=True,
             can_skip=True,
+            offer=outcome_offer("todo"),
         )
     if outcome == "completed" or note or decision.skip_details:
         return pending, None
@@ -109,6 +114,7 @@ def collect_todo_report(
         message="Want to add a note? You can also say ‘just log it’.",
         waiting=True,
         can_skip=True,
+        offer=report_details_offer(),
     )
 
 
@@ -160,4 +166,5 @@ def save_report(action, service, pending, attempt_day, name: str) -> ReportResul
         )
         attempt_id = draft.id if draft else uuid4()
         saved = service.save_attempt(action.id, attempt_id, request, summarize=False)
-    return WaveReply(message=f"Logged {name}.", changed=True), "wave_saved", saved
+    reply = WaveReply(message=f"Logged {name}.", changed=True, receipt=attempt_receipt(saved, name))
+    return reply, "wave_saved", saved

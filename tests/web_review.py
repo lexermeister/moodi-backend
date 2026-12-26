@@ -17,12 +17,32 @@ from app.main import create_app
 from tests.test_private import app_for
 from tests.test_session_insights import FakeOpenAIClient
 from tests.therapist_review_fixture import fictional_review_provider
+from tests.wave_chat_fixture import SEED_PATH, seed_workspace, wave_provider
+
+
+def source_newer_than(dist: Path):
+    """The latest app file changed since this web build, or None. The app is the folder above."""
+    built = (dist / "index.html").stat().st_mtime
+    app = dist.parent
+    files = [app / "package.json", app / "app.json"]
+    for folder in ("src", "assets"):
+        files += (app / folder).rglob("*")
+    newer = [path for path in files if path.is_file() and path.stat().st_mtime > built]
+    return max(newer, key=lambda path: path.stat().st_mtime, default=None)
 
 
 def make_review_site(
-    root: Path, dist: Path, port: int, *, therapist_review: bool = False, agent: bool = False
+    root: Path,
+    dist: Path,
+    port: int,
+    *,
+    therapist_review: bool = False,
+    agent: bool = False,
+    wave_chat: bool = False,
 ):
-    if agent:
+    if wave_chat:
+        provider = wave_provider()
+    elif agent:
         from tests.test_agent import PlannerFixture, mock_check_in_models
         from tests.test_wave_agent import answer, mock_wave
 
@@ -90,6 +110,9 @@ def make_review_site(
             recordings_dir=root / "demo",
             therapist_review_demo_enabled=therapist_review,
             agent_inspector_enabled=agent,
+            wave_agent_enabled=wave_chat,
+            mood_reminders_enabled=wave_chat,
+            contextual_reminders_enabled=wave_chat,
             openai_api_key="fictional",
         ),
         provider,
@@ -107,6 +130,8 @@ def make_review_site(
     async def dispatch(scope, receive, send):
         if scope["type"] == "lifespan":
             return await server(scope, receive, send)
+        if wave_chat and scope["path"] == SEED_PATH:
+            return await seed_workspace(demo, scope, receive, send)
         target = private if scope["path"].startswith("/private-api/") else demo
         await target(scope, receive, send)
         if (
@@ -121,13 +146,27 @@ def make_review_site(
 
 
 async def exercise(dist: Path):
+    if changed := source_newer_than(dist):
+        # An old build fails checks for things the app already does, and passes others by luck.
+        print(
+            f"This web build is older than {changed.relative_to(dist.parent)}."
+            " Build it again, then repeat the check.",
+            file=sys.stderr,
+        )
+        return 1
     with TemporaryDirectory(prefix="moodi-fictional-") as directory, socket.socket() as sock:
         sock.bind(("127.0.0.1", int(os.environ.get("MOODI_REVIEW_PORT", "0"))))
         port = sock.getsockname()[1]
         therapist_review = os.environ.get("MOODI_REVIEW_THERAPIST") == "1"
         agent = os.environ.get("MOODI_REVIEW_AGENT") == "1"
+        wave_chat = os.environ.get("MOODI_REVIEW_WAVE") == "1"
         site = make_review_site(
-            Path(directory), dist, port, therapist_review=therapist_review, agent=agent
+            Path(directory),
+            dist,
+            port,
+            therapist_review=therapist_review,
+            agent=agent,
+            wave_chat=wave_chat,
         )
         server = uvicorn.Server(uvicorn.Config(site, access_log=False))
         task = asyncio.create_task(server.serve(sockets=[sock]))
@@ -143,6 +182,8 @@ async def exercise(dist: Path):
             script = "check_therapist_review.cjs" if therapist_review else "check_private_web.cjs"
             if agent:
                 script = "check_agent.cjs"
+            if wave_chat:
+                script = "check_wave_chat.cjs"
             runner = dist.parent / "scripts" / script
             process = await asyncio.create_subprocess_exec("node", str(runner), str(port))
             return await process.wait()

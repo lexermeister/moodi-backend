@@ -293,7 +293,12 @@ def test_wave_schedules_a_clear_todo_reminder(guest, monkeypatch):  # noqa: F811
         client, f"/api/demo/agent/wave/{uuid4()}", "Remind me to send the form tomorrow at 2pm"
     )
     assert result["changed"] and not result["waiting"]
-    assert actions.load_todo(todo.id).reminder.time == "14:00"
+    saved = actions.load_todo(todo.id).reminder
+    assert saved.time == "14:00"
+    receipt = result["receipt"]
+    assert receipt["kind"] == "reminder" and receipt["action_id"] == str(todo.id)
+    assert receipt["title"] == "Send the form" and receipt["time"] == saved.time
+    assert receipt["entry_id"] is None and receipt["outcome"] is None
 
 
 def test_wave_no_match_can_keep_talking_without_logging(guest):  # noqa: F811
