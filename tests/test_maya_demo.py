@@ -3,6 +3,7 @@
 import sqlite3
 from contextlib import closing
 from datetime import UTC, date, datetime, timedelta
+from threading import Thread
 from time import time
 from types import SimpleNamespace
 from uuid import uuid4
@@ -81,6 +82,10 @@ def visitor(app):
 
 def services_of(site, workspace):
     return site.app.state.workspace_registry.services[workspace]
+
+
+def maya_workspace(site):
+    return site.first.headers["X-Moodi-Workspace"]
 
 
 def load_maya(client, zone=ZONE):
@@ -364,7 +369,7 @@ def test_a_reminder_the_service_skips_is_reported_honestly(site):
 # The week
 
 
-def log_today(client, actions, score=5, note="Lunch outside helped"):
+def log_today(client, actions, score=5, note="Lunch outside helped", **extra):
     """The one check-in that the presenter really makes."""
     base = f"/api/actions/{actions['record_mood']['id']}/entries"
     entry = read(client.post(f"{base}/today", json={"time_zone": ZONE, "adaptive": True}))
@@ -374,6 +379,7 @@ def log_today(client, actions, score=5, note="Lunch outside helped"):
         "scale_id": scale,
         "context": note,
         "current_step": "review",
+        **extra,
     }
     return read(
         client.post(
@@ -554,15 +560,68 @@ def test_the_controls_need_the_workspace_and_its_own_page(site):
 
 def test_a_workspace_with_the_visitors_own_recording_has_no_controls(site):
     started(site.first)
-    read(
-        site.first.post("/api/recordings", files={"file": ("own.wav", b"fictional", "audio/wav")}),
-        201,
-    )
+    read(upload(site.first), 201)
     state = read(site.first.get(CYCLE))
     assert state["stage"] == "own_recording" and state["next_reminder"] is None
     refused = site.first.post(f"{CYCLE}/simulate")
     assert refused.status_code == 409 and "sample sessions" in refused.json()["detail"]
     assert read(site.first.get(CYCLE))["simulated_ids"] == []
+
+
+def upload(client):
+    return client.post("/api/recordings", files={"file": ("own.wav", b"fictional", "audio/wav")})
+
+
+@pytest.mark.parametrize("move", ["advance", "simulate"])
+def test_a_visitors_own_recording_never_meets_demo_time(site, move):
+    maya, _ = started(site.first)
+    if move == "advance":
+        advance(site.first)
+    else:
+        read(site.first.post(f"{CYCLE}/simulate"))
+    before = read(site.first.get(CYCLE))
+    files = {path.name for path in services_of(site, maya_workspace(site)).directory.iterdir()}
+
+    refused = upload(site.first)
+    assert refused.status_code == 409 and "Start over" in refused.json()["detail"]
+    assert read(site.first.get(CYCLE)) == before, "The demo itself carries on"
+    after = {path.name for path in services_of(site, maya_workspace(site)).directory.iterdir()}
+    assert after == files, "Nothing of the recording was kept"
+
+    # Another sample is fictional, so demo time is right for it.
+    read(site.first.post("/api/demo/transcripts", json={"case": "social-anxiety"}), 201)
+
+    # A clean workspace is on real time and takes it. From then on, time stays real there.
+    assert site.first.delete("/api/demo/data").status_code == 204
+    site.first.headers.pop("X-Moodi-Workspace", None)
+    started(site.first)
+    read(upload(site.first), 201)
+    for path in ("advance", "simulate"):
+        body = {"expected": START.isoformat()} if path == "advance" else None
+        assert site.first.post(f"{CYCLE}/{path}", json=body).status_code == 409
+    assert read(site.first.get(CYCLE))["offset_seconds"] == 0
+
+
+def test_a_recording_that_was_deleted_still_keeps_time_real(site):
+    started(site.first)
+    own = read(upload(site.first), 201)
+    assert site.first.delete(f"/api/recordings/{own['id']}").status_code == 204
+    assert read(site.first.get(CYCLE))["stage"] == "own_recording"
+
+
+def test_time_cannot_move_while_a_visitors_recording_is_being_saved(site):
+    started(site.first)
+    cycle = services_of(site, maya_workspace(site)).demo_cycle
+    moved = []
+    with cycle.own_recording():
+        thread = Thread(target=lambda: moved.append(site.first.post(f"{CYCLE}/simulate")))
+        thread.start()
+        thread.join(0.3)
+        assert thread.is_alive() and cycle.clock.offset == timedelta()
+        # The upload finishes here, before the control is let through.
+        (cycle.directory / f"{uuid4()}.wav").write_bytes(b"fictional")
+    thread.join(5)
+    assert moved[0].status_code == 409 and cycle.clock.offset == timedelta()
 
 
 def test_private_and_standalone_services_have_no_demo_controls(tmp_path):
@@ -667,7 +726,8 @@ def open_report(site, url):
 def test_the_therapist_opens_the_same_report_and_can_change_nothing(site):
     maya, _, report = finished(site, site.first)
     link = f"{CYCLE}/report-link"
-    assert read(site.first.get(link)) is None
+    state = lambda: read(site.first.get(link, params=link_request(maya, report)))  # noqa: E731
+    assert state() == {"shareable": True, "link": None}
     made = read(site.first.post(link, json=link_request(maya, report)), 201)
     assert 0 < made["expires_at"] - time() <= 86400
     shared = read(open_report(site, made["url"]))
@@ -689,7 +749,7 @@ def test_the_therapist_opens_the_same_report_and_can_change_nothing(site):
 
     again = read(site.first.post(link, json=link_request(maya, report)), 201)
     assert open_report(site, made["url"]).status_code == 404
-    assert read(site.first.get(link))["link_id"] == again["link_id"]
+    assert state()["link"]["link_id"] == again["link_id"]
     assert site.first.delete(f"{link}/{again['link_id']}").status_code == 204
     assert open_report(site, again["url"]).status_code == 404
 
@@ -703,7 +763,7 @@ def test_a_report_link_ends_with_time_or_the_workspace(site, tmp_path):
         assert token not in str(db.execute("SELECT * FROM demo_report_links").fetchall())
         db.execute("UPDATE demo_report_links SET expires_at = ?", (int(time()) - 1,))
     assert open_report(site, made["url"]).status_code == 404
-    assert read(site.first.get(link)) is None
+    assert read(site.first.get(link, params=link_request(maya, report)))["link"] is None
     made = read(site.first.post(link, json=link_request(maya, report)), 201)
     assert site.first.delete("/api/demo/data").status_code == 204
     assert open_report(site, made["url"]).status_code == 404

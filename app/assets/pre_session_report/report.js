@@ -240,7 +240,7 @@ function render(data) {
     sections.push(note);
   }
   if (data.simulated) {
-    context.textContent = 'Fictional demo report. Moodi’s demo controls simulated most of these records. “You” refers to the patient.';
+    context.textContent = 'Fictional demo report. The week behind it is scripted, not a real patient’s. “You” refers to the patient.';
   }
   report.replaceChildren(...sections);
   for (const item of [period, context, report]) item.hidden = false;

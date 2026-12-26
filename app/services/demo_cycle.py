@@ -142,6 +142,19 @@ class DemoCycle:
         ]
 
     @contextmanager
+    def own_recording(self) -> Iterator[None]:
+        """Take in a guest's own session only on real time, and keep time still meanwhile.
+
+        Once one is saved the controls stop for good, so a real recording never meets demo time.
+        """
+        with self.lock:
+            if self.clock.offset:
+                raise DemoCycleBlocked(
+                    "This workspace is on demo time. Start over to record your own session."
+                )
+            yield
+
+    @contextmanager
     def _approved(self) -> Iterator[DemoCycleRecord]:
         with self.lock:
             record = self._load()

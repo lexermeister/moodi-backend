@@ -24,6 +24,7 @@ from app.schemas.session_insights import (
     TodoWordingResult,
 )
 from app.services.demo_transcripts import maya_todo_day
+from app.services.demo_week import is_scripted_mood
 from app.services.session_insights import _default_mood_configuration
 from tests.test_agent import PlannerFixture, mock_check_in_models
 from tests.test_wave_agent import answer, mock_wave
@@ -234,10 +235,19 @@ def brief(data: dict) -> GeneratedPreSessionBrief:
             }
         )
     if ids.get("check_in"):
+        # A real model may repeat what someone wrote, so this one does.
+        own = [
+            f"You wrote “{item['context']}”."
+            for item in data["evidence"]
+            if item["kind"] == "check_in"
+            and item.get("context")
+            and not is_scripted_mood(item["mood_value"], item["context"])
+        ]
+        varied = "Your days varied. You noticed more okay days than you would have guessed."
         sections += [
             {
                 "key": "mood",
-                "text": "Your days varied. You noticed more okay days than you would have guessed.",
+                "text": " ".join([*own, varied]),
                 "bullets": [],
                 "evidence_ids": ids["check_in"],
             },
@@ -282,12 +292,13 @@ def choose(facts: dict):
         return answer("read_wave_actions")
     names = [item["label"].casefold() for item in facts["observations"]["actions"]]
     mood = next((index for index, name in enumerate(names) if "mood" in name), None)
-    if mood is not None and "five" in facts["message"].casefold():
+    score, _, note = facts["message"].partition(". ")
+    if mood is not None and "five" in score.casefold():
         return answer(
             "log_wave_mood",
             matches=[mood],
             mood_value=5,
-            mood_context="Lunch outside helped",
+            mood_context=note.removesuffix(".") or None,
             day_offset=0,
         )
     return answer("reply_wave", question="Thanks for telling me. I’m here to listen.")

@@ -56,6 +56,29 @@ PRACTICE_DAYS = (
 )
 
 
+# The presenter's one check-in, as docs/maya-demo.md tells them to type it. Wave keeps their words,
+# so the note is either the whole line or the part that explains the score.
+_PRESENTER_SCORE = 5
+_PRESENTER_NOTES = {"lunch outside helped", "about a five. lunch outside helped"}
+_SCRIPTED_DAYS = {
+    _TODO_DAY,
+    _LAST_DAY,
+    *_BREATHING_WORKDAYS,
+    *_BREATHING_WEEKENDS,
+    *_WORKDAYS,
+    *_WEEKENDS,
+}
+
+
+def is_scripted_mood(score: object, note: object) -> bool:
+    """Whether this whole check-in was written for the demo. Nothing else is close enough."""
+    if not isinstance(score, int) or not isinstance(note, str):
+        return False
+    if score == _PRESENTER_SCORE and note.removesuffix(".").lower() in _PRESENTER_NOTES:
+        return True
+    return MoodDay(score, note) in _SCRIPTED_DAYS
+
+
 def mood_days(
     days: Iterable[date], breathing_days: Collection[date], todo_day: date | None
 ) -> dict[date, MoodDay]:

@@ -1,8 +1,9 @@
 """Demo controls for the fictional week. Only the guest workspace service includes these routes."""
 
+from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 
 from app.api.pre_session_shares import report_errors
 from app.api.workspace_sessions import workspace_services
@@ -13,11 +14,12 @@ from app.schemas.demo_cycle import (
     DemoCycleState,
     ReportLink,
     ReportLinkRequest,
-    ReportLinkStatus,
+    ReportLinkState,
 )
 from app.services.actions import ActionError
 from app.services.demo_cycle import DemoCycle, DemoCycleBlocked
 from app.services.practice_attempts import PracticeAttemptError
+from app.services.pre_session_shares import UnverifiedSampleText
 
 router = APIRouter(prefix="/demo/cycle", tags=["demo"], include_in_schema=False)
 report_router = APIRouter(prefix="/demo/cycle/report-link", include_in_schema=False)
@@ -56,16 +58,28 @@ def simulate_week(request: Request) -> DemoCycleState:
 
 
 @report_router.get("")
-def report_link(request: Request) -> ReportLinkStatus | None:
-    return request.app.state.demo_report_links.status(request.state.workspace_id)
+def report_link(
+    payload: Annotated[ReportLinkRequest, Query()], request: Request
+) -> ReportLinkState:
+    links = request.app.state.demo_report_links
+    with report_errors():
+        shareable = links.shareable(workspace_services(request), payload)
+    return ReportLinkState(shareable=shareable, link=links.status(request.state.workspace_id))
 
 
 @report_router.post("", status_code=201)
 def create_report_link(payload: ReportLinkRequest, request: Request) -> ReportLink:
     with report_errors():
-        link, token = request.app.state.demo_report_links.create(
-            workspace_services(request), request.state.workspace_id, payload
-        )
+        try:
+            link, token = request.app.state.demo_report_links.create(
+                workspace_services(request), request.state.workspace_id, payload
+            )
+        except UnverifiedSampleText as error:
+            raise HTTPException(
+                409,
+                "This report uses something you entered or changed, so it stays in Moodi. "
+                "You can share the fictional sample instead.",
+            ) from error
     origin = str(request.app.state.settings.workspace_origin).rstrip("/")
     return ReportLink(**link.model_dump(), url=f"{origin}/pre-session-report#{token}")
 

@@ -58,5 +58,11 @@ class ReportLinkStatus(StrictModel):
     expires_at: int
 
 
+class ReportLinkState(StrictModel):
+    # Only a report made from nothing but the demo's script can have a public link.
+    shareable: bool
+    link: ReportLinkStatus | None
+
+
 class ReportLink(ReportLinkStatus):
     url: str
