@@ -50,6 +50,11 @@ REASONS = {
 
 # The planner's side of the conversation in the natural flow. "on" is a word in the action's name.
 CONVERSATION = {
+    # A live model read the plan twice for these two and never said what they were.
+    "i just wanted to tell someone i got through the team meeting without freezing.": {
+        "choice": "read_wave_actions"
+    },
+    "i felt proud on the way home.": {"choice": "read_wave_actions"},
     "i just wanted to tell someone i got through the team meeting.": {
         "choice": "offer_wave_note",
         "question": "I’m glad you told me.",
@@ -198,6 +203,9 @@ def wave_provider():
                 outcome="completed",
                 report={"notes": learned},
             )
+        if "lobby" in text and "lobby" in json.dumps(facts["history"]).casefold():
+            # A live model took the same report after a no for something they only wanted to say.
+            return answer("reply_wave", question="Thanks for sharing.")
         if "lobby" in text:
             index = next(i for i, name in enumerate(names) if "walk" in name)
             return answer(

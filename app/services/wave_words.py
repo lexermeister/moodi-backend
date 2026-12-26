@@ -29,7 +29,8 @@ _SHARING = re.compile(
     r"\bjust (?:sharing|venting)\b|\b(?:just|only) (?:want|wanted|need|needed) to "
     r"(?:vent\b|tell (?:someone|somebody|anyone|you)\b|"
     r"talk (?:about\b|to (?:someone|somebody|you)\b)|"
-    r"get (?:it|this|that) (?:out|off)\b|share(?: (?:it|this|that))?(?: with you\b|[\s.,;!]*$))",
+    r"get (?:it|this|that) (?:out|off)\b|"
+    r"share(?: (?:it|this|that))?(?: with you\b|\s*(?:[.,;!]|$)))",
     re.IGNORECASE,
 )
 _NEGATED = re.compile(r"\b(?:not|never|no need|without|\w+n't)\b", re.IGNORECASE)
@@ -40,6 +41,41 @@ _ASK_TO_LOG = re.compile(
     re.IGNORECASE,
 )
 _POLITE_ASK = re.compile(r"(?:please |and )?(?:can|could|would|will) you\b", re.IGNORECASE)
+_LEAD = r"^(?:(?:ok|okay|yes|well|so|just|then|now|also|actually|please)\s+)*"
+_ASKING = r"\b(?:please|let's|(?:can|could|would|will) you|you to)\s+(?:just |now |still |please )?"
+_WISH = r"\b(?:want|like|love|need)(?: you)? to\s+(?:just |still )?"
+_LOG = r"(?:log(?! (?:in|out|on|off)\b)|record|track|write down)\b"
+# A request to log one thing, and which. “I want to save my marriage” is not one.
+_LOG_WHAT = re.compile(
+    rf"(?:(?:{_LEAD}|{_ASKING})(?:{_LOG}|(?:save|put down)\b)|"
+    rf"{_WISH}(?:{_LOG}|(?:save|put down)(?= (?:it|this|that|them)\b)))(?P<what>.*)",
+    re.IGNORECASE,
+)
+_THAT_ONE = re.compile(
+    r"\s*(?:(?:it|this|that|them)\b|(?:the|this|that|my) (?:report|draft)\b)?"
+    r"(?:\s*(?:after all|anyway|instead|now|then|please|for me|as it was|too|this time))*[\s?]*",
+    re.IGNORECASE,
+)
+# A request for anything else Moodi does. Someone who only shares can still ask for something.
+_ASK_FOR = re.compile(
+    rf"(?:{_LEAD}|{_ASKING})(?:open|show|list|find|start|change|move|update|edit|delete|remove|"
+    r"cancel|make|add|help|remind|remember|note|keep)\b(?!-|\s+(?:is|was|has|went)\b)|"
+    r"\breminders?\b",
+    re.IGNORECASE,
+)
+_CHANGED_MIND = re.compile(r"i(?:'ve| have)? changed my mind", re.IGNORECASE)
+_AMOUNT = re.compile(
+    r"\d|\b(?:min(?:ute)?s?|hours?|half|zero|one|two|three|four|five|six|seven|eight|nine|ten)\b",
+    re.IGNORECASE,
+)
+# Words that make no difference when someone says the same thing again.
+_FILLER = frozenset(
+    re.findall(
+        r"\w+",
+        "a again actually also an and but hey hi just my oh ok okay please so that the then this "
+        "um well yes",
+    )
+)
 # This one answers without the planner, so it allows no word that could say anything else. “I can't
 # say I want to live” has to be read, not taken for a refusal.
 _SMALL = (
@@ -183,14 +219,75 @@ def just_sharing(message: str) -> bool:
     return said or any(_REFUSAL.fullmatch(part) for part in _clauses(message))
 
 
-def asks_to_log(message: str) -> bool:
-    """A plain request to log this. A question about logging, or a no, is not one."""
-    for clause in _clauses(message):
-        if _NEGATED.search(clause) or (clause.endswith("?") and not _POLITE_ASK.match(clause)):
-            continue
-        if _ASK_TO_LOG.search(clause):
+def only_sharing(said: list[str]) -> bool:
+    """They said that they only want to tell someone, and have not asked to log anything since."""
+    for message in reversed(said):
+        if asked_to_log(message) is not None:
+            return False
+        # “Don't save it” by itself is about one draft.
+        if _SHARING.search(_plain(message)) or (just_sharing(message) and not refuses(message)):
             return True
     return False
+
+
+def _requests(message: str) -> list[str]:
+    """The parts that may ask for something: not a no, and a question only if it is a polite one."""
+    return [
+        clause
+        for clause in _clauses(message)
+        if not _NEGATED.search(clause)
+        and (not clause.endswith("?") or _POLITE_ASK.match(clause) is not None)
+    ]
+
+
+def asks_to_log(message: str) -> bool:
+    """A plain request to log this. A question about logging, or a no, is not one."""
+    return any(_ASK_TO_LOG.search(clause) for clause in _requests(message))
+
+
+def asked_to_log(message: str) -> str | None:
+    """What a request to log something names, in their words. It is empty for “log it after all”."""
+    for clause in _requests(message):
+        if found := _LOG_WHAT.search(clause):
+            return "" if _THAT_ONE.fullmatch(found["what"]) else found["what"].strip()
+    return None
+
+
+def only_asks_to_log(message: str) -> bool:
+    """The request is all there is, so nothing in it changes what would be logged."""
+    return asked_to_log(message) is not None and all(
+        asked_to_log(part) is not None or _POLITE.fullmatch(part) or _CHANGED_MIND.fullmatch(part)
+        for part in _clauses(message)
+    )
+
+
+def asks_for_something(message: str) -> bool:
+    """A request for something Moodi does, so not only something they tell."""
+    return asked_to_log(message) is not None or any(
+        _ASK_FOR.search(clause) for clause in _requests(message)
+    )
+
+
+def _spoken(text: str) -> list[str]:
+    words = re.findall(r"\w+(?:'\w+)?", _plain(text).casefold())
+    return [word for word in words if word not in _FILLER]
+
+
+def says_again(message: str, earlier: str) -> bool:
+    """Everything in it was already said in that earlier message, in the same words.
+
+    Another number, a “didn't” or any new word makes it something else. The planner reads that.
+    """
+    parts, known = (
+        [words for part in re.split(r"[.!?;\n]+", text) if (words := _spoken(part))]
+        for text in (message, earlier)
+    )
+    same = _spoken(message) == _spoken(earlier)
+    return bool(parts) and (same or all(part in known for part in parts))
+
+
+def has_amount(message: str) -> bool:
+    return _AMOUNT.search(message) is not None
 
 
 def will_not_rate(message: str) -> bool:

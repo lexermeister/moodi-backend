@@ -40,6 +40,7 @@ from app.schemas.wave import (
     WaveRecall,
     WaveReminderRef,
     WaveReply,
+    WaveReportDetails,
     WaveTranscriptMessage,
     WaveTurn,
 )
@@ -87,6 +88,7 @@ from app.services.wave_response import (
     CANNOT_ANSWER,
     LEFT_OUT,
     LEFT_UNLOGGED,
+    MEDICATION,
     NOTE_QUESTION,
     NOTHING_SAVED,
     OPEN_DRAFT,
@@ -124,17 +126,24 @@ from app.services.wave_ui import (
     with_practice_start,
 )
 from app.services.wave_words import (
+    NEUTRAL,
     acknowledgment,
+    asked_to_log,
     asks,
+    asks_for_something,
     asks_if_saved,
     asks_to_log,
     claims_a_write,
     corrects_action,
+    has_amount,
     is_question,
     just_sharing,
     names_a_day,
+    only_asks_to_log,
+    only_sharing,
     refuses,
     refuses_everything,
+    says_again,
     will_not_rate,
 )
 
@@ -191,12 +200,27 @@ ACKNOWLEDGED = {
     "continue_wave_report",
     "continue_wave_note",
 }
+# What the planner may do with something they tell, which asks, drafts or offers.
+OFFERING = {"clarify_wave", "complete_wave_action", "log_wave_mood", "offer_wave_note"}
+SHOWING = {"show_wave_actions", "open_wave_action"}
+# “Log the walk after all” names only the walk.
+AFTER_ALL = {"after", "anyway", "instead", "report", "draft"}
 WAVE_IDLE_TIMEOUT = timedelta(minutes=5)
 type Pending = PendingWaveMood | PendingWaveReport | PendingWaveNote
 
 
 class WaveChatArchivedError(Exception):
     """The conversation passed its inactivity cutoff and cannot accept more messages."""
+
+
+def has_rating(decision: WaveDecision) -> bool:
+    values = (
+        decision.mood_value,
+        decision.energy_value,
+        decision.sleep_quality_value,
+        decision.motivation_value,
+    )
+    return any(value is not None for value in values)
 
 
 class WaveTurnHandledError(ValueError):
@@ -258,6 +282,8 @@ class WaveAgent:
         self.opening: list[str] = []
         self.set_aside: list[Pending] = []
         self.left: str | None = None
+        # What they turned down before and now tell or ask for again.
+        self.again: PendingWaveReport | None = None
         # Support was the last thing said, so nothing unsaved is brought up right after it.
         self.after_support = False
 
@@ -517,10 +543,11 @@ class WaveAgent:
         return "continue_wave_report" if run.wave_report else None
 
     def leave_unlogged(self, run: StoredRun, *, everything: bool = False) -> WaveReply:
-        note = run.wave_note
-        if run.wave_report is None:
+        note, report = run.wave_note, run.wave_report
+        if report is None:
             # A no to a note or a check-in means they would rather just talk.
             run.wave_note_declined = True
+        run.wave_refused = report if report and self.has_content(report) else None
         if everything:
             run.wave_waiting = []
         self.close(run)
@@ -573,12 +600,161 @@ class WaveAgent:
         if held:
             run.wave_waiting.remove(held)
             self.open_only(run, held)
+        elif again := self.turned_down(run, action_id):
+            self.open_only(run, again)
         elif run.wave_report and corrects_action(self.message):
             # They corrected which action they meant. The first one was never saved.
             self.left = self.title_of(run.wave_report)
             run.wave_report = None
         elif run.wave_report:
             self.open_only(run)
+
+    def turned_down(self, run: StoredRun, action_id: UUID) -> PendingWaveReport | None:
+        """The report they refused, if they want it after all and the plan is still the same."""
+        refused = self.again
+        if refused is None and not self.request.choice and asked_to_log(self.message) is not None:
+            refused = run.wave_refused
+        revision = next((item.revision for item in self.inventory if item.id == action_id), None)
+        same = refused and (refused.action_id, refused.action_revision) == (action_id, revision)
+        return refused if same else None
+
+    def told_again(self, run: StoredRun, decision: WaveDecision) -> WaveDecision | None:
+        """They ask for the report they refused, or tell it again, and the planner missed that.
+
+        Their own words settle it. It opens as a new draft, with the checks of any other report.
+        """
+        refused, message = run.wave_refused, self.message
+        if (
+            refused is None
+            or self.request.choice
+            or self.editing
+            or decision.choice in READS
+            or decision.reply_kind in SUPPORT_MESSAGES
+            or mentions_self_harm(message)
+        ):
+            return None
+        wanted = asked_to_log(message)
+        if wanted is not None:
+            just_now = run.wave_question.startswith(LEFT_UNLOGGED) and not self.open_operation(run)
+            if not (self.names(refused, wanted, only=True) if wanted else just_now):
+                return None
+            self.again = refused
+        elif self.no_report(decision) and not (asks(message) or just_sharing(message)):
+            self.again = self.same_report(run, refused)
+        if self.again is None:
+            return None
+        if "actions" not in self.observations:
+            self.read_plan(run)
+        self.picked_action = refused.action_id
+        if decision.choice == "complete_wave_action" and not only_asks_to_log(message):
+            # What it read in this message, such as another duration, still counts.
+            return decision
+        return WaveDecision(choice="complete_wave_action")
+
+    @staticmethod
+    def no_report(decision: WaveDecision) -> bool:
+        """The planner heard no report here, and no rating or request that would be lost."""
+        return (
+            decision.choice in {"reply_wave", "clarify_wave"}
+            or (decision.choice == "offer_wave_note" and not decision.note_requested)
+            or (decision.choice == "log_wave_mood" and not has_rating(decision))
+        )
+
+    def same_report(self, run: StoredRun, refused: PendingWaveReport) -> PendingWaveReport | None:
+        """The refused report with what they say about it now, if this is the same one again."""
+        message, said = self.message, run.wave_said[:-1]
+        first = next((at for at, text in enumerate(said) if says_again(message, text)), None)
+        if first is None or only_sharing(said[first + 1 :]):
+            return None
+        # What they leave out this time stays out.
+        details = {
+            field: value
+            for field, value in refused.details.model_dump(exclude_none=True).items()
+            if (own_words(value, [message]) if isinstance(value, str) else has_amount(message))
+        }
+        # “That was a mess” can be said twice too. It has to be about the report.
+        quoted = any(isinstance(value, str) for value in details.values())
+        if not (quoted or self.names(refused, message)):
+            return None
+        details = WaveReportDetails(**details)
+        return refused.model_copy(update={"details": details, "asked_details": False})
+
+    def names(self, report: PendingWaveReport, words: str, *, only: bool = False) -> bool:
+        """Whether these words name what the report is about, and with `only` nothing else."""
+        try:
+            action = self.actions.load_action(report.action_id)
+        except ActionError:
+            return False
+        known = set(stems([label(action), report.activity or "", KINDS[action.type]]))
+        found = set(stems([words])) - AFTER_ALL
+        return bool(found) and found <= known if only else bool(found & known)
+
+    def read_plan(self, run: StoredRun) -> None:
+        turn = run.snapshot.events[-1].turn + 1
+        call = run.event(
+            "tool_call",
+            turn,
+            choice="read_wave_actions",
+            state="running",
+            based_on=run.snapshot.events[-1].id,
+        )
+        started = monotonic()
+        self.read()
+        call.state = "succeeded"
+        call.elapsed_ms = round((monotonic() - started) * 1000)
+        run.event(
+            "observation",
+            turn,
+            outcome="wave_actions_found",
+            based_on=call.id,
+            count=len(self.inventory),
+        )
+
+    def only_telling(self, run: StoredRun, decision: WaveDecision, repeated: bool) -> bool:
+        """They only want to be heard, so nothing in the plan is asked about, drafted or offered."""
+        message, choice = self.message, decision.choice
+        if self.request.choice or asks_for_something(message):
+            return False
+        if just_sharing(message):
+            offers = choice in OFFERING or (choice in SHOWING and not asks(message))
+            return offers and not self.about_open_draft(run, decision)
+        if asks(message) or self.open_operation(run):
+            return False
+        if only_sharing([item.text for item in run.wave_transcript or [] if item.role == "user"]):
+            # A report the planner is sure of, or a rating, can still be drafted.
+            return choice == "clarify_wave" or (
+                choice == "log_wave_mood" and not has_rating(decision)
+            )
+        # After a no to an offer, a word from the plan can still mean a report.
+        return repeated and run.wave_note_declined and not self.mentions_plan(message)
+
+    def about_open_draft(self, run: StoredRun, decision: WaveDecision) -> bool:
+        """Whether this could change what is open. Otherwise the draft stays as it is."""
+        if self.open_operation(run) is None:
+            return False
+        if self.editing or run.wave_question == ADD or decision.clarify_about == "open_draft":
+            return True
+        if decision.choice == "complete_wave_action" and run.wave_report:
+            reported = {item.id for item in self.matches(decision.matches, decision.choice)}
+            return run.wave_report.action_id in reported
+        return decision.choice in {"log_wave_mood", "offer_wave_note"}
+
+    def mentions_plan(self, message: str) -> bool:
+        names = [label(item) for item in self.inventory if not isinstance(item, MoodAction)]
+        return bool(set(stems(names)) & set(stems([message])))
+
+    def just_heard(self, run: StoredRun, decision: WaveDecision, repeated: bool) -> WaveDecision:
+        """An answer to someone who only wants to tell something, in one of the app's sentences."""
+        if decision.choice == "clarify_wave" and MEDICATION.search(self.message):
+            # The planner did not say what this is, so the safe answer comes first.
+            return WaveDecision(choice="reply_wave", reply_kind="medication_change")
+        if asks(self.message):
+            return WaveDecision(choice="reply_wave")
+        text = None if repeated else decision.question
+        if acknowledgment(text, run.wave_said) is None:
+            last = run.wave_question
+            text = next(sentence for sentence in NEUTRAL if not last.startswith(sentence))
+        return WaveDecision(choice="reply_wave", question=text)
 
     def ask_for_words(self, run: StoredRun, question: str, compose: str | None = None) -> WaveReply:
         """Keep the draft open and wait for the person to say what should be different."""
@@ -736,7 +912,8 @@ class WaveAgent:
             allowed.add(operation)
         chosen = choice_decision(self.offer, picked) if picked and self.offer else None
         if self.offer and self.offer.kind == "confirm" and typed:
-            answer = picked.id if picked else read_answer(message, run.wave_question)
+            kind = "mood" if run.wave_mood else "note" if run.wave_note else "report"
+            answer = picked.id if picked else read_answer(message, run.wave_question, kind)
             if answer and operation is None:
                 return self.choice_closed(run)
             question = run.wave_question
@@ -745,7 +922,7 @@ class WaveAgent:
                 # be to the draft itself, so that question comes first.
                 if DECLINE.fullmatch(message):
                     return self.leave_unlogged(run)
-                if answer is None and read_answer(message, LOOKS_RIGHT) == "save":
+                if answer is None and read_answer(message, LOOKS_RIGHT, kind) == "save":
                     answer = "done"
             if answer == "edit" and run.wave_note:
                 return self.ask_for_words(run, EDIT_NOTE, compose=run.wave_note.text)
@@ -777,6 +954,7 @@ class WaveAgent:
         editing_note = bool(run.wave_note) and self.editing
         # A failed turn puts these back, so the same tap still means the same thing.
         before = deepcopy((run.wave_mood, run.wave_report, run.wave_note, run.wave_waiting))
+        refused = run.wave_refused
         try:
             if self.request.reminder:
                 return self.start_reminder(run, self.request.reminder)
@@ -885,6 +1063,13 @@ class WaveAgent:
                     # This turn has just read that. Another read, or another request, adds nothing.
                     repeated = decision.choice
                     decision = self.without_rereading(run, message)
+                if not (chosen or skip_details):
+                    if again := self.told_again(run, decision):
+                        decision, repeated = again, None
+                        allowed.add(again.choice)
+                    elif self.only_telling(run, decision, repeated is not None):
+                        decision = self.just_heard(run, decision, repeated is not None)
+                        repeated = None
                 choice = decision.choice
                 if choice not in allowed:
                     raise ValueError("Unavailable Wave operation")
@@ -976,6 +1161,8 @@ class WaveAgent:
                         count = len(self.inventory)
                     run.event("observation", turn, outcome=outcome, based_on=call.id, count=count)
                     self.runner._publish(run)
+                    if choice == "complete_wave_action" and run.wave_report:
+                        run.wave_refused = None
                     if reply is None and self.mood_to_save:
                         turn += 1
                         reply = self.finish_mood(run, turn, self.mood_to_save)
@@ -1082,6 +1269,7 @@ class WaveAgent:
             reason = "limit"
         # Keep the open choices, so trying the same tap again still refers to this question.
         run.wave_mood, run.wave_report, run.wave_note, run.wave_waiting = before
+        run.wave_refused = refused
         run.wave_recall = self.earlier
         reply = WaveReply(
             message="I couldn’t finish that. You can try again.",

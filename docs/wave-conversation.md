@@ -18,6 +18,11 @@ saved: only the person's own yes to a draft on the screen writes it.
   app writes the answer, with or without a question mark. See [Questions](#questions).
 - **Takes no for an answer.** After a no to a check-in or a note, or "I just wanted to tell someone",
   neither is offered again in that chat. They can still ask for one, and can still report an action.
+- **Hears someone out.** After "I just wanted to tell someone", Wave does not list the plan, draft a
+  report or offer anything for that message, whatever the planner chose. What they add later is heard
+  too, until they ask to log something. A report the planner is sure of still gets a draft then.
+- **Takes a report again after a no.** If they tell the same thing again, or say "log it after all",
+  they get a new draft. It needs its own yes, and the old buttons stay closed.
 - **Asks only for what is missing.** A score they gave earlier in the chat for today is used, and the
   draft shows it. A practice with one tension score asks only for the other one.
 - **Lets a correction replace what it corrects.** "4, not 5" changes the score that is 5. If two scores
@@ -55,12 +60,18 @@ Support for self-harm comes before every row.
   allow a word that could mean something else. "I can't say I want to live" is not a refusal to give a
   number. The instructions list the same sentences, and a test keeps the two together.
 - `WaveAgent.converse` chooses every reply in plain conversation. `wave_response.py` has the wording.
+- `WaveAgent.only_telling` and `WaveAgent.told_again` check the planner's choice in those two cases. They
+  add no model call. Support for self-harm and the reply about medication still come first.
+- `StoredRun.wave_refused` holds the last report they left unlogged, for as long as the chat lasts. The
+  planner does not see it. It opens again only for the same words in a report that names the action or
+  one of its details, or for a plain request to log it, and only if that action has not changed. A
+  bare "log it" counts right after the no.
 - `StoredRun.wave_waiting` holds what was set aside. Each item is checked against the plan again when it
   comes back. If the plan changed, it is left unsaved and Wave says so.
 - Support comes first. Nothing unsaved is brought up in a support reply or in the turn after it.
 
-No step adds a model call. An older backend ignores `wave_waiting`, so a rollback loses only drafts that
-were set aside. While Wave waits to hear which score to correct, the stored chat has one field that an
+No step adds a model call. An older backend ignores `wave_waiting` and `wave_refused`, so a rollback loses
+only drafts that were set aside or left unlogged. While Wave waits to hear which score to correct, the stored chat has one field that an
 older backend refuses.
 
 Release the app with or before the backend. An older app still works, but it shows a returning draft
@@ -73,16 +84,19 @@ save after every message. The planner is scripted, and in some of them it gets t
 `tests/test_wave_interruptions.py` covers replays, outages, distress and other workspaces.
 `tests/test_wave_grounding.py` has the planner make things up on every route, and checks that the reply
 is the same whatever it writes.
+`tests/test_wave_live_replays.py` replays two turns that a live planner got wrong, with the decisions it
+made, and then with other words and other decisions.
 
 ```bash
 uv run pytest tests/test_wave_conversations.py tests/test_wave_interruptions.py \
-  tests/test_wave_grounding.py tests/test_wave_words.py
+  tests/test_wave_grounding.py tests/test_wave_live_replays.py tests/test_wave_words.py
 ```
 
 Set `MOODI_WAVE_TRANSCRIPTS` to a folder to keep the conversations as JSON. To compare with another
 version, copy `wave_conversations.py` and `test_wave_conversations.py` into its `tests` folder.
 
-The `natural` flow of the browser check runs the same kind of conversation in the app.
+The `natural` flow of the browser check runs the same kind of conversation in the app. The planner there
+makes the two live mistakes as well: in `natural` for sharing, in `maya` for the walk told twice.
 
 ## Before and after
 
@@ -130,10 +144,13 @@ conversation uses more model calls than before.
 
 ## What this does not show
 
-- The planner's choices. They are scripted here, and no live model was asked. One that does not copy a
-  sentence exactly gets "Thanks for telling me." or "I hear you.", and one that names the wrong kind of
-  question gets the fixed reply. Both are safe but plainer. Run the [Wave benchmark](wave-benchmark.md)
-  before relying on it. It has few questions of this kind, so ask some by hand as well.
+- The planner's choices. They are scripted here, and no live model has been asked since the two live
+  mistakes were fixed. One that does not copy a sentence exactly gets "Thanks for telling me." or "I
+  hear you.", and one that names the wrong kind of question gets the fixed reply. Both are safe but
+  plainer. Run the [Wave benchmark](wave-benchmark.md) before relying on it. It has few questions of
+  this kind, so ask some by hand as well.
+- A refused report told again in other words. The instructions cover it, but the planner decides. The
+  same goes for a report that names no action and no detail, such as "I did it".
 - Every question without a question mark. The common ways to start one are recognised. For another, the
   planner's choice decides, and without one the reply is "I hear you.".
 - Other languages. The word rules are English. Anything they do not recognise goes to the planner.

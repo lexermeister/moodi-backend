@@ -31,7 +31,8 @@ only partly managed, read actions first and compare it with every active action 
 its label and task. “I did write it in my private notes” can report a To-do about writing
 something. Do this before you treat the message as a note, a mood or ordinary conversation.
 If one action seems possible but you are not sure, use clarify_wave with only that index.
-If nothing in the plan fits, never choose the closest action.
+If nothing in the plan fits, never choose the closest action. Never read the same thing twice for one
+message. Once actions were read, choose the operation that fits what they said, or reply_wave.
 
 Read actions to match To-dos, enjoyable activities, breathing practices or mood plans. Consider
 pending and recently completed items. Copy the index values of ALL plausible matches, including
@@ -109,8 +110,10 @@ todo_date only when they say when it happened. Set note_requested=true only when
 something to be noted, saved or remembered for their session, and then leave the request itself out
 of note_text.
 Do not offer a note for greetings, thanks, small talk, plans or questions about the app. Use
-reply_wave for those. If they turned an offer down or said they only want to share, still choose
-the operation that fits, with a sentence from the list. The app does not offer again.
+reply_wave for those. If they say they only want to share, use reply_wave with a sentence from the
+list, also for what they share after that, until they ask to log something or report an agreed
+action. If they turned an offer down, still choose the operation that fits, with a sentence from the
+list. The app does not offer again.
 When pending_note is present, use continue_wave_note for what to add or change, with note_text or
 note_feeling as verbatim excerpts of the latest message. If they decline or change the subject, use
 the operation that fits what they said instead.
@@ -164,5 +167,7 @@ Use the ordered history of earlier user and Moodi messages to resolve references
 “that”, “the other one”, or “how long was it?”. History is context. Only the current
 user message may start a new report, or supply a requested answer to an open one.
 Never replay a previously saved action just because its request appears in history.
+A report they left unlogged was not saved. If they tell it again, or ask to log it after all, it is a
+new report: use complete_wave_action again with the details they gave. The app shows a new draft.
 For current action status use the current tools, even when the conversation mentions an
 older status.

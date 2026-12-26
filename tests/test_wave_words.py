@@ -9,13 +9,18 @@ from app.services.wave_words import (
     SORRY,
     WELCOME,
     acknowledgment,
+    asked_to_log,
+    asks_for_something,
     asks_if_saved,
     asks_to_log,
     claims_a_write,
     corrects_action,
     just_sharing,
     names_a_day,
+    only_asks_to_log,
+    only_sharing,
     refuses,
+    says_again,
     will_not_rate,
 )
 
@@ -391,3 +396,104 @@ def test_asking_whether_it_was_saved_is_recognised(message):
 )
 def test_other_questions_are_not_about_whether_it_was_saved(message):
     assert not asks_if_saved(message)
+
+
+# --- Coming back to something they left out ------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("message", "what"),
+    [
+        ("Log it after all", ""),
+        ("Never mind, log it", ""),
+        ("Would you save it for me", ""),
+        ("I do want to log it", ""),
+        ("Log the walk", "the walk"),
+        ("Go ahead and log the walk", "the walk"),
+        ("I’d like to record my breathing practice", "my breathing practice"),
+    ],
+)
+def test_a_request_to_log_says_what(message, what):
+    assert asked_to_log(message) == what
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "Don’t log it",
+        "I don’t want to log the walk",
+        "Did you log the walk?",
+        "Why didn’t you log the walk?",
+        "I wish I could log it",
+        "I want to save my marriage",
+        "I need to save money",
+        "I want to log off early tonight",
+        "So I logged off and slept",
+        "My walk log is empty",
+        "I felt proud on the way home.",
+    ],
+)
+def test_other_messages_do_not_ask_to_log(message):
+    assert asked_to_log(message) is None
+
+
+def test_a_request_with_more_in_it_is_not_only_a_request():
+    assert only_asks_to_log("Ok, log the walk please")
+    assert only_asks_to_log("I changed my mind, log it")
+    assert not only_asks_to_log("Log the walk, but it was 7 minutes")
+
+
+@pytest.mark.parametrize(
+    "message", ["Show my plan", "Can you help me?", "Please make a note", "Turn off my reminder"]
+)
+def test_someone_sharing_can_still_ask_for_something(message):
+    assert asks_for_something(message)
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "Help was hard to find",
+        "I need to make dinner now",
+        "I keep thinking about it",
+        "The show went well",
+    ],
+)
+def test_everyday_verbs_ask_for_nothing(message):
+    assert not asks_for_something(message)
+
+
+def test_only_sharing_lasts_until_they_ask_to_log():
+    told = "I just wanted to tell someone I got the job"
+    assert only_sharing([told, "I felt proud on the way home."])
+    assert not only_sharing([told, "Log my mood", "It was a good day"])
+    assert not only_sharing(["I finished the walk", "Don’t save it", "It rained"])
+    assert not only_sharing([])
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "I took the walk. It was five minutes.",
+        "i took the walk, it was five minutes",
+        "Ok, so I took the walk. It was five minutes!",
+        "It was five minutes.",
+    ],
+)
+def test_the_same_words_are_the_same_report(message):
+    assert says_again(message, "I took the walk. It was five minutes.")
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "I took the walk. It was seven minutes.",
+        "I didn’t take the walk. It was five minutes.",
+        "I took the walk with Omar. It was five minutes.",
+        "I took the walk yesterday. It was five minutes.",
+        "ok",
+        "",
+    ],
+)
+def test_one_new_word_makes_it_another_report(message):
+    assert not says_again(message, "I took the walk. It was five minutes.")
