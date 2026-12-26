@@ -109,6 +109,8 @@ cp .env.example .env
 | `CONTEXTUAL_REMINDERS_ENABLED` | `false` | Adds a friendly line about why it matters to activity, practice, To-do and session reminders. AI writes it from the person's own reason, and a second AI request checks it. Neutral wording is shown when off. |
 | `MOOD_REMINDER_TEST_TOKEN` | none | Server-only bearer token for the optional standalone backend's Run reminder now endpoint. |
 | `OPENAI_INSIGHTS_REASONING_EFFORT` | `none` | Reasoning effort for session insights; `none` favors low latency. |
+| `OPENAI_WAVE_MODEL` | `OPENAI_INSIGHTS_MODEL` | Model that plans Wave chat replies. Session summaries do not use it. |
+| `OPENAI_WAVE_REASONING_EFFORT` | `OPENAI_INSIGHTS_REASONING_EFFORT` | Reasoning effort for Wave chat replies. |
 | `PORT` | `8000` in Docker | HTTP port used by the container. Hosting platforms can override it. |
 
 Relative recording paths are resolved against the repository root. The application creates the
