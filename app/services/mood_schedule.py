@@ -3,7 +3,7 @@ from zoneinfo import ZoneInfo
 
 from app.schemas.actions import MoodAction
 from app.services.action_schedule import occurrence_schedule
-from app.services.reminder_scheduler import ReminderSchedule
+from app.services.reminder_scheduler import ReminderSchedule, cadence_weekdays
 
 
 def schedule_dates(action: MoodAction) -> tuple[date | None, date | None]:
@@ -24,8 +24,8 @@ def reminder_schedule(action: MoodAction) -> ReminderSchedule | None:
         return None
     start, end = schedule_dates(action)
     return ReminderSchedule(
-        settings.cadence,
-        settings.weekly_weekday,
+        cadence_weekdays(settings.cadence, settings.weekly_weekday),
+        None,
         settings.preferred_check_in_time,
         ZoneInfo(settings.preferred_time_zone),
         start,

@@ -17,6 +17,18 @@ type InsightSectionKey = Literal[
 ]
 
 
+type Weekday = Literal["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
+WEEKDAYS: tuple[Weekday, ...] = (
+    "monday",
+    "tuesday",
+    "wednesday",
+    "thursday",
+    "friday",
+    "saturday",
+    "sunday",
+)
+
+
 class StrictModel(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

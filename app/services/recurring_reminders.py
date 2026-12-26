@@ -19,7 +19,12 @@ from app.services.actions import ActionError, ActionNotFoundError, ActionService
 from app.services.activity_attempts import ActivityAttemptError, ActivityAttemptService
 from app.services.practice_attempts import PracticeAttemptError, PracticeAttemptService
 from app.services.reminder_context import ReminderContextService
-from app.services.reminder_scheduler import DELIVERY_WINDOW, ReminderSchedule, ReminderWindow
+from app.services.reminder_scheduler import (
+    DELIVERY_WINDOW,
+    ReminderSchedule,
+    ReminderWindow,
+    cadence_weekdays,
+)
 
 logger = get_logger("services.recurring_reminders")
 type RecurringAction = ActivityAction | PracticeAction
@@ -103,7 +108,8 @@ class RecurringReminderService:
         rule = record.rule
         zone = ZoneInfo(rule.time_zone)
         day = now.astimezone(zone).date()
-        schedule = ReminderSchedule(rule.cadence, rule.weekly_weekday, rule.time, zone, None, None)
+        weekdays = cadence_weekdays(rule.cadence, rule.weekly_weekday)
+        schedule = ReminderSchedule(weekdays, None, rule.time, zone, None, None)
         window = schedule.window(day) if schedule.includes(day) else None
         return (
             (record.published, day, window, rule.time_zone)

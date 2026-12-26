@@ -2,6 +2,7 @@ from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from app.schemas.action_schedule import ActionSchedule
+from app.schemas.session_insights import WEEKDAYS
 from app.services.reminder_scheduler import (
     ReminderSchedule,
     ReminderWindow,
@@ -16,13 +17,26 @@ def occurrence_schedule(schedule: ActionSchedule, clock: str) -> ReminderSchedul
     if first is None:
         return None
     return ReminderSchedule(
-        schedule.repeat or "once",
-        first.weekday() if schedule.repeat == "weekly" else None,
+        frozenset(WEEKDAYS.index(day) for day in schedule.days) if schedule.days else None,
+        schedule.every_days,
         clock,
         ZoneInfo(schedule.time_zone),
         first,
         schedule.end_date if schedule.repeat else first,
     )
+
+
+def repeat_label(schedule: ActionSchedule) -> str | None:
+    if schedule.every_days:
+        weeks, days = divmod(schedule.every_days, 7)
+        if days:
+            return f"Every {schedule.every_days} days"
+        return "Weekly" if weeks == 1 else f"Every {weeks} weeks"
+    if schedule.repeat == "weekly" and len(schedule.days) > 1:
+        return ", ".join(day[:3].capitalize() for day in schedule.days)
+    if schedule.repeat == "weekly":
+        return f"Weekly on {schedule.days[0].capitalize()}"
+    return schedule.repeat and schedule.repeat.capitalize()
 
 
 def action_alert_window(schedule: ActionSchedule, day: date) -> ReminderWindow | None:

@@ -2,7 +2,7 @@ import asyncio
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
-from typing import Literal, Protocol
+from typing import Protocol
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
@@ -83,10 +83,16 @@ class ReminderWindow:
         return min((forced_at or self.scheduled_at) + grace, self.expires_at)
 
 
+def cadence_weekdays(cadence: str, weekday: int | None) -> frozenset[int] | None:
+    if cadence == "weekly" and weekday is not None:
+        return frozenset({weekday})
+    return frozenset(range(5)) if cadence == "weekdays" else None
+
+
 @dataclass(frozen=True)
 class ReminderSchedule:
-    cadence: Literal["daily", "weekdays", "weekly", "once"]
-    weekday: int | None
+    weekdays: frozenset[int] | None
+    every_days: int | None
     clock_time: str
     zone: ZoneInfo
     start: date | None
@@ -96,8 +102,8 @@ class ReminderSchedule:
         return not (
             (self.start and day < self.start)
             or (self.end and day > self.end)
-            or (self.cadence == "weekdays" and day.weekday() >= 5)
-            or (self.cadence == "weekly" and day.weekday() != self.weekday)
+            or (self.weekdays is not None and day.weekday() not in self.weekdays)
+            or (self.every_days and self.start and (day - self.start).days % self.every_days)
         )
 
     def dates_from(self, day: date) -> Iterator[date]:
