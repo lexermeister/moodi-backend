@@ -40,6 +40,14 @@ def schedule_issues(expected: dict | None, candidates: list) -> list[str]:
     return issues
 
 
+def suggested_action(candidate) -> dict:
+    schedule = getattr(candidate, "suggested_schedule", None)
+    return {
+        "task": getattr(candidate, "exact_task", None),
+        "schedule": schedule and schedule.model_dump(mode="json"),
+    }
+
+
 def evaluate_case(generator, prompt: str, case: dict, repetition: int) -> dict:
     recording_id = uuid4()
     segments = [
@@ -111,6 +119,7 @@ def evaluate_case(generator, prompt: str, case: dict, repetition: int) -> dict:
             "passed": not issues,
             "types": types,
             "issues": issues,
+            "actions": [suggested_action(item) for item in result.action_candidates],
             "duration_ms": round((monotonic() - started) * 1000),
         }
     except Exception as error:

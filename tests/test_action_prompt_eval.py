@@ -63,6 +63,22 @@ def test_prompt_evaluation_compares_only_the_schedule_fields_a_case_names():
     assert issues(None) == ["wrong_schedule_presence"]
 
 
+def test_prompt_evaluation_reports_what_was_suggested():
+    walk = SimpleNamespace(
+        type="record_mood",
+        exact_task="Log mood twice a day",
+        source_ids=["S10"],
+        source_excerpt=CASE["turns"][0]["text"],
+        suggested_schedule=SuggestedSchedule(
+            date="2026-11-26", time="19:15", time_zone=None, duration_days=None
+        ),
+    )
+    generator = SimpleNamespace(generate=lambda *_: SimpleNamespace(action_candidates=[walk]))
+    [action] = evaluate_case(generator, "", CASE, 1)["actions"]
+    assert action["task"] == "Log mood twice a day"
+    assert (action["schedule"]["date"], action["schedule"]["time"]) == ("2026-11-26", "19:15")
+
+
 def test_raw_prompt_evaluation_checks_todo_title_meaning_and_length():
     case = {
         "name": "draft_repair_note",
