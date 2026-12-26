@@ -148,7 +148,9 @@ def test_a_repeating_todo_reports_the_day_the_reminder_was_for(recordings_dir):
         card = moodi.card()
         assert card["local_date"] == TODAY.isoformat()
         moodi.chat.open(ref("todo", card))
-        saved = moodi.chat.tap("completed")
+        assert moodi.chat.tap("completed")["draft"]["day"] == TODAY.isoformat()
+        assert not moodi.services.action_service.load_todo(moodi.action_id("todo")).outcomes
+        saved = moodi.chat.tap("save")
         assert saved["receipt"]["occurrence_date"] == TODAY.isoformat()
         [entry] = moodi.services.action_service.load_todo(moodi.action_id("todo")).outcomes
         assert (entry.occurrence_date, entry.outcome) == (TODAY, "completed")
@@ -195,7 +197,7 @@ def test_an_activity_without_a_choice_yet_is_picked_in_the_guided_screen(recordi
             answer("continue_wave_report", activity="Painting", outcome="completed")
         ]
         moodi.chat.say("I painted for a while")
-        moodi.chat.tap("just_log")
+        moodi.chat.tap("save")
         [saved] = attempts(moodi)
         assert (saved.selection.label, saved.relevant_date) == ("Painting", TODAY)
 
@@ -303,7 +305,7 @@ def finish_elsewhere(moodi):
     chat = ReminderChat(moodi.http, moodi.fake)
     chat.open(ref("activity", moodi.card()))
     chat.tap("completed")
-    chat.tap("just_log")
+    chat.tap("save")
 
 
 @pytest.mark.parametrize(
@@ -373,7 +375,7 @@ def test_an_outcome_is_saved_once_and_only_after_a_tap(recordings_dir):
         assert attempts(moodi) == []
         moodi.chat.tap("completed")
         assert attempts(moodi) == []
-        saved = moodi.chat.tap("just_log")
+        saved = moodi.chat.tap("save")
         assert saved["receipt"]["outcome"] == "completed"
         assert saved["receipt"]["day"] == TODAY.isoformat()
         assert moodi.chat.calls == []
@@ -417,7 +419,7 @@ def test_a_step_logged_in_the_guided_screen_is_not_logged_again(recordings_dir, 
 
         reply = moodi.chat.tap("completed")
         if reply["waiting"]:
-            reply = moodi.chat.tap("just_log")
+            reply = moodi.chat.tap("save")
         assert reply["receipt"] is None and not reply["changed"]
         assert patient_files(recordings_dir) == before and moodi.chat.calls == []
 

@@ -3,6 +3,8 @@ import shutil
 from pathlib import Path
 from uuid import UUID
 
+from app.services.journey_notes import FOLDER
+
 
 class DemoResetError(Exception):
     """Raised when demo data cannot be removed completely."""
@@ -34,7 +36,9 @@ class DemoResetService:
             return False
 
     def reset(self) -> None:
-        generated_directories = [self.directory / name for name in ("actions", "agent-runs")]
+        generated_directories = [
+            self.directory / name for name in ("actions", "agent-runs", FOLDER)
+        ]
         try:
             for path in generated_directories:
                 if self.fixture_path and self.fixture_path.is_relative_to(path.resolve()):

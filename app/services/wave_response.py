@@ -1,8 +1,20 @@
 """Render Wave messages from server outcomes and bounded planner reply kinds."""
 
+import re
+
 from app.schemas.wave import WaveClarification, WaveReceipt
 from app.services.mood_preparation import SUPPORT_MESSAGES
 
+# Plain statements about harming oneself. The planner reads context far better than this can, so
+# this only makes sure that support is never missing when the planner misses it or is unavailable.
+SELF_HARM = re.compile(
+    r"\b(?:kill(?:ing)? myself|suicid\w*|end(?:ing)? (?:my (?:own )?life|it all)|"
+    r"tak(?:e|ing) my (?:own )?life|want to die|wish i (?:was|were) dead|better off dead|"
+    r"don.t want to (?:live|be alive|be here anymore)|"
+    r"(?:want|wanted|wanting|going|plan\w*|think\w*|thought\w*|about|might|urges?|feel like)\b"
+    r"[^.!?]{0,40}\b(?:hurt|harm|cut)\w* myself)\b(?! some slack)",
+    re.IGNORECASE,
+)
 LEFT_UNLOGGED = "Of course. I’ll leave it unlogged."
 
 CLARIFICATIONS = {
@@ -22,8 +34,17 @@ REPORT_OUTCOMES = {
 }
 
 
+def listed(items: list[str]) -> str:
+    """One, two and three."""
+    return " and ".join(filter(None, [", ".join(items[:-1]), items[-1]]))
+
+
 def clarification_message(about: WaveClarification | None) -> str:
     return CLARIFICATIONS.get(about, "Which part should I help with?")
+
+
+def mentions_self_harm(message: str) -> bool:
+    return SELF_HARM.search(message) is not None
 
 
 def fixed_reply(kind: str | None) -> str | None:
@@ -38,8 +59,23 @@ def saved_message(
     message = fallback
     if receipt and receipt.kind == "mood":
         message = "I logged today’s mood."
-        if receipt.mood_value is not None:
-            message = f"I logged today’s mood as {receipt.mood_value}/10."
+        ratings = [
+            f"{name} as {value}/10"
+            for name, value in (
+                ("mood", receipt.mood_value),
+                ("energy", receipt.energy_value),
+                ("sleep quality", receipt.sleep_quality_value),
+                ("motivation", receipt.motivation_value),
+            )
+            if value is not None
+        ]
+        if ratings:
+            message = f"I logged today’s {listed(ratings)}."
+    elif receipt and receipt.kind == "note":
+        message = (
+            "I saved your note. You can edit it in Journey, or choose to bring it up "
+            "when you prepare for your next session."
+        )
     elif receipt and receipt.kind == "reminder" and receipt.time:
         when = receipt.time
         if receipt.day:

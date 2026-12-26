@@ -315,27 +315,35 @@ def test_wave_resolves_recurring_local_date_and_never_reuses_completion(tmp_path
             "waiting"
         ]
         assert "outcomes" not in read(client.get(path))
-        assert wave(client, partial_run, "I wrote the first line.", "I did part of it")["changed"]
+        assert wave(client, partial_run, "I wrote the first line.", "I did part of it")["waiting"]
+        assert "outcomes" not in read(client.get(path))
+        assert wave(client, partial_run, "Yes", "I did part of it")["changed"]
         [partial] = read(client.get(path))["outcomes"]
         assert (
             partial["relevant_date"] == "2027-02-05"
             and partial["note"] == "I wrote the first line."
         )
 
-        stale = wave(client, new_run(), "I finished it with a race")
+        raced = new_run()
+        assert wave(client, raced, "I finished it with a race")["waiting"]
+        stale = wave(client, raced, "Save it", "I finished it with a race")
         assert not stale["changed"] and "changed" in stale["message"]
         assert [entry["outcome"] for entry in read(client.get(path))["outcomes"]] == [
             "partly_completed",
             "skipped",
         ]
-        assert wave(client, new_run(), "I finished it")["changed"]
+        finished = new_run()
+        assert wave(client, finished, "I finished it")["waiting"]
+        assert wave(client, finished, "Save it", "I finished it")["changed"]
         repeated = wave(client, new_run(), "I finished it")
         assert not repeated["changed"] and "already" in repeated["message"]
         now += timedelta(days=1)
         assert wave(client, new_run(), "I finished it")["waiting"]
         now += timedelta(days=2)
         assert todo["title"] in wave(client, new_run(), "What’s open?")["message"]
-        assert wave(client, new_run(), "I finished it")["changed"]
+        finished = new_run()
+        assert wave(client, finished, "I finished it")["waiting"]
+        assert wave(client, finished, "Save it", "I finished it")["changed"]
         saved = read(client.get(path))
         assert [entry["local_date"] for entry in saved["occurrence_completions"]] == [
             "2027-02-05",
@@ -403,7 +411,9 @@ def test_private_todo_notes_survive_account_return_and_are_invisible_to_other_ac
         assert confirmation["action_ids"] == [action["id"]]
         read(client.put(url + "/outcome", json=payload))
         assert client.get(url, headers=bearer("B")).status_code == 404
-        reply = wave(client, f"/private-api/wave/{uuid4()}", "I finished the to-do.")
+        run = f"/private-api/wave/{uuid4()}"
+        assert wave(client, run, "I finished the to-do.")["draft"]
+        reply = wave(client, run, "Save it", "I finished the to-do.")
         assert reply["changed"] and reply["archive_after"]
         returned = read(client.get(url, headers=bearer("new-A")))
         assert returned["completed_at"] and returned["outcomes"][0]["note"] == note

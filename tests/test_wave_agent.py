@@ -127,6 +127,9 @@ def test_wave_disambiguates_and_saves_only_the_selected_action(guest, monkeypatc
     assert result["waiting"] and result["destination"] is None
     assert client.get(attempts).json()["attempts"] == []
     result = wave(client, path, "12 minutes. I felt more connected.", "I called a friend")
+    assert result["waiting"] and result["draft"] and not result["changed"]
+    assert client.get(attempts).json()["attempts"] == []
+    result = wave(client, path, "Save it", "I called a friend")
     assert result["changed"] and not result["waiting"]
     assert actions.load_todo(todo.id).completed_at is None
     saved = client.get(attempts).json()["attempts"][0]
@@ -136,7 +139,10 @@ def test_wave_disambiguates_and_saves_only_the_selected_action(guest, monkeypatc
     assert any(e["kind"] == "replan" for e in events)
     assert events[-1]["outcome"] == "wave_saved"
 
-    result = wave(client, f"/api/demo/agent/wave/{uuid4()}", "I called a friend, the To-do")
+    todo_path = f"/api/demo/agent/wave/{uuid4()}"
+    result = wave(client, todo_path, "I called a friend, the To-do")
+    assert result["waiting"] and actions.load_todo(todo.id).completed_at is None
+    result = wave(client, todo_path, "Just log it", "I called a friend, the To-do")
     assert result["changed"] and not result["waiting"]
     assert actions.load_todo(todo.id).completed_at
 
@@ -233,6 +239,8 @@ def test_wave_practice_mood_and_navigation(guest):  # noqa: F811
         "Two and a half minutes, 6 before and 3 after. I reset my posture.",
         "I practiced slow breathing",
     )
+    assert result["draft"] and not client.get(attempts).json()["attempts"]
+    result = wave(client, path, "Yes", "I practiced slow breathing")
     assert result["changed"] and result["destination"] is None
     saved = client.get(attempts).json()["attempts"][0]
     assert saved["outcome"] == "completed" and saved["actual_minutes"] == 2.5
@@ -246,7 +254,8 @@ def test_wave_practice_mood_and_navigation(guest):  # noqa: F811
     assert saved["notes_summary"] not in json.dumps(events)
     mood_path = f"/api/demo/agent/wave/{uuid4()}"
     assert wave(client, mood_path, "Log my mood as four")["waiting"]
-    assert wave(client, mood_path, "Skip", "Log my mood as four")["changed"]
+    assert wave(client, mood_path, "Skip", "Log my mood as four")["waiting"]
+    assert wave(client, mood_path, "Save", "Log my mood as four")["changed"]
     entries = actions.list_entries(actions.load_mood_action(mood["id"]).id)
     assert entries[0].status == "confirmed" and entries[0].values.mood_value == 4
     for request, (_, destination) in destinations.items():
@@ -318,7 +327,7 @@ def test_wave_no_match_can_keep_talking_without_logging(guest):  # noqa: F811
     mock_wave(fake, choose)
     path = f"/api/demo/agent/wave/{uuid4()}"
     first = wave(client, path, "I called my sister")
-    assert first["waiting"] and not first["changed"] and "share" in first["message"]
+    assert first["waiting"] and not first["changed"] and first["offer"]["kind"] == "note_consent"
     second = wave(client, path, "I just wanted to tell you", "I called my sister")
     assert second["message"] == "I’m glad you told me." and not second["changed"]
     events = client.get(path).json()["events"]
@@ -412,8 +421,13 @@ def test_activity_card_starts_and_saves_the_report_in_chat(guest):  # noqa: F811
         json={
             "time_zone": "Europe/Belgrade",
             "sequence": 2,
-            "message": "I did it for 12 minutes and felt more connected.",
+            "message": "12 minutes. We spoke quietly and I felt more connected.",
         },
+    )
+    assert result.status_code == 200 and result.json()["draft"]
+    assert not client.get(attempts).json()["attempts"]
+    result = client.post(
+        path, json={"time_zone": "Europe/Belgrade", "sequence": 3, "message": "Looks right"}
     )
     assert result.status_code == 200
     assert result.json()["changed"] and result.json()["destination"] is None
@@ -427,7 +441,7 @@ def test_activity_card_starts_and_saves_the_report_in_chat(guest):  # noqa: F811
     assert any(event["outcome"] == "wave_activity_summarized" for event in events)
     assert "They spoke quietly" not in json.dumps(events)
 
-    reopened = client.post(path, json=start | {"sequence": 3})
+    reopened = client.post(path, json=start | {"sequence": 4})
     assert reopened.status_code == 200
     assert not reopened.json()["waiting"] and "already logged" in reopened.json()["message"]
 
@@ -475,11 +489,13 @@ def test_wave_asks_before_recording_a_feeling_and_collects_scale_and_context(gue
     assert not runner.tools.actions.list_entries(action.id)
     more = wave(client, path, "Eight out of ten", "I felt great\nYes")
     assert more["waiting"] and not more["changed"]
-    assert "anything about your day" in more["message"].lower()
+    assert more["draft"]["lines"][0] == {"label": "Mood", "value": "8/10"}
     assert not runner.tools.actions.list_entries(action.id)
-    saved = wave(
-        client, path, "I had a good talk with my sister.", "I felt great\nYes\nEight out of ten"
-    )
+    earlier = "I felt great\nYes\nEight out of ten"
+    draft = wave(client, path, "I had a good talk with my sister.", earlier)
+    assert draft["draft"]["lines"][-1]["value"] == "I had a good talk with my sister."
+    assert not runner.tools.actions.list_entries(action.id)
+    saved = wave(client, path, "Yes", earlier)
     assert saved["changed"] and saved["message"] == "I logged today’s mood as 8/10."
     (entry,) = runner.tools.actions.list_entries(action.id)
     assert entry.status == "confirmed" and entry.values.mood_value == 8
@@ -513,7 +529,8 @@ def test_wave_label_check_in_uses_the_users_words_without_requesting_a_number(gu
     assert wave(client, path, "I felt relieved today")["waiting"]
     details = wave(client, path, "Yes, relieved", "I felt relieved today")
     assert details["waiting"] and "from 0" not in details["message"]
-    assert wave(client, path, "Skip", "I felt relieved today\nYes, relieved")["changed"]
+    assert details["draft"]["lines"] == [{"label": "Mood", "value": "relieved"}]
+    assert wave(client, path, "Save it", "I felt relieved today\nYes, relieved")["changed"]
     (entry,) = runner.tools.actions.list_entries(action.id)
     assert entry.values.mood_label == "relieved" and entry.values.mood_value is None
 

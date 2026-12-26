@@ -135,6 +135,8 @@ type Outcome = Literal[
     "wave_mood_rating_pending",
     "wave_mood_details_pending",
     "wave_mood_ready",
+    "wave_confirmation_pending",
+    "wave_note_pending",
     "wave_left_unlogged",
     "wave_reminders_found",
     "wave_already_saved",

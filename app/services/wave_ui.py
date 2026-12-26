@@ -5,6 +5,7 @@ from datetime import date
 
 from app.schemas.actions import MoodAction, MoodEntry, TodoAction, TodoOutcome
 from app.schemas.activity_attempts import ActivityAttempt
+from app.schemas.journey_notes import JourneyNote
 from app.schemas.practice_attempts import PracticeAttempt
 from app.schemas.wave import (
     WaveActionKind,
@@ -31,15 +32,25 @@ def mood_consent_offer() -> WaveOffer:
     )
 
 
-def mood_details_offer() -> WaveOffer:
+def note_consent_offer() -> WaveOffer:
     return WaveOffer(
-        kind="mood_details", choices=[WaveChoice(id="save_as_is", label="Skip and save")]
+        kind="note_consent",
+        choices=[
+            WaveChoice(id="make_note", label="Make a note", role="accept"),
+            WaveChoice(id="just_sharing", label="Just sharing", role="decline"),
+        ],
     )
 
 
-def report_details_offer() -> WaveOffer:
+def confirm_offer() -> WaveOffer:
+    """The only offer that can lead to a write. It always comes with the draft it is about."""
     return WaveOffer(
-        kind="report_details", choices=[WaveChoice(id="just_log", label="Just log it")]
+        kind="confirm",
+        choices=[
+            WaveChoice(id="save", label="Save", role="accept"),
+            WaveChoice(id="edit", label="Change it"),
+            WaveChoice(id="discard", label="Don’t save", role="decline"),
+        ],
     )
 
 
@@ -89,6 +100,19 @@ def action_offer(candidates: Sequence[tuple[object, WaveActionKind, str, str]]) 
     )
 
 
+def maybe_action_offer(action_id, kind: WaveActionKind) -> WaveOffer:
+    """One possible action. It is only theirs once they say so."""
+    return WaveOffer(
+        kind="action",
+        choices=[
+            WaveChoice(
+                id=str(action_id), label="Yes", role="accept", kind=kind, action_id=action_id
+            ),
+            WaveChoice(id="not_this", label="No, just sharing", role="decline"),
+        ],
+    )
+
+
 def find_choice(offer: WaveOffer | None, ref: WaveChoiceRef) -> WaveChoice | None:
     """Accept a tap only for the question that is open now."""
     if offer is None or offer.id != ref.offer_id:
@@ -103,12 +127,14 @@ def choice_decision(offer: WaveOffer, choice: WaveChoice) -> WaveDecision | None
     """What an explicit tap means. An action still needs the planner to read the request."""
     match offer.kind:
         case "mood_consent":
-            consent = "yes" if choice.id == "log_mood" else "no"
-            return WaveDecision(choice="continue_wave_mood", mood_consent=consent)
-        case "mood_details":
-            return WaveDecision(choice="continue_wave_mood", skip_details=True)
+            return WaveDecision(choice="continue_wave_mood", mood_consent="yes")
+        case "note_consent":
+            return WaveDecision(choice="continue_wave_note")
         case "outcome":
             return WaveDecision(choice="continue_wave_report", outcome=choice.id)
+        # These two came before the draft. A tap on one now shows the draft instead of saving.
+        case "mood_details":
+            return WaveDecision(choice="continue_wave_mood", skip_details=True)
         case "report_details":
             return WaveDecision(choice="continue_wave_report", skip_details=True)
     return None
@@ -147,7 +173,14 @@ def mood_receipt(action: MoodAction, saved: MoodEntry, title: str) -> WaveReceip
         day=saved.values.relevant_date,
         mood_value=saved.values.mood_value,
         mood_label=saved.values.mood_label,
+        energy_value=saved.values.energy_value,
+        sleep_quality_value=saved.values.sleep_quality_value,
+        motivation_value=saved.values.motivation_value,
     )
+
+
+def note_receipt(saved: JourneyNote) -> WaveReceipt:
+    return WaveReceipt(kind="note", entry_id=saved.id, title="Note", day=saved.day)
 
 
 def reminder_receipt(action_id, title: str, time: str, day: date | None = None) -> WaveReceipt:

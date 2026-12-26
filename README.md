@@ -990,6 +990,8 @@ and reports the choices and timings for new, matching, incompatible and interrup
 reviews. The conflict uses a label-based check-in versus a numeric 0–10 scale.
 Only the rehearsal injects a Skip during the schedule read.
 
+To compare versions of Wave with the real model, see [the Wave benchmark](docs/wave-benchmark.md).
+
 #### Wave conversation on native devices
 
 Wave chat uses the same scoped actions, reminders and report services as the guided UI.
@@ -1009,6 +1011,26 @@ choices for the question in that reply, built from saved state. The client sends
 shows one for an unsaved entry. Repeating a turn returns 409 `wave_turn_handled` with the
 stored reply instead of saving again. `failed` marks a turn that can be tried again.
 
+**Nothing is saved until the person confirms it.** A mood check-in, an activity, practice or to-do
+outcome, and a note all go through the same step. Wave builds a typed `draft` from the person's own
+words and shows it with Save, Change it and Don't save. Only a tap on Save, or a plain yes to the
+draft just shown, writes it. The model's output has no field that can confirm or save. Typing more
+adds to the draft, and `compose` asks the client to put text in the message box to be edited.
+
+- **Mood check-ins** ask only for the measures set up on the action. Each score the person states is kept
+  with its own measure. Optional measures can be left out, and a second, different score for the same
+  measure is asked about, never guessed.
+- **Outcomes** are matched to an approved action before a message is treated as unrelated. If more than
+  one could fit, Wave asks one question. If none does, it says so and logs nothing.
+- **Notes** are for things that are not on the plan. Wave offers one, or makes one when asked. A note
+  receipt has no `action_id`. Crisis and safety routing always comes first.
+
+Saved notes are listed by `GET /journey-notes`, changed with `PUT /journey-notes/{id}` (409 when
+`expected_revision` is out of date) and removed with `DELETE`. There is no route to create one: that
+happens only in Wave, after the confirmation. Notes belong to one workspace. They are left out of the
+generated brief, the share path, reminders, run traces and logs. `for_session` is off until the person
+turns it on, and is only their own reminder of what to bring up.
+
 A turn can carry a `reminder` reference instead of words. Wave reads that reminder again from the
 services behind `/reminders`, says why it matters and offers what comes next, without a model call
 or a save. See [docs/reminder-wave-handoff.md](docs/reminder-wave-handoff.md).
@@ -1016,7 +1038,7 @@ or a save. See [docs/reminder-wave-handoff.md](docs/reminder-wave-handoff.md).
 For a browser check of the chat with scripted replies and fictional actions, build the guest
 web export (`EXPO_NO_DOTENV=1 EXPO_PUBLIC_WORKSPACES=1 npm run build:web`) and run
 `MOODI_REVIEW_WAVE=1 uv run python -m tests.web_review ../moodi-mobile/apps/mobile/dist`.
-It covers suggestions, tools, consent, receipts, retries, scrolling, recording, the idle
+It covers suggestions, tools, drafts and consent, notes, receipts, retries, scrolling, recording, the idle
 archive, guest isolation and opened reminders. The check stops if the app changed after the build, because an
 old build gives misleading results. Set `MOODI_REVIEW_SCREENSHOTS` to a folder to keep screenshots,
 or `MOODI_REVIEW_ONLY=mood,retry` to run some of the flows.

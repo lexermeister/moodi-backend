@@ -1,0 +1,213 @@
+{
+  "approved_on": "2026-12-26",
+  "actions": [
+    {
+      "schedule": {
+        "date": "2026-12-27",
+        "time": "20:00",
+        "time_zone": "UTC",
+        "repeat": null,
+        "days": [],
+        "every_days": null,
+        "end_date": null,
+        "alert": "off",
+        "date_only_time": null,
+        "custom": null
+      },
+      "time_required": true,
+      "id": "b4202c8d-2610-55ae-8edd-942b96adc010",
+      "type": "todo",
+      "state": "active",
+      "recording_id": "28199cde-95be-489d-b38f-7ab06df2fb22",
+      "transcript_version": "sha256:fc2d172e65326b8a58fa9a06a367d8c76aa0561747a85e6123a0294b5706241a",
+      "candidate_id": "C4",
+      "source_ids": [
+        "S103",
+        "S104",
+        "S106",
+        "S107",
+        "S108"
+      ],
+      "source_excerpt": "Yes. I'll write it in my private notes within three days of today, by eight p.m. on that third day.",
+      "title": "Write a work-request example",
+      "agreed_timing": "within three days of today, by eight p.m. on that third day",
+      "settings": {
+        "exact_task": "Write one example of a work request you agreed to before checking whether it was urgent.\n\n• Write down: Note the request, how you responded, and what you might have asked instead.\n• Keep in mind: Keep it in your private notes; don’t confront anyone or send an email.",
+        "due_date": "2026-12-27",
+        "title": "Write a work-request example"
+      },
+      "created_at": "2026-12-26T08:52:42.331710Z",
+      "revision": 1,
+      "completed_at": null
+    },
+    {
+      "schedule": {
+        "date": "2026-12-25",
+        "time": "09:00",
+        "time_zone": "UTC",
+        "repeat": null,
+        "days": [],
+        "every_days": null,
+        "end_date": null,
+        "alert": "off",
+        "date_only_time": null,
+        "custom": null
+      },
+      "time_required": true,
+      "id": "4d5838fb-d9a7-5419-9365-181a08602e13",
+      "type": "practise_relaxation_breathing",
+      "state": "active",
+      "recording_id": "28199cde-95be-489d-b38f-7ab06df2fb22",
+      "transcript_version": "sha256:fc2d172e65326b8a58fa9a06a367d8c76aa0561747a85e6123a0294b5706241a",
+      "candidate_id": "C3",
+      "source_ids": [
+        "S83",
+        "S84",
+        "S85",
+        "S94",
+        "S97",
+        "S98"
+      ],
+      "source_excerpt": "I'd like to try it on the next three work mornings. After breakfast, before I open my work inbox. Two minutes, no breath-holding. If it's uncomfortable I'll stop.",
+      "settings": {
+        "exact_task": "Try the breathing practice after breakfast, before opening my work inbox.",
+        "technique": "Comfortable breathing with a slightly longer out-breath; no breath-holding or forcing",
+        "resource_url": null,
+        "duration_minutes": 2.0,
+        "repetitions": null,
+        "limits": "Stop if uncomfortable; no breath-holding",
+        "frequency": "on the next three work mornings",
+        "timing": "after breakfast, before I open my work inbox",
+        "reminder_time": null,
+        "reminder_time_zone": null
+      },
+      "created_at": "2026-12-26T08:52:42.001860Z",
+      "revision": 1
+    },
+    {
+      "schedule": {
+        "date": "2026-12-26",
+        "time": "19:15",
+        "time_zone": "Asia/Dubai",
+        "repeat": null,
+        "days": [],
+        "every_days": null,
+        "end_date": null,
+        "alert": "off",
+        "date_only_time": null,
+        "custom": null
+      },
+      "time_required": true,
+      "id": "e82c99ea-c334-54f2-b02d-46403ed75cfd",
+      "type": "do_enjoyable_or_meaningful_activity",
+      "state": "active",
+      "recording_id": "28199cde-95be-489d-b38f-7ab06df2fb22",
+      "transcript_version": "sha256:fc2d172e65326b8a58fa9a06a367d8c76aa0561747a85e6123a0294b5706241a",
+      "candidate_id": "C2",
+      "source_ids": [
+        "S43",
+        "S44",
+        "S46",
+        "S48",
+        "S52",
+        "S55",
+        "S56"
+      ],
+      "source_excerpt": "Yes. At seven fifteen in the evening, Dubai time, on that second evening after today. By then the last call should be over. Just once, though.",
+      "agreed_frequency": null,
+      "agreed_timing": "the second evening after today's session",
+      "agreed_reference_period": null,
+      "activity_mentions": [],
+      "settings": {
+        "exact_task": "Go outside for five minutes on the second evening after today's session. Reaching the lobby counts as an attempt, but not the whole walk.",
+        "assignment_kind": "specific",
+        "agreed_activity": "Step outside",
+        "frequency": null,
+        "timing": "the second evening after today's session",
+        "reference_period": null,
+        "reminder_time": null,
+        "reminder_time_zone": null
+      },
+      "created_at": "2026-12-26T08:52:41.667184Z",
+      "revision": 1
+    },
+    {
+      "schedule": {
+        "date": "2026-12-24",
+        "time": "21:00",
+        "time_zone": "Asia/Dubai",
+        "repeat": "daily",
+        "days": [
+          "monday",
+          "tuesday",
+          "wednesday",
+          "thursday",
+          "friday",
+          "saturday",
+          "sunday"
+        ],
+        "every_days": null,
+        "end_date": "2027-01-06",
+        "alert": "off",
+        "date_only_time": null,
+        "custom": null
+      },
+      "time_required": true,
+      "id": "c05dc7b9-2969-5d1b-9514-2ae12819a17b",
+      "type": "record_mood",
+      "state": "active",
+      "recording_id": "28199cde-95be-489d-b38f-7ab06df2fb22",
+      "transcript_version": "sha256:fc2d172e65326b8a58fa9a06a367d8c76aa0561747a85e6123a0294b5706241a",
+      "candidate_id": "C1",
+      "source_ids": [
+        "S59",
+        "S60",
+        "S62",
+        "S64",
+        "S66",
+        "S68",
+        "S70",
+        "S77",
+        "S78"
+      ],
+      "source_excerpt": "Every evening, including weekends, please. I want to see the ordinary days as well. Let's start tonight and do it for two weeks, until our next appointment.",
+      "settings": {
+        "what_to_record": [
+          "mood",
+          "energy"
+        ],
+        "exact_task": "Record my mood and energy for the whole day, with a short note if useful.",
+        "frequency": "every evening, including weekends",
+        "timing": "around nine at night",
+        "reference_period": "whole day",
+        "start_date": "2026-12-24",
+        "end_date": "2027-01-06",
+        "duration_kind": "fixed",
+        "duration_days": 14,
+        "preferred_check_in_time": "21:00",
+        "preferred_time_zone": "Asia/Dubai",
+        "schedule_origin": "user_selected",
+        "cadence": "daily",
+        "weekly_weekday": null,
+        "configuration": {
+          "input_kind": "numeric_0_10",
+          "context_enabled": true,
+          "scale": {
+            "id": "overall-day-mood-0-10-v1",
+            "construct": "overall_day_mood",
+            "minimum": 0,
+            "maximum": 10,
+            "minimum_label": "worst",
+            "maximum_label": "best",
+            "direction": "low_to_high",
+            "version": "1"
+          },
+          "scale_origin": "session"
+        }
+      },
+      "created_at": "2026-12-26T08:52:41.347983Z",
+      "revision": 1,
+      "reminders_enabled": false
+    }
+  ]
+}
