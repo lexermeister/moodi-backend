@@ -7,6 +7,7 @@ from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
 import httpx
+import pytest
 from fastapi.testclient import TestClient
 
 from app.main import create_app
@@ -18,6 +19,8 @@ from tests.test_private import auth_response, bearer, private_settings
 from tests.test_therapist_reviews import confirm_plan, create_sample, guest, guest_app, read
 from tests.test_workspaces import open_workspace
 
+# These checks use an agreed walk and an agreed note.
+pytestmark = pytest.mark.usefixtures("walk_session")
 PUBLIC = "/pre-session-report"
 
 

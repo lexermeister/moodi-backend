@@ -15,6 +15,7 @@ from app.api import (
     actions,
     activity_attempts,
     agent,
+    demo_cycle,
     demo_reset,
     demo_transcripts,
     health,
@@ -39,6 +40,9 @@ from app.services.actions import ActionService
 from app.services.activity_attempts import ActivityAttemptService
 from app.services.agent_runner import AgentRunner
 from app.services.agent_tools import ReviewTools
+from app.services.demo_clock import DemoClock
+from app.services.demo_cycle import DemoCycle
+from app.services.demo_report_links import DemoReportLinks
 from app.services.expo_push import ExpoPush
 from app.services.journey_notes import JourneyNoteService
 from app.services.mood_preparation import MoodPreparationService
@@ -87,6 +91,10 @@ def configure_workspace_services(
     )
     storage.prepare()
     state.directory = directory
+    # Only a guest demo workspace can move its own time. Everyone else reads the real clock.
+    guest_demo = settings.workspace_origin is not None and not settings.private_mode
+    state.demo_clock = DemoClock(directory) if guest_demo else None
+    now = state.demo_clock.now if state.demo_clock else None
     content_lock = RLock() if settings.therapist_review_enabled else None
     state.therapist_review_content_lock = content_lock
     if settings.private_mode:
@@ -132,6 +140,7 @@ def configure_workspace_services(
         directory=directory,
         insights_service=state.session_insights_service,
         content_lock=content_lock,
+        now=now,
     )
     state.action_service = action_service
     if settings.wave_available:
@@ -154,12 +163,12 @@ def configure_workspace_services(
         transcription_client,
     )
     state.activity_attempt_service = ActivityAttemptService(
-        directory, action_service, report_note_summarizer.summarize
+        directory, action_service, report_note_summarizer.summarize, now
     )
     state.practice_attempt_service = PracticeAttemptService(
-        directory, action_service, report_note_summarizer.summarize
+        directory, action_service, report_note_summarizer.summarize, now
     )
-    state.journey_note_service = JourneyNoteService(directory)
+    state.journey_note_service = JourneyNoteService(directory, now)
     state.pre_session_insights_service = PreSessionInsightsService(
         storage,
         state.session_insights_review_service,
@@ -173,6 +182,7 @@ def configure_workspace_services(
             client=transcription_client,
         ),
         include_demo=settings.demo_sources_enabled,
+        now=now,
     )
     mood_generator = OpenAIMoodPreparationGenerator(
         settings.openai_api_key,
@@ -185,11 +195,13 @@ def configure_workspace_services(
         state.activity_attempt_service,
         state.practice_attempt_service,
         mood_generator,
+        now,
     )
     reminder_service = MoodReminderService(
         action_service,
         state.mood_preparation_service,
         enabled=settings.mood_reminders_enabled,
+        now=now,
     )
     state.mood_reminder_service = reminder_service
     reminder_context = ReminderContextService(
@@ -200,7 +212,7 @@ def configure_workspace_services(
     )
     state.reminder_context_service = reminder_context
     state.todo_reminder_service = TodoReminderService(
-        action_service, reminder_context, enabled=settings.mood_reminders_enabled
+        action_service, reminder_context, enabled=settings.mood_reminders_enabled, now=now
     )
     state.recurring_reminder_service = RecurringReminderService(
         action_service,
@@ -208,9 +220,10 @@ def configure_workspace_services(
         state.practice_attempt_service,
         reminder_context,
         enabled=settings.mood_reminders_enabled,
+        now=now,
     )
     state.session_reminder_service = SessionReminderService(
-        action_service, reminder_context, enabled=settings.mood_reminders_enabled
+        action_service, reminder_context, enabled=settings.mood_reminders_enabled, now=now
     )
     private_root = settings.private_data_dir
     push_root = private_root if private_root else action_service.root
@@ -236,6 +249,7 @@ def configure_workspace_services(
         state.session_reminder_service,
         after_tick=state.push_reminders.tick,
     )
+    state.demo_cycle = DemoCycle(state, state.demo_clock) if state.demo_clock else None
 
 
 def create_app(
@@ -293,6 +307,9 @@ def create_app(
             if application_settings.therapist_review_enabled:
                 application.state.therapist_reviews = TherapistReviews(registry)
                 application.state.pre_session_shares = PreSessionShares(registry)
+                application.state.demo_report_links = DemoReportLinks(
+                    application.state.pre_session_shares
+                )
             stop = asyncio.Event()
             worker = asyncio.create_task(
                 registry.watch(stop, application_settings.mood_reminders_enabled)
@@ -406,7 +423,9 @@ def create_app(
         if application_settings.agent_inspector_enabled:
             routes.include_router(agent.router)
         routes.include_router(demo_transcripts.router)
+        routes.include_router(demo_cycle.router)
         if application_settings.therapist_review_enabled:
+            routes.include_router(demo_cycle.report_router)
             routes.include_router(therapist_reviews.patient_router)
             routes.include_router(pre_session_shares.patient_router)
             application.include_router(therapist_reviews.reviewer_router)

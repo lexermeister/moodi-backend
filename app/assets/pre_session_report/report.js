@@ -238,6 +238,9 @@ function render(data) {
     note.append(node('p', data.note, 'copy'));
     sections.push(note);
   }
+  if (data.simulated) {
+    context.textContent = 'Fictional demo report. Moodi’s demo controls simulated most of these records. “You” refers to the patient.';
+  }
   report.replaceChildren(...sections);
   for (const item of [period, context, report]) item.hidden = false;
   status.hidden = true;

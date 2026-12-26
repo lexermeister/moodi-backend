@@ -30,6 +30,8 @@ from tests.therapist_review_fixture import (
     fictional_review_provider,
 )
 
+# These checks use an agreed walk and an agreed note.
+pytestmark = pytest.mark.usefixtures("walk_session")
 ORIGIN = "https://demo.example"
 PUBLIC = "/therapist-review"
 

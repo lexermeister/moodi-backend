@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 from itertools import pairwise
 from pathlib import Path
@@ -135,7 +136,9 @@ class MoodPreparationService:
         activities: ActivityAttemptService,
         practices: PracticeAttemptService,
         generator: OpenAIMoodPreparationGenerator,
+        now: Callable[[], datetime] | None = None,
     ) -> None:
+        self.now = now or (lambda: datetime.now(UTC))
         self.actions = actions
         self.reviews = reviews
         self.activities = activities
@@ -234,7 +237,7 @@ class MoodPreparationService:
                     "status": "ready",
                     "opening": opening,
                     "sources": used,
-                    "generated_at": preparation.generated_at or datetime.now(UTC),
+                    "generated_at": preparation.generated_at or self.now(),
                     "failure_reason": None,
                 }
             )
@@ -842,7 +845,7 @@ class MoodPreparationService:
         selected = {item[2]: item for item in [*priority, *eligible]}
         for source_day, _, source_id, kind, version, data in list(selected.values())[:20]:
             add(source_id, kind, version, source_day, data)
-        local_today = (at or datetime.now(UTC)).astimezone(zone).date()
+        local_today = (at or self.now()).astimezone(zone).date()
         return {
             "check_in_date": entry.values.relevant_date.isoformat(),
             "current_local_date": local_today.isoformat(),

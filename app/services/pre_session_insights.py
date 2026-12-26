@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections import defaultdict
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -98,7 +99,9 @@ class PreSessionInsightsService:
         generator: BriefGenerator,
         *,
         include_demo: bool = False,
+        now: Callable[[], datetime] | None = None,
     ) -> None:
+        self.now = now or (lambda: datetime.now(UTC))
         self.storage = storage
         self.reviews = reviews
         self.actions = actions
@@ -124,7 +127,7 @@ class PreSessionInsightsService:
     ) -> PreSessionBrief:
         recording_id = request.recording_id
         lock, path = self._cache_target(recording_id)
-        at = now or datetime.now(UTC)
+        at = now or self.now()
         with lock:
             interval = self._evidence(request, at)
             key = self._fingerprint(interval)
@@ -146,14 +149,14 @@ class PreSessionInsightsService:
     def load(self, request: PreSessionRequest) -> PreSessionBrief | None:
         lock, path = self._cache_target(request.recording_id)
         with lock:
-            interval = self._evidence(request, datetime.now(UTC))
+            interval = self._evidence(request, self.now())
             cached = self._read_cache(path, interval, self._fingerprint(interval))
             return self._public(interval, cached) if cached is not None else None
 
     def save_review(self, request: PreSessionReviewRequest) -> PreSessionBrief:
         lock, path = self._cache_target(request.recording_id)
         with lock:
-            interval = self._evidence(request, datetime.now(UTC))
+            interval = self._evidence(request, self.now())
             cached = self._read_cache(path, interval, self._fingerprint(interval))
             if cached is None or cached.fingerprint != request.brief_id:
                 raise BriefChangedError

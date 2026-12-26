@@ -8,13 +8,14 @@ from fastapi.testclient import TestClient
 from app.core.config import Settings
 from app.main import create_app
 from app.schemas.session_insights import SessionInsightsResult, TodoWordingResult
+from app.services.demo_transcripts import DEMO_SESSION_DATE, demo_transcript_text
 from tests.test_session_insights import FakeOpenAIClient
 
 
 @pytest.mark.parametrize(
     ("case", "speaker", "turn_count", "marker"),
     [
-        ("low-mood", "Maya", 123, "I'll write it in my private notes within three days"),
+        ("low-mood", "Maya", 84, "so I can focus on the right thing"),
         ("social-anxiety", "Ravi", 140, "I was avoiding a task about avoidance"),
         ("perfectionism", "Leila", 136, "I'll do that experiment once if the right email arrives"),
         ("mood-check-in", "Maya", 6, "whole day felt"),
@@ -42,8 +43,7 @@ def test_demo_transcript_uses_the_normal_summary_pipeline_without_audio(
         assert prepared.status_code == 201
         data = prepared.json()
         assert marker in data["text"]
-        fixture = Path(__file__).resolve().parents[1] / "app" / "fixtures" / "demo_transcripts"
-        source = (fixture / f"{case}.txt").read_text(encoding="utf-8")
+        source = demo_transcript_text(case, DEMO_SESSION_DATE)
         if case == "mood-check-in":
             dialogue = source
         else:

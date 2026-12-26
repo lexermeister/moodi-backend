@@ -252,7 +252,7 @@ class WaveAgent:
         self.run_id = run_id
         self.request = request
         self.zone = ZoneInfo(request.time_zone)
-        self.today = datetime.now(self.zone).date()
+        self.today = self.actions.now().astimezone(self.zone).date()
         self.inventory = []
         self.observations = {}
         self.memory = WaveMemory(services, self.zone, self.today)
@@ -2228,7 +2228,7 @@ class WaveAgent:
 
     def mood_day(self, action):
         zone = ZoneInfo(action.settings.preferred_time_zone or self.request.time_zone)
-        return datetime.now(zone).date()
+        return self.actions.now().astimezone(zone).date()
 
     def log_mood(self, action: MoodAction, decision: WaveDecision):
         pending = self.run.wave_mood
@@ -2391,7 +2391,8 @@ class WaveAgent:
             day = (
                 current.date
                 if decision.day_offset is None
-                else datetime.now(ZoneInfo(zone)).date() + timedelta(days=decision.day_offset)
+                else self.actions.now().astimezone(ZoneInfo(zone)).date()
+                + timedelta(days=decision.day_offset)
             )
             settings = self.services.todo_reminder_service.update(
                 action.id,

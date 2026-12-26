@@ -24,3 +24,11 @@ def client(recordings_dir: Path) -> Iterator[TestClient]:
     settings = Settings(recordings_dir=recordings_dir, max_upload_mb=1)
     with TestClient(create_app(settings)) as test_client:
         yield test_client
+
+
+@pytest.fixture
+def walk_session(monkeypatch):
+    """Load the older fictional session, with its walk and its note, in place of Maya's week."""
+    from tests.therapist_review_fixture import load_walk_session
+
+    load_walk_session(monkeypatch.setattr)
