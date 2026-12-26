@@ -239,7 +239,8 @@ def test_wave_practice_mood_and_navigation(guest):  # noqa: F811
     assert (saved["tension_before"], saved["tension_after"]) == (6, 3)
     assert saved["notes"] == "I reset my posture."
     assert saved["notes_summary"] == "During the exercise, I reset my posture."
-    assert saved["notes_summary"] in result["message"]
+    assert result["message"] == "I logged the practice as complete."
+    assert result["receipt"]["actual_minutes"] == saved["actual_minutes"]
     events = client.get(path).json()["events"]
     assert any(event["outcome"] == "wave_practice_summarized" for event in events)
     assert saved["notes_summary"] not in json.dumps(events)
@@ -299,6 +300,8 @@ def test_wave_schedules_a_clear_todo_reminder(guest, monkeypatch):  # noqa: F811
     assert receipt["kind"] == "reminder" and receipt["action_id"] == str(todo.id)
     assert receipt["title"] == "Send the form" and receipt["time"] == saved.time
     assert receipt["entry_id"] is None and receipt["outcome"] is None
+    when = f"{saved.date:%B} {saved.date.day} at {saved.time}"
+    assert result["message"] == f"I updated your reminder to {when}."
 
 
 def test_wave_no_match_can_keep_talking_without_logging(guest):  # noqa: F811
@@ -446,6 +449,8 @@ def test_wave_asks_before_recording_a_feeling_and_collects_scale_and_context(gue
                 return answer("continue_wave_mood", mood_consent="yes")
             if message == "Eight out of ten":
                 return answer("continue_wave_mood", mood_value=8)
+            if message == "Eight out of twelve":
+                return answer("continue_wave_mood", mood_value=8)
             if message == "I had a good talk with my sister.":
                 return answer("continue_wave_mood", mood_context=message)
         if not facts["observations"]:
@@ -465,6 +470,9 @@ def test_wave_asks_before_recording_a_feeling_and_collects_scale_and_context(gue
     wave(client, path, "I felt great")
     rating = wave(client, path, "Yes", "I felt great")
     assert rating["waiting"] and "whole day" in rating["message"] and "from 0" in rating["message"]
+    other_scale = wave(client, path, "Eight out of twelve", "I felt great\nYes")
+    assert other_scale["message"] == rating["message"] and other_scale["receipt"] is None
+    assert not runner.tools.actions.list_entries(action.id)
     more = wave(client, path, "Eight out of ten", "I felt great\nYes")
     assert more["waiting"] and not more["changed"]
     assert "anything about your day" in more["message"].lower()
@@ -472,11 +480,7 @@ def test_wave_asks_before_recording_a_feeling_and_collects_scale_and_context(gue
     saved = wave(
         client, path, "I had a good talk with my sister.", "I felt great\nYes\nEight out of ten"
     )
-    assert (
-        saved["changed"]
-        and "Thanks for" in saved["message"]
-        and "anything else" in saved["message"]
-    )
+    assert saved["changed"] and saved["message"] == "I logged today’s mood as 8/10."
     (entry,) = runner.tools.actions.list_entries(action.id)
     assert entry.status == "confirmed" and entry.values.mood_value == 8
     assert entry.values.custom_feeling == "great"

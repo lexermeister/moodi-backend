@@ -5,6 +5,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import Field, field_validator, model_validator
 
+from app.schemas.mood_preparation import MoodSupport
 from app.schemas.session_insights import StrictModel
 
 type WaveOperation = Literal[
@@ -23,6 +24,14 @@ type WaveOperation = Literal[
     "clarify_wave",
     "reply_wave",
     "continue_wave_report",
+]
+type WaveClarification = Literal[
+    "action",
+    "completed_action",
+    "report_date",
+    "reminder_day",
+    "reminder_time",
+    "reminder_schedule",
 ]
 
 
@@ -138,6 +147,8 @@ class WaveDecision(StrictModel):
     todo_date: date | None = None
     time: str | None = Field(default=None, pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")
     question: str | None = Field(default=None, max_length=160)
+    reply_kind: MoodSupport | Literal["out_of_scope"] | None = None
+    clarify_about: WaveClarification | None = None
     report: WaveReportDetails | None = None
     skip_details: bool = False
 
