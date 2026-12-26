@@ -13,6 +13,8 @@ The existing GET/POST/PUT `/pre-session-insights` contract keeps the generated p
 
 The existing `THERAPIST_REVIEW_DEMO_ENABLED` switch enables a separate patient-reviewed, shareable fictional sample in the guest workspace. Use the same report component for the patient preview. Its facts and prose come from a server-owned fictional scenario. Guests can put actual health information into a workspace that contains a sample transcript. Their actual logs, edits, schedule, notes and generated brief have no anonymous link.
 
+There is one exception, in Maya's demo week only. After the demo controls have simulated the week, the guest can share that workspace's own generated report from `/api/demo/cycle/report-link`. It needs the same explicit confirmation, carries a fictional-demo label, and leaves out every note a person typed. The workspace must hold Maya's fictional session and no recording of the guest's own. See [Maya's demo](maya-demo.md).
+
 The workspace-authenticated routes use the usual guest headers/cookie and origin checks.
 
 | Method and route | Contract |

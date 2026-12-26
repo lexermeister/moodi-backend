@@ -26,10 +26,19 @@ real time everywhere.
 ### Dates
 
 The transcript is a template. When it is loaded, its dates are written from the visitor's own calendar
-day, so a demo on Monday 4 January says “tomorrow, Tuesday January fifth”. The first reminder is always
+day, so a demo on Monday, January 4 says “tomorrow, Tuesday, January 5”. The first reminder is always
 tomorrow evening, which is still ahead at any hour the demo starts. No timezone is named, so the app
 uses the device's. The to-do lands on the third day, or the Monday after it when that is a weekend,
 because it is an email to a manager.
+
+| | Counted from the session | On Monday, January 4, 2027 |
+| --- | --- | --- |
+| Session | Day 0 | Mon, Jan 4 |
+| Mood check-in | From day 1, every day, 9:00 PM | From Tue, Jan 5 |
+| Slow breathing, 5 minutes | Days 2, 4 and 6, 8:00 AM | Wed, Fri and Sun, from Jan 6 |
+| Email to the manager | Day 3, no time agreed | Thu, Jan 7 |
+| End of the simulated week | Day 7, 9:00 AM | Mon, Jan 11 |
+| Next session | Day 7, 4:00 PM | Mon, Jan 11 |
 
 ### Demo controls
 
@@ -56,3 +65,144 @@ every record it makes is kept, and the app shows **Simulated** beside those reco
 
 The report's numbers, chart and outcomes are calculated from those records. Its words come from the
 normal report prompt when someone opens it.
+
+## What the session should produce
+
+The summary, the actions and their wording come from the normal summary pipeline. The table is what a
+correct extraction of this transcript looks like, and what the offline tests return. A live model will
+word things differently.
+
+| | Mood check-in | Breathing | To-do |
+| --- | --- | --- | --- |
+| Maya says | “Every evening, weekends too”, at nine | “Five minutes at eight in the morning, so I can settle before I open anything” | “I'll email my manager and ask which deadline comes first”, with no time yet |
+| Date | Tomorrow | Day 2 | Day 3 |
+| Time | 9:00 PM | 8:00 AM | **Empty** |
+| Repeats | All seven days | Three days | Once |
+| Reminder on the card | At scheduled time | At scheduled time | Off |
+| Left to the patient | Nothing | Nothing | Choose a time and a reminder |
+
+There is no fourth action. Maya mentions the gym and drops it, the lunch outside is a memory, and the
+two-minute exercise happens in the room. The next session's date is spoken but is not an action.
+
+**The two reminders are preset by the demo, not by the AI.** Maya asks for both of them in the session,
+but the summary has no field for a requested reminder. For her session only, the card starts at “At
+scheduled time” when an action has an agreed day and time. The patient sees it, can change it, and
+still has to add the action. Everywhere else, reminders start off, as before.
+
+The summary should say that low moments come back first and easier ones get missed, that asking a
+question isn't failing, what was agreed, and what to look at next time.
+
+### The manual step
+
+Open the to-do. The day is filled in and Time says Optional. Choose 10:30 AM, set the reminder to “At
+scheduled time”, and add it. Without a time it is saved for the day and has no timed reminder.
+
+### The week that follows, for a session on January 4
+
+| Day | Mood | Also recorded |
+| --- | --- | --- |
+| Tue, Jan 5 | The presenter's own, or 4 | |
+| Wed, Jan 6 | 5 | Breathing, tension 7 → 4 |
+| Thu, Jan 7 | 7 | Email sent |
+| Fri, Jan 8 | 4 | Breathing stopped early, tension 6 → 6 |
+| Sat, Jan 9 | 6 | |
+| Sun, Jan 10 | 6 | Breathing, tension 6 → 3 |
+
+The report then shows 6 of 8 days recorded, breathing “Completed · 2” and “Stopped early · 1”, and the
+email as completed. Weekends and weekdays have different notes, so another start day gives other scores.
+The week is deliberately mixed. It has a difficult late-week evening and a practice that did nothing.
+
+## Presenter script
+
+About two minutes. Use a window at least 1,180 pixels wide so the controls sit beside the phone, and
+have one more tab ready for the therapist.
+
+| | Do | Say | Check that |
+| --- | --- | --- | --- |
+| **Remember** 0:00 | **Load Maya's session** | “Maya just left therapy. Most of what was said will be gone by tomorrow.” | The controls say the summary is being written |
+| 0:15 | **Review summary draft**, then **Mark summary reviewed** | “Moodi writes it down in plain words. Maya decides if it's right.” | Three actions under Action plan |
+| 0:25 | Open **Record mood**, add it. Open **Practice breathing**, add it | “Two of these had a day and time in the conversation, so they're filled in.” | 9:00 PM every day. 8:00 AM on three days, 5 min |
+| 0:40 | Open **Ask which deadline comes first**, choose 10:30 AM, add it | “She never said a time for this one. Moodi doesn't guess. She picks it.” | Time was empty |
+| 0:50 | **Share with therapist → Create review link → Copy**, open it in the other tab, **Approve → Confirm approve** | “Her therapist sees the same plan and approves it.” | “Approved · Decision saved” |
+| **Do** 1:05 | Back in the app, **Next reminder** | “It's tomorrow evening.” | The amber “Demo notification” and the new date in the header |
+| 1:10 | **Open check-in**, type `About a five. Lunch outside helped.`, **Save** | “She answers in her own words, and nothing is saved until she says so.” | “Mood logged 5/10” |
+| **Reflect** 1:25 | **Simulate the week** | “This fills in the rest of a fictional week. Everything it adds is marked Simulated. Her own check-in isn't.” | Journey, with the presenter's 5/10 unmarked |
+| 1:40 | **Prepare for the session** | “Memory said the whole week was bad. The record says something more useful.” | 6 of 8 days, the mood line, three outcomes |
+| 1:55 | **Share with therapist → Confirm and create link** | “She walks in with this, and her therapist can read it first.” | The report opens in the other tab with no edit controls |
+
+**Before going on stage**
+
+1. Press **Start over** in the controls and confirm. That opens a new fictional workspace on real time.
+2. Load Maya's session once and time the live summary. If it takes longer than the talking covers, load
+   it before you start and begin from “Your session summary is ready”.
+3. The report is also written live. Press **Prepare for the session** and keep talking while it loads.
+4. In Chrome on a Mac, creating the *plan* link also opens the computer's own share window. Close it,
+   then press Copy.
+
+**If something goes wrong**
+
+| | Then |
+| --- | --- |
+| The live summary fails | Press **Retry processing**. The transcript is already saved. |
+| Wave doesn't understand the reply | Press **Check in** and answer the guided check-in. The rest of the story is unchanged. |
+| “Moodi had no reminder to send for this one” | The reminder's own rules skipped it, for instance because that day is already logged. Press **Next reminder** again. |
+| The report's words fail | Press **Try again**. The controls and the records are unaffected. |
+| Anything else | **Start over**, or skip to **Simulate the week**. It works right after the plan is confirmed, with no check-in first. |
+
+**Shorter version, about 75 seconds:** skip the therapist's approval of the plan and end on the report
+link, so the therapist appears once.
+
+## Known limitations
+
+- **No native push.** On the web the reminder is Moodi's own in-app card, labelled “Demo notification”.
+  The controls are not in the iPhone app.
+- **Demo time only moves forward.** To go back, start over.
+- **The controls work with Maya's session only.** The other samples and any real recording never show
+  a working clock, and a workspace with a real recording can't be simulated.
+- **A report link shows the report as it was.** It expires after 24 hours of real time or when the
+  workspace ends, and can be revoked. Notes typed by a person are never in it. The generated words can
+  still reflect what someone typed, which the share window says before a link is made.
+- **On a phone, close Moodi's sheet before opening the controls** from the header.
+- **What a live model writes hasn't been checked.** See the next section.
+
+## What is tested, and what isn't
+
+The offline tests and the browser rehearsal use a scripted stand-in for the AI, in
+`tests/maya_demo_fixture.py`. Everything else in them is real: the validators, reminder engine, Wave's
+tools and confirmation, storage, report calculation, links and pages. They prove the flow, dates,
+numbers, permissions and labels. They don't prove that a live model extracts exactly these three
+actions, or how good its wording is.
+
+Before the competition, someone with approval for paid calls should load Maya's session three times on
+staging and check the table under “What the session should produce”, then open one report.
+
+## Deploying it
+
+1. Backend first, then mobile. The new app sends the visitor's time zone when it loads a sample, which
+   an older backend rejects.
+2. Needs `DEMO_TRANSCRIPTS_ENABLED`, `MOOD_REMINDERS_ENABLED`, `CONTEXTUAL_REMINDERS_ENABLED`,
+   `WAVE_AGENT_ENABLED` and `THERAPIST_REVIEW_DEMO_ENABLED`, on a server that hosts guest workspaces.
+   Without reminders the controls say so, and the week can still be simulated.
+3. There are no new settings, keys or packages.
+
+## Running the rehearsal
+
+Build the export and run it from the backend, with Playwright 1.66.0 on `NODE_PATH` as described in
+[private web](private-web.md):
+
+```sh
+WEB=../moodi-mobile/apps/mobile
+(cd "$WEB" && EXPO_NO_DOTENV=1 EXPO_PUBLIC_WORKSPACES=1 EXPO_PUBLIC_AGENT_INSPECTOR=1 npm run build:web)
+MOODI_REVIEW_MAYA=1 MOODI_REVIEW_SCREENSHOTS=/tmp/maya uv run --locked python -m tests.web_review "$WEB/dist"
+```
+
+| Flow | Proves |
+| --- | --- |
+| `story` | The script above from start to finish at 1,280 pixels, with the report's numbers compared to the saved records |
+| `reminders` | Each reminder opens its own kind of action, and time can't move under an open one |
+| `phone`, `small` | The same at 390 and 320 pixels |
+| `hiding` | Hidden controls stay hidden after a reload, and starting over asks first |
+| `isolation` | Two guests stay apart, a second simulation adds nothing, and starting over gives the same week again |
+
+`MOODI_REVIEW_ONLY=story,phone` picks flows and `MOODI_REVIEW_ZONE=Asia/Tokyo` sets the visitor's time
+zone. To click through the offline demo yourself, add `MOODI_REVIEW_SERVE=1 MOODI_REVIEW_PORT=4191`.

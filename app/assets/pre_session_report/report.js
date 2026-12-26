@@ -178,7 +178,8 @@ function moodEvidence(data) {
   if (data.facts.metrics.some(series => series.rated_days < data.facts.eligible_days)) {
     evidence.append(node('p', 'Gaps show days without a saved rating.', 'muted'));
   }
-  if (data.facts.metrics.length && data.facts.partial_first_day) {
+  const ratedFirstDay = data.facts.metrics.some(series => series.ratings.some(rating => rating.day === data.period_start));
+  if (ratedFirstDay && data.facts.partial_first_day) {
     evidence.append(node('p', 'First-day ratings were entered after the previous session began.', 'muted'));
   }
   if (other.length) {

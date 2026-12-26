@@ -295,7 +295,7 @@ def choose(facts: dict):
 
 def maya_provider() -> PlannerFixture:
     provider = PlannerFixture()
-    mock_check_in_models(provider)
+    mock_check_in_models(provider).summary = {"text": "Lunch outside helped a little."}
     parse = provider.responses.parse
     provider.requests = []
 

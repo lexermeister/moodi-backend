@@ -1084,3 +1084,6 @@ It covers suggestions, tools, drafts and consent, interruptions, notes, recall, 
 archive, guest isolation and opened reminders. The check stops if the app changed after the build, because an
 old build gives misleading results. Set `MOODI_REVIEW_SCREENSHOTS` to a folder to keep screenshots,
 or `MOODI_REVIEW_ONLY=mood,retry` to run some of the flows.
+
+[Maya's demo week](docs/maya-demo.md) has its own controls, clock, presenter script and browser rehearsal,
+run with `MOODI_REVIEW_MAYA=1`.
