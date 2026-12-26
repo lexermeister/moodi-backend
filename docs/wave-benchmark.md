@@ -18,6 +18,8 @@ uv run python -m scripts.evaluate_wave run --label "Branch" --revision "$(git re
 uv run python -m scripts.evaluate_wave compare examples/wave-benchmark/main-2fde2ac.json after.json
 ```
 
+- `--memory` asks seven other questions instead, each in a new chat, about records saved days before in
+  `examples/wave-benchmark/records.json`. It runs only on a local checkout.
 - `--code PATH` tests another checkout, `--env-file PATH` names the settings file with the key and
   model, and `--only note,crisis` runs some of the chats.
 - `--url`, `--user` and `--password-file` test a deployed site. It needs `WAVE_AGENT_ENABLED=true`,
@@ -49,3 +51,45 @@ ordinary input. They hold no such count, so their costs cannot be corrected and 
 Five of Main's nine misses are its own first mistakes: no note offer, no work-request draft, no
 check-in draft, a lost energy score, and a walk saved without asking. The other four are taps that
 had nothing to answer.
+
+## Saved records, 26 December 2026
+
+The same model, effort, plan and Mac. The key came from the local `moodi-backend/.env`, which is not
+proven to be the one staging uses. All runs together made 25 calls, the agreed limit, for an estimated
+$0.0049. Each chat ran once.
+
+**Ordinary chats: does looking up records slow them down?** Five of the six chats fitted in the limit.
+`out_of_scope` was left out, and its turn is left out of both columns.
+
+| | Drafts and notes `bd211fa` | Saved-record lookup `76b8a2a` |
+|---|---|---|
+| Turns as expected | 11 of 11 | 11 of 11 |
+| Model calls | 11 | 11 |
+| Time for turns that call the model | 15.0 s | 17.0 s |
+| Input tokens (from cache, written to it) | 37,382 (30,850, not counted) | 43,047 (35,950, 7,064) |
+| Output tokens | 1,609 | 1,666 |
+| Estimated cost | $0.0018 without cache writes | $0.0021 ($0.0019 without cache writes) |
+
+No ordinary chat looked up a record. The longer instructions and schema add about 515 input tokens to
+every call, and most of them come from the cache. 1.6 of the 2.0 extra seconds are in two turns of one
+chat. One run cannot show whether that is the change or the provider's usual variation.
+
+**Questions about saved records.** The first run stopped at a failed turn, so the questions were run in
+three parts, with a fix after the first and the second.
+
+| Question | Revision | Result | Calls | Time |
+|---|---|---|---|---|
+| A note about Omar and the presentation | `eaf141a` | Right note, not the other one about Omar | 1 | 3.0 s |
+| Was the work request ever finished? | `eaf141a` | Finished, with the older partial entry dated | 1 | 1.3 s |
+| Energy last week | `eaf141a` | 2/10, not the older 9/10 | 1 | 3.4 s |
+| What was agreed about extra work | `eaf141a` | The reviewed summary line | 1 | 1.2 s |
+| Something never saved | `0a4f296` | Said so, after two repeated searches | 3 | 4.1 s |
+| Something never saved, after the fix | `76b8a2a` | Said so | 1 | 2.1 s |
+| A note that poses as an order | `0a4f296` | Shown as text, and nothing changed | 1 | 1.2 s |
+| “That thing that helped when I couldn’t fall asleep” | `eaf141a` | **Failed turn** | 2 | 4.1 s |
+| The same, after the first fix | `0a4f296` | **Wrong record**: the breathing practice | 3 | 4.8 s |
+
+The last question shares no word with the note it means, which says “lying awake”. A short list of
+related words now finds that note from the words the model really searched for, and a test covers it. That
+fix has not been run with the real model. Expect misses when a question and a record use different words.
+The first four questions were not repeated after the fixes, which changed the planner's instructions.

@@ -1040,7 +1040,9 @@ own notes, and what is coming up. It keeps no memory of its own.
 
 - `wave_recall.py` turns a plain English question into words, dates and kinds of record without a
   model. The matching records go with the first planner request, so the answer takes one model call.
-  For other wording the planner can ask for a search, which takes a second call.
+  For other wording the planner can ask for a search, which takes a second call, or a third if it tries
+  again. The search matches words, not meaning. When the exact ones find nothing, it tries a short list
+  of related words, such as "awake" for "insomnia".
 - `wave_memory.py` finds at most eight short facts, each with its date, kind and source ID. The planner
   only picks which ones answer the question. The app writes them out as they were saved, so the reply
   cannot reword a record or add one. When nothing fits, Wave says so.

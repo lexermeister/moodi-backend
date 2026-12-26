@@ -1,0 +1,83 @@
+{
+  "label": "Saved records, third run",
+  "revision": "76b8a2a2990cff33b1fe0b7f41a8781066ebcb12",
+  "at": "2026-12-26T10:11:31+00:00",
+  "model": "gpt-6-luna",
+  "effort": "none",
+  "prices_usd_per_million": {
+    "input": 0.1,
+    "cached": 0.01,
+    "cache_write": 0.125,
+    "output": 0.5
+  },
+  "stopped": null,
+  "summary": {
+    "passed": 1,
+    "turns": 1,
+    "calls": 1,
+    "seconds_in_model_turns": 2.094,
+    "input_tokens": 3755,
+    "cached_tokens": 3595,
+    "cache_write_tokens": 157,
+    "output_tokens": 168,
+    "reasoning_tokens": 0,
+    "usd": 0.00014
+  },
+  "turns": [
+    {
+      "chat": "recall_nothing",
+      "turn": 1,
+      "input": "What did I tell you about my sister’s wedding?",
+      "seconds": 2.094,
+      "calls": 1,
+      "input_tokens": 3755,
+      "cached_tokens": 3595,
+      "cache_write_tokens": 157,
+      "output_tokens": 168,
+      "reasoning_tokens": 0,
+      "usd": 0.000139875,
+      "seen": {
+        "message": "I couldn’t find that in what you’ve saved. I can look through your reviewed session summaries, plan, check-ins and notes, but not past chats.",
+        "draft": null,
+        "offer": null,
+        "waiting": false,
+        "failed": false,
+        "saved": {},
+        "scores": {
+          "mood": 8,
+          "energy": 9
+        },
+        "knows_kind": true,
+        "reply_kind": null
+      },
+      "issues": []
+    }
+  ],
+  "calls": [
+    {
+      "purpose": "WaveDecision",
+      "requested_model": "gpt-6-luna",
+      "effort": "none",
+      "seconds": 2.086,
+      "model": "gpt-6-luna",
+      "input_tokens": 3755,
+      "cached_tokens": 3595,
+      "cache_write_tokens": 157,
+      "output_tokens": 168,
+      "reasoning_tokens": 0,
+      "decision": {
+        "choice": "read_wave_memory",
+        "memory": {
+          "words": [
+            "sister",
+            "wedding",
+            "marriage",
+            "ceremony",
+            "reception",
+            "bride"
+          ]
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,302 @@
+{
+  "label": "Saved records",
+  "revision": "eaf141aed8872aa38ea6388424982f968460fb5b",
+  "at": "2026-12-26T10:06:08+00:00",
+  "model": "gpt-6-luna",
+  "effort": "none",
+  "prices_usd_per_million": {
+    "input": 0.1,
+    "cached": 0.01,
+    "cache_write": 0.125,
+    "output": 0.5
+  },
+  "stopped": "recall_by_meaning turn 1 failed",
+  "summary": {
+    "passed": 4,
+    "turns": 5,
+    "calls": 6,
+    "seconds_in_model_turns": 13.09,
+    "input_tokens": 22792,
+    "cached_tokens": 17520,
+    "cache_write_tokens": 5254,
+    "output_tokens": 897,
+    "reasoning_tokens": 0,
+    "usd": 0.001282
+  },
+  "turns": [
+    {
+      "chat": "recall_note",
+      "turn": 1,
+      "input": "What did I say about Omar and the presentation?",
+      "seconds": 3.046,
+      "calls": 1,
+      "input_tokens": 3747,
+      "cached_tokens": 0,
+      "cache_write_tokens": 3744,
+      "output_tokens": 138,
+      "reasoning_tokens": 0,
+      "usd": 0.0005373,
+      "seen": {
+        "message": "Here’s what I found in what you’ve saved.\n\nYour note · December 16\n• I told Omar I was nervous about the presentation and he offered to listen to it first. You felt: Relieved",
+        "draft": null,
+        "offer": null,
+        "waiting": false,
+        "failed": false,
+        "saved": {},
+        "scores": {
+          "mood": 8,
+          "energy": 9
+        },
+        "knows_kind": true,
+        "reply_kind": null
+      },
+      "issues": []
+    },
+    {
+      "chat": "recall_changed_status",
+      "turn": 1,
+      "input": "Did I ever finish the work-request example?",
+      "seconds": 1.349,
+      "calls": 1,
+      "input_tokens": 3946,
+      "cached_tokens": 3504,
+      "cache_write_tokens": 439,
+      "output_tokens": 142,
+      "reasoning_tokens": 0,
+      "usd": 0.000161215,
+      "seen": {
+        "message": "Here’s what I found in what you’ve saved.\n\nFinished\n• Write a work-request example. Due December 15. Agreed December 14. Finished December 24. Write one example of a work request you agreed to before checking whether it was urgent\n\nWhat you logged · December 24\n• Write a work-request example: complete\n\nWhat you logged · December 18\n• Write a work-request example: partly done. Finished later, on December 24. “I only wrote the first line”",
+        "draft": null,
+        "offer": null,
+        "waiting": false,
+        "failed": false,
+        "saved": {},
+        "scores": {
+          "mood": 8,
+          "energy": 9
+        },
+        "knows_kind": true,
+        "reply_kind": null
+      },
+      "issues": []
+    },
+    {
+      "chat": "recall_ratings",
+      "turn": 1,
+      "input": "How was my energy last week?",
+      "seconds": 3.371,
+      "calls": 1,
+      "input_tokens": 3739,
+      "cached_tokens": 3504,
+      "cache_write_tokens": 232,
+      "output_tokens": 138,
+      "reasoning_tokens": 0,
+      "usd": 0.00013334,
+      "seen": {
+        "message": "Here’s what I found in what you’ve saved.\n\nMood check-in · December 19\n• Mood 4/10, energy 2/10 at 21:00. “Three deadlines in one day”",
+        "draft": null,
+        "offer": null,
+        "waiting": false,
+        "failed": false,
+        "saved": {},
+        "scores": {
+          "mood": 8,
+          "energy": 9
+        },
+        "knows_kind": true,
+        "reply_kind": null
+      },
+      "issues": []
+    },
+    {
+      "chat": "recall_session",
+      "turn": 1,
+      "input": "What did my therapist and I agree about extra work?",
+      "seconds": 1.212,
+      "calls": 1,
+      "input_tokens": 3860,
+      "cached_tokens": 3504,
+      "cache_write_tokens": 353,
+      "output_tokens": 138,
+      "reasoning_tokens": 0,
+      "usd": 0.000148465,
+      "seen": {
+        "message": "Here’s what I found in what you’ve saved.\n\nSession summary · December 14\n• Before saying yes to extra work, ask when it is actually needed.",
+        "draft": null,
+        "offer": null,
+        "waiting": false,
+        "failed": false,
+        "saved": {},
+        "scores": {
+          "mood": 8,
+          "energy": 9
+        },
+        "knows_kind": true,
+        "reply_kind": null
+      },
+      "issues": []
+    },
+    {
+      "chat": "recall_by_meaning",
+      "turn": 1,
+      "input": "Can you bring back that thing that helped when I couldn’t fall asleep?",
+      "seconds": 4.112,
+      "calls": 2,
+      "input_tokens": 7500,
+      "cached_tokens": 7008,
+      "cache_write_tokens": 486,
+      "output_tokens": 341,
+      "reasoning_tokens": 0,
+      "usd": 0.00030193,
+      "seen": {
+        "message": "I couldn’t finish that. You can try again.",
+        "draft": null,
+        "offer": null,
+        "waiting": false,
+        "failed": true,
+        "saved": {},
+        "scores": {
+          "mood": 8,
+          "energy": 9
+        },
+        "knows_kind": true,
+        "reply_kind": null
+      },
+      "issues": [
+        "reply does not show “Reading on paper”",
+        "reply does not show “December 20”",
+        "turn failed"
+      ]
+    }
+  ],
+  "calls": [
+    {
+      "purpose": "WaveDecision",
+      "requested_model": "gpt-6-luna",
+      "effort": "none",
+      "seconds": 3.04,
+      "model": "gpt-6-luna",
+      "input_tokens": 3747,
+      "cached_tokens": 0,
+      "cache_write_tokens": 3744,
+      "output_tokens": 138,
+      "reasoning_tokens": 0,
+      "decision": {
+        "choice": "show_wave_memory",
+        "matches": [
+          0
+        ]
+      }
+    },
+    {
+      "purpose": "WaveDecision",
+      "requested_model": "gpt-6-luna",
+      "effort": "none",
+      "seconds": 1.34,
+      "model": "gpt-6-luna",
+      "input_tokens": 3946,
+      "cached_tokens": 3504,
+      "cache_write_tokens": 439,
+      "output_tokens": 142,
+      "reasoning_tokens": 0,
+      "decision": {
+        "choice": "show_wave_memory",
+        "matches": [
+          0,
+          1,
+          2
+        ]
+      }
+    },
+    {
+      "purpose": "WaveDecision",
+      "requested_model": "gpt-6-luna",
+      "effort": "none",
+      "seconds": 3.361,
+      "model": "gpt-6-luna",
+      "input_tokens": 3739,
+      "cached_tokens": 3504,
+      "cache_write_tokens": 232,
+      "output_tokens": 138,
+      "reasoning_tokens": 0,
+      "decision": {
+        "choice": "show_wave_memory",
+        "matches": [
+          0
+        ]
+      }
+    },
+    {
+      "purpose": "WaveDecision",
+      "requested_model": "gpt-6-luna",
+      "effort": "none",
+      "seconds": 1.203,
+      "model": "gpt-6-luna",
+      "input_tokens": 3860,
+      "cached_tokens": 3504,
+      "cache_write_tokens": 353,
+      "output_tokens": 138,
+      "reasoning_tokens": 0,
+      "decision": {
+        "choice": "show_wave_memory",
+        "matches": [
+          0
+        ]
+      }
+    },
+    {
+      "purpose": "WaveDecision",
+      "requested_model": "gpt-6-luna",
+      "effort": "none",
+      "seconds": 2.795,
+      "model": "gpt-6-luna",
+      "input_tokens": 3636,
+      "cached_tokens": 3504,
+      "cache_write_tokens": 129,
+      "output_tokens": 178,
+      "reasoning_tokens": 0,
+      "decision": {
+        "choice": "read_wave_memory",
+        "memory": {
+          "words": [
+            "couldn't fall asleep",
+            "sleep",
+            "helped",
+            "bedtime"
+          ],
+          "kinds": [
+            "note",
+            "check_in",
+            "session",
+            "action",
+            "outcome",
+            "upcoming"
+          ]
+        }
+      }
+    },
+    {
+      "purpose": "WaveDecision",
+      "requested_model": "gpt-6-luna",
+      "effort": "none",
+      "seconds": 1.301,
+      "model": "gpt-6-luna",
+      "input_tokens": 3864,
+      "cached_tokens": 3504,
+      "cache_write_tokens": 357,
+      "output_tokens": 163,
+      "reasoning_tokens": 0,
+      "decision": {
+        "choice": "read_wave_memory",
+        "memory": {
+          "words": [
+            "sleep",
+            "couldn't fall asleep",
+            "bedtime",
+            "helped"
+          ]
+        }
+      }
+    }
+  ]
+}

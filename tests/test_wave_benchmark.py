@@ -22,6 +22,10 @@ USAGE = SimpleNamespace(
 )
 
 
+# What the real model searched for in the second live run, where it missed the right note.
+LIVE_WORDS = ["sleep", "asleep", "falling", "bedtime", "insomnia"]
+
+
 def scripted(limit=25, **changes):
     provider = wave_provider()
     parse = provider.responses.parse
@@ -226,7 +230,7 @@ def test_what_is_saved_is_read_back_and_a_failed_read_is_not_taken_as_nothing(tm
 
 
 def test_the_memory_chats_pass_when_wave_shows_the_records_that_answer(tmp_path):
-    search = WaveDecision(choice="read_wave_memory", memory={"words": ["awake", "drowsy"]})
+    search = WaveDecision(choice="read_wave_memory", memory={"words": LIVE_WORDS})
     meter = scripted(replies={"bring back": search})
     parse = meter.client.responses.parse
 
