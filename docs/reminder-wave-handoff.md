@@ -2,6 +2,9 @@
 
 Status: local prototype for Mason's review, 2026-12-26. Not pushed, merged or deployed.
 
+Updated on `claude/wave-agent-continuity`: an outcome chosen here now shows a draft first, and is saved
+only after **Save**. The base commits below are those of the original handoff.
+
 | Repository | Base commit (`claude/wave-chat-redesign`) | `origin/main` contained in it |
 | --- | --- | --- |
 | moodi-backend | `37bac00d261d2a85d1c22600f875097603366727` | `9d294846291a8e9a72d8fd0752a2e7dd0fe92e57` |
@@ -42,7 +45,7 @@ tap on notification or card
             └─ error, offline, Wave off, Wave busy, no answer in 6 seconds
                          → existing POST …/open and guided form
 tap on a choice
-  ├─ outcome → existing choice turn → existing save → receipt
+  ├─ outcome → existing choice turn → draft → Save → existing save → receipt
   └─ guided  → GET /reminders again → existing POST …/open → form
                └─ no longer there → “That reminder has passed or changed.”
 ```
@@ -86,7 +89,7 @@ opening, change that one module.
 4. A wrong action, kind, day or timezone for a real id is closed too.
 5. Repeating a turn returns the stored reply. Tapping the same reminder while its question is still open
    shows that question again without a new turn.
-6. An outcome is saved once, for the reminder's own day, only after a tap or the person's words. A plan
+6. An outcome is saved once, for the reminder's own day, only after the person saves the draft. A plan
    that changed after the opening is left unlogged. “Don’t log it” still works. A step already logged in
    the guided form is not logged again from the chat.
 7. Chat off, offline, failing or busy: the guided form opens for the same occurrence and the chat shows
