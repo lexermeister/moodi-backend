@@ -990,6 +990,8 @@ and reports the choices and timings for new, matching, incompatible and interrup
 reviews. The conflict uses a label-based check-in versus a numeric 0–10 scale.
 Only the rehearsal injects a Skip during the schedule read.
 
+To compare versions of Wave with the real model, see [the Wave benchmark](docs/wave-benchmark.md).
+
 #### Wave conversation on native devices
 
 Wave chat uses the same scoped actions, reminders and report services as the guided UI.
