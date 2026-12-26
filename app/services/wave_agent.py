@@ -46,7 +46,7 @@ from app.services.actions import ActionConflictError, ActionError, ActionNotFoun
 from app.services.agent_runner import StoredRun
 from app.services.mood_preparation import SUPPORT_MESSAGES
 from app.services.wave_draft import ADD, EDIT, own_words, read_answer
-from app.services.wave_memory import Found, WaveMemory
+from app.services.wave_memory import Found, WaveMemory, shows_records
 from app.services.wave_mood import ASSENT, DECLINE, collect_mood, save_mood
 from app.services.wave_note import (
     EDIT_NOTE,
@@ -267,6 +267,20 @@ class WaveAgent:
             self.runner._publish(run)
             return run
 
+    @staticmethod
+    def without_records(text: str | None) -> str | None:
+        """An app can send back records it showed before they were changed or deleted."""
+        return RECALLED if text and shows_records(text) else text
+
+    def chat_so_far(self) -> list[dict]:
+        return [
+            {
+                "role": item.role,
+                "text": self.without_records(item.text) if item.role == "assistant" else item.text,
+            }
+            for item in self.request.history
+        ]
+
     def replay(self, reply: WaveReply) -> WaveReply:
         if not reply.sources:
             return reply
@@ -458,9 +472,9 @@ class WaveAgent:
                     decision = self.runner.planner.decide_wave(
                         {
                             "message": self.request.message,
-                            "history": [item.model_dump() for item in self.request.history],
+                            "history": self.chat_so_far(),
                             "previous_messages": self.request.previous,
-                            "previous_reply": self.request.previous_reply,
+                            "previous_reply": self.without_records(self.request.previous_reply),
                             "pending_mood": run.wave_mood.model_dump(
                                 mode="json",
                                 exclude={"action_id", "action_revision"},

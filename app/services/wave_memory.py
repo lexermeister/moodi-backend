@@ -507,5 +507,10 @@ class WaveMemory:
         return self.tell(facts) if facts else GONE
 
 
+def shows_records(text: str) -> bool:
+    """Whether this is an earlier reply that `tell` wrote, even if an app cut it short."""
+    return FOUND.replace("’", "'") in " ".join(text.replace("’", "'").split())
+
+
 def _age(fact: Fact) -> int:
     return fact.day.toordinal() if fact.day else 0
