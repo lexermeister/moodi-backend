@@ -54,6 +54,8 @@ keeps "twice a day" in the task.
   and the agreed wording, so nothing disappears from them.
 - Saved actions keep their schedule. The required-time rule covers actions added from new summaries.
 - Reminders stay off until the person turns them on.
+- A single action keeps its agreed day, even when it is approved later. A repeat approved later starts on its
+  next day instead, and keeps its agreed length.
 
 ## Checks
 
