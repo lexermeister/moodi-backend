@@ -3,7 +3,15 @@
 from collections.abc import Sequence
 from datetime import date
 
-from app.schemas.actions import MoodAction, MoodEntry, TodoAction, TodoOutcome
+from app.schemas.actions import (
+    Action,
+    ActivityAction,
+    MoodAction,
+    MoodEntry,
+    PracticeAction,
+    TodoAction,
+    TodoOutcome,
+)
 from app.schemas.activity_attempts import ActivityAttempt
 from app.schemas.journey_notes import JourneyNote
 from app.schemas.practice_attempts import PracticeAttempt
@@ -15,6 +23,16 @@ from app.schemas.wave import (
     WaveOffer,
     WaveReceipt,
 )
+
+
+def label(action: Action) -> str:
+    if isinstance(action, TodoAction):
+        return action.title or action.settings.title or action.settings.exact_task
+    if isinstance(action, ActivityAction):
+        return action.settings.agreed_activity or action.settings.exact_task
+    if isinstance(action, PracticeAction):
+        return action.settings.technique or action.settings.exact_task
+    return "Record mood"
 
 
 def sentence(name: str) -> str:

@@ -1,6 +1,7 @@
 """Keep each confirmed note as its own dated file in one workspace.
 
-Nothing here reaches a model, a reminder, a summary or a shared report.
+Nothing here reaches a reminder, a summary or a shared report. Wave can find a note again when the
+person asks about it, which is the only time a saved note reaches a model.
 """
 
 from datetime import UTC, date, datetime

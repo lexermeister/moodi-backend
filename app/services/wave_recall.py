@@ -1,0 +1,285 @@
+"""Read a plain question about the past into words, dates and kinds of record, without a model.
+
+This only has to catch the clear questions, so their records can go with the first request. The
+planner can still search for anything it misses.
+"""
+
+import re
+from calendar import monthrange
+from collections.abc import Callable
+from datetime import date, timedelta
+
+from app.schemas.session_insights import WEEKDAYS
+from app.schemas.wave import WaveMemoryKind, WaveMemorySearch
+
+ASKING = r"(?:what|when|where|who|which|how|why)"
+OWN = r"(?:i|we|my|our|me)"
+HELPER = r"(?:did|was|were|have|has|had)"
+HAPPENED = rf"(?:{HELPER}|\w+ed|said|told|wrote|spoke|went|felt)"
+LEAD = r"(?:(?:hey|hi|hello|ok|okay|so|and|but|also|well|wave|actually|sorry|please)\b[, ]*)*"
+QUESTION = re.compile(
+    LEAD
+    + "(?:"
+    + "|".join(
+        (
+            # “What did I say” and “what did Omar tell me”, but not “when I was little”.
+            rf"{ASKING}(?! {OWN}\b)(?: \w+){{0,3}}? {HELPER}(?: \w+){{0,3}}? {OWN}\b",
+            rf"{HELPER} {OWN}\b",
+            r"what happened\b",
+            r"(?:what )?do you (?:still )?(?:remember|recall)\b",
+            rf"(?:(?:can|could|would) you (?:please )?)?(?:remind|tell|show) me (?:again )?"
+            rf"(?:{ASKING}|if|whether)\b.*\b{OWN}\b.*\b{HAPPENED}\b",
+            rf"do you know (?:{ASKING}|if|whether)\b.*\b{OWN}\b.*\b{HAPPENED}\b",
+        )
+    )
+    + ")"
+)
+# These ask for what was said or recorded, so only a record can answer them. “Was I too harsh?”
+# also looks back, but it wants a person's answer.
+RECORDED = re.compile(
+    rf"{HELPER}(?: \w+){{0,3}}? (?:say|said|tell|told|write|written|mention\w*|discuss\w*|"
+    r"talk\w*|agree\w*|decide\w*|log\w*|note\w*|record\w*|rate\w*|ever|already|last)\b"
+    r"|\b(?:remember|recall|remind me)\b"
+    rf"|\bwhen {HELPER}\b|\bhow was my (?:mood|energy|sleep|motivation)\b"
+)
+UPCOMING = re.compile(
+    LEAD
+    + r"(?:when(?: is|'?s) (?:my|our)(?: next)?(?: therapy)? (?:session|appointment|visit)\b"
+    + r"|when (?:do|will) (?:i|we) (?:next )?(?:see|meet|speak)\b"
+    + r"|(?:when|what|do|is|have)\b(?!.*\bshould\b).*\b(?:coming up|upcoming)\b)"
+)
+# Reminders and what is still open already have their own current reads.
+ELSEWHERE = re.compile(r"\b(?:reminders?|left|still (?:open|to)|pending|outstanding|remaining)\b")
+
+NAMES: tuple[tuple[re.Pattern[str], tuple[WaveMemoryKind, ...]], ...] = (
+    (re.compile(r"\b(?:notes?|journal|diary)\b"), ("note",)),
+    (
+        re.compile(
+            r"\b(?:check.?ins?|ratings?|rated?|scores?)\b"
+            r"|\bhow\b.*\b(?:mood|energy|sleep|slept|motivation)\b"
+        ),
+        ("check_in",),
+    ),
+    (re.compile(r"\bhow (?:did|have|was) i (?:feel|been|feeling|doing)\b"), ("check_in", "note")),
+    (
+        re.compile(
+            r"\b(?:agreed?|therapist|counsell?or|psychologist|sessions?|appointment|homework)\b"
+            r"|\bwe (?:\w+ )?(?:discuss|talk|decide|say|said|cover|plan|work|go over)"
+        ),
+        ("session", "action"),
+    ),
+    (re.compile(r"\b(?:plans?|actions?|to.?dos?|tasks?)\b"), ("action", "outcome")),
+)
+# Words that only ask, and words that name a kind of record. Neither says what it is about.
+SKIP = frozenset(
+    re.findall(
+        r"\w+",
+        """
+    a about actually again ago all also am an and any anything are around as ask asked at be been
+    before being between but by can could day days did do does doing don done down each else ever
+    every everything for from get give go goes going gone got had happen happened has have having he
+    hello her hers hey hi him his how i if in into is it its just know last let like log logged
+    long look made make many may me mean mention mentioned might mine more most much my need new no
+    not now of off ok okay on once one or our out over please recall remember remind said save
+    saved saw say saying see she should show since so some something speak spoke still such talk
+    talked talking tell than that the their them then there these they thing things think this
+    those thought time times to today told too until up us want was wave we week weeks well went
+    were what when where whether which while who why will with would yes you your yours
+
+    actions action agree agreed appointment check checkin checkins complete completed counsellor
+    counselor decide decided diary discuss discussed feel feeling feelings felt finish finished
+    homework ins journal note notes plan plans psychologist rate rated rating ratings score scores
+    session sessions task tasks therapist therapy todo todos write writing written wrote
+    """,
+    )
+)
+
+MONTHS = re.findall(
+    r"\w+",
+    "january february march april may june july august september october november december",
+)
+COUNTS = {
+    word: number
+    for number, word in enumerate(
+        re.findall(r"\w+", "one two three four five six seven eight nine ten eleven twelve"), 1
+    )
+} | {"a": 1, "couple": 2, "few": 3}
+UNIT_DAYS = {"day": 1, "week": 7, "month": 30}
+
+START = r"(?<!\w)(?:(since|after|before) )?"
+AT = r"(?:(?:in|on|over|during|for|from|at) )?(?:the )?"
+MONTH = r"(?P<month>" + "|".join(f"{name[:3]}(?:{name[3:]})?" for name in MONTHS) + r"|sept)"
+YEAR = r"(?:,? (?P<year>\d{4})\b)?"
+COUNT = r"(?:a (?=couple|few))?(?P<count>\d{1,2}|" + "|".join(COUNTS) + r")(?: of)?"
+UNIT = r"(?P<unit>day|week|month)"
+
+type Days = tuple[date, date]
+
+
+def _month_days(year: int, month: int) -> Days:
+    return date(year, month, 1), date(year, month, monthrange(year, month)[1])
+
+
+def _month(match: re.Match[str]) -> int:
+    return next(index for index, name in enumerate(MONTHS, 1) if name[:3] == match["month"][:3])
+
+
+def _iso(match: re.Match[str], today: date) -> Days:
+    day = date.fromisoformat(match["day"])
+    return day, day
+
+
+def _date(match: re.Match[str], today: date) -> Days:
+    """Without a year, a question about the past means the latest one that has happened."""
+    day = date(int(match["year"] or today.year), _month(match), int(match["day"]))
+    if not match["year"] and day > today:
+        day = day.replace(year=day.year - 1)
+    return day, day
+
+
+def _count(match: re.Match[str]) -> int:
+    return COUNTS.get(match["count"]) or int(match["count"])
+
+
+def _ago(match: re.Match[str], today: date) -> Days:
+    count, size = _count(match), UNIT_DAYS[match["unit"]]
+    if match["count"] in ("couple", "few"):
+        # “A few weeks ago” is loose, so look on both sides of it.
+        return today - timedelta(days=2 * size * count), today - timedelta(days=size)
+    middle, slack = today - timedelta(days=size * count), timedelta(days=size // 2)
+    return middle - slack, middle + slack
+
+
+def _past(match: re.Match[str], today: date) -> Days:
+    count = _count(match) if match["count"] else 1
+    return today - timedelta(days=UNIT_DAYS[match["unit"]] * count), today
+
+
+def _calendar(match: re.Match[str], today: date) -> Days:
+    last = match["which"] == "last"
+    if match["unit"] == "week":
+        start = today - timedelta(days=today.weekday() + 7 * last)
+        return start, start + timedelta(days=6)
+    if match["unit"] == "month":
+        day = today.replace(day=1) - timedelta(days=1) if last else today
+        return _month_days(day.year, day.month)
+    return date(today.year - last, 1, 1), date(today.year - last, 12, 31)
+
+
+def _weekday(match: re.Match[str], today: date) -> Days:
+    back = (today.weekday() - WEEKDAYS.index(match["weekday"]) - 1) % 7 + 1
+    return today - timedelta(days=back), today - timedelta(days=back)
+
+
+def _named_month(match: re.Match[str], today: date) -> Days:
+    month = _month(match)
+    return _month_days(int(match["year"] or today.year - (month > today.month)), month)
+
+
+DATES: tuple[tuple[re.Pattern[str], Callable[[re.Match[str], date], Days]], ...] = tuple(
+    (re.compile(START + AT + phrase), days)
+    for phrase, days in (
+        (r"(?P<day>\d{4}-\d\d-\d\d)\b", _iso),
+        (MONTH + r" (?P<day>\d{1,2})(?:st|nd|rd|th)?\b" + YEAR, _date),
+        (r"(?P<day>\d{1,2})(?:st|nd|rd|th)?(?: of)? " + MONTH + r"\b" + YEAR, _date),
+        (COUNT + " " + UNIT + r"s? ago\b", _ago),
+        (r"(?:past|last) " + COUNT + " " + UNIT + r"s?\b", _past),
+        (r"past (?P<count>)" + UNIT + r"\b", _past),
+        (r"(?P<which>this|last) (?P<unit>week|month|year)\b", _calendar),
+        (r"(?:last )?(?P<weekday>" + "|".join(WEEKDAYS) + r")\b", _weekday),
+        (r"(?:yesterday|last night)\b", lambda _, today: (today - timedelta(days=1),) * 2),
+        (r"(?:today|tonight|this (?:morning|afternoon|evening))\b", lambda _, today: (today,) * 2),
+        (r"(?:lately|recently)\b", lambda _, today: (today - timedelta(days=14), today)),
+    )
+) + (
+    # “May” and “march” are also ordinary words, so a month on its own needs a word before it.
+    (re.compile(START + r"(?:in|during|last|this|from|of) " + MONTH + r"\b" + YEAR), _named_month),
+    (re.compile(r"(?<!\w)(since|after|before) " + MONTH + r"\b" + YEAR), _named_month),
+)
+LAST_SESSION = re.compile(
+    START + r"(?:(?:in|at|during|from) )?(?:(?:my|our|the) )?"
+    r"(?:last|latest|previous|most recent) (?:therapy )?(?:session|appointment|visit)\b"
+)
+
+
+class _Dates:
+    """The dates a question names, taken out of its text so they are not searched as words."""
+
+    def __init__(self, today: date):
+        self.today = today
+        self.since: list[date | None] = []
+        self.until: list[date] = []
+
+    def add(self, match: re.Match[str], days: Days) -> str:
+        first, last = days
+        if match[1] == "before":
+            self.since.append(None)
+            self.until.append(first - timedelta(days=1))
+        else:
+            self.since.append(first)
+            self.until.append(self.today if match[1] else min(last, max(first, self.today)))
+        return " "
+
+    def take(self, text: str) -> str:
+        for pattern, days in DATES:
+
+            def replace(match: re.Match[str], days=days) -> str:
+                try:
+                    return self.add(match, days(match, self.today))
+                except ValueError:
+                    return match[0]  # There is no 31 November.
+
+            text = pattern.sub(replace, text)
+        return text
+
+    def span(self) -> tuple[date | None, date | None]:
+        first = None if None in self.since else min(filter(None, self.since), default=None)
+        return first, max(self.until, default=None)
+
+
+def _find(message: str, *patterns: re.Pattern[str]) -> str | None:
+    """The first sentence that asks one of these."""
+    text = " ".join(message.casefold().replace("’", "'").split())
+    parts = re.split(r"(?<=[.!?;]) ", text)
+    return next((part for part in parts if any(p.match(part) for p in patterns)), None)
+
+
+def needs_record(message: str) -> bool:
+    """Whether only a saved record can answer this, so model text must not."""
+    asked = _find(message, QUESTION)
+    return bool(_find(message, UPCOMING) or (asked and RECORDED.search(asked)))
+
+
+def read_question(
+    message: str, today: date, last_session: Callable[[], date | None]
+) -> WaveMemorySearch | None:
+    """What a plain question about the past asks for, or None for any other message."""
+    if _find(message, UPCOMING):
+        return WaveMemorySearch(kinds=["upcoming"])
+    question = _find(message, QUESTION)
+    if question is None or ELSEWHERE.search(question):
+        return None
+
+    dates = _Dates(today)
+    kinds: list[WaveMemoryKind] = []
+
+    def session(match: re.Match[str]) -> str:
+        if not match[1]:
+            kinds.extend(("session", "action"))
+        day = last_session()
+        return dates.add(match, (day, day)) if day else " "
+
+    text = dates.take(LAST_SESSION.sub(session, question))
+    for pattern, named in NAMES:
+        if pattern.search(text):
+            kinds.extend(named)
+    since, until = dates.span()
+    words = [word for word in re.findall(r"[^\W_]+", re.sub(r"'\w+", "", text)) if word not in SKIP]
+    if not (words or kinds or until):
+        return None
+    return WaveMemorySearch(
+        words=list(dict.fromkeys(words))[:8],
+        kinds=list(dict.fromkeys(kinds)),
+        since=since,
+        until=until,
+    )

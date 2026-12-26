@@ -33,6 +33,7 @@ from app.schemas.wave import (
     PendingWaveReport,
     WaveDecision,
     WaveDraft,
+    WaveMemorySearch,
     WaveOffer,
     WaveOperation,
     WaveReminderRef,
@@ -45,6 +46,7 @@ from app.services.actions import ActionConflictError, ActionError, ActionNotFoun
 from app.services.agent_runner import StoredRun
 from app.services.mood_preparation import SUPPORT_MESSAGES
 from app.services.wave_draft import ADD, EDIT, own_words, read_answer
+from app.services.wave_memory import Found, WaveMemory
 from app.services.wave_mood import ASSENT, DECLINE, collect_mood, save_mood
 from app.services.wave_note import (
     EDIT_NOTE,
@@ -58,6 +60,7 @@ from app.services.wave_note import (
     invite,
     note_day,
 )
+from app.services.wave_recall import needs_record, read_question
 from app.services.wave_reminders import open_reminder
 from app.services.wave_report import collect_report, collect_todo_report, save_report
 from app.services.wave_response import (
@@ -71,6 +74,7 @@ from app.services.wave_ui import (
     action_offer,
     choice_decision,
     find_choice,
+    label,
     maybe_action_offer,
     mood_receipt,
     note_receipt,
@@ -99,13 +103,17 @@ DESTINATIONS = {
     "open_wave_brief": ("brief", "Opening your next-session brief."),
     "open_wave_reminders": ("reminders", "Opening reminders."),
 }
-BASE = {"read_wave_actions", "read_wave_reminders", "clarify_wave", "reply_wave", *DESTINATIONS}
+READS = {"read_wave_actions", "read_wave_reminders", "read_wave_memory"}
+MEMORY = {"read_wave_memory", "show_wave_memory"}
+BASE = {*READS, "clarify_wave", "reply_wave", *DESTINATIONS}
 TARGET_OPERATIONS = {
     "complete_wave_action",
     "log_wave_mood",
     "open_wave_action",
     "update_wave_reminder",
 }
+# Kept in the stored chat in place of the records a reply showed.
+RECALLED = "Moodi showed saved records here."
 # What an open question is waiting for. Anything else is an ordinary clarification.
 PENDING = {
     "wave_report_pending",
@@ -141,16 +149,6 @@ SKIP_DETAILS = re.compile(
 )
 
 
-def label(action):
-    if isinstance(action, TodoAction):
-        return action.title or action.settings.title or action.settings.exact_task
-    if isinstance(action, ActivityAction):
-        return action.settings.agreed_activity or action.settings.exact_task
-    if isinstance(action, PracticeAction):
-        return action.settings.technique or action.settings.exact_task
-    return "Record mood"
-
-
 class WaveAgent:
     def __init__(self, services: State, run_id: UUID, request: WaveTurn):
         self.services = services
@@ -162,6 +160,8 @@ class WaveAgent:
         self.today = datetime.now(self.zone).date()
         self.inventory = []
         self.observations = {}
+        self.memory = WaveMemory(services, self.zone, self.today)
+        self.found: Found | None = None
         self.report_to_summarize: ActivityAttempt | PracticeAttempt | None = None
         self.mood_to_save: MoodAction | None = None
         self.mood_to_summarize: MoodEntry | None = None
@@ -183,10 +183,12 @@ class WaveAgent:
 
     def finish_reply(self, run: StoredRun, reply: WaveReply) -> WaveReply:
         reply = self.with_support(reply)
-        run.wave_question = reply.message
-        self.record_message(run, "assistant", reply.message)
-        reply.archive_after = run.wave_archive_after
-        run.wave_reply = reply
+        # A copy of a saved record would outlive its edits and its deletion, so none is stored.
+        kept = reply.model_copy(update={"message": RECALLED}) if reply.sources else reply
+        run.wave_question = kept.message
+        self.record_message(run, "assistant", kept.message)
+        reply.archive_after = kept.archive_after = run.wave_archive_after
+        run.wave_reply = kept
         run.snapshot.status = "waiting_for_user" if reply.waiting else "completed"
         self.runner._publish(run)
         return reply
@@ -220,7 +222,7 @@ class WaveAgent:
                         raise ValueError("Wave turn already handled")
                 elif run.wave_sequence is None or sequence <= run.wave_sequence:
                     if sequence == run.wave_sequence and run.wave_reply:
-                        raise WaveTurnHandledError(run.wave_reply)
+                        raise WaveTurnHandledError(self.replay(run.wave_reply))
                     raise ValueError("Wave turn already handled")
                 waiting = run.snapshot.status == "waiting_for_user"
                 self.trigger = run.snapshot.events[-1].id if waiting else None
@@ -264,6 +266,11 @@ class WaveAgent:
             self.runner._publish(run)
             return run
 
+    def replay(self, reply: WaveReply) -> WaveReply:
+        if not reply.sources:
+            return reply
+        return reply.model_copy(update={"message": self.memory.retell(reply.sources)})
+
     @staticmethod
     def open_operation(run: StoredRun) -> WaveOperation | None:
         if run.wave_mood:
@@ -305,7 +312,7 @@ class WaveAgent:
             return "resume_report"
         if revise:
             return "user_clarified"
-        if choice in {"read_wave_actions", "read_wave_reminders"}:
+        if choice in READS:
             return "workspace_lookup"
         return "tool_results" if self.observations else "new_request"
 
@@ -432,6 +439,8 @@ class WaveAgent:
                 return self.start_reminder(run, self.request.reminder)
             if self.request.activity_action_id:
                 return self.start_activity_report(run, self.request.activity_action_id)
+            if not (chosen or operation) and self.look_back(run, message):
+                allowed.add("show_wave_memory")
             for _ in range(3):
                 remaining = deadline - monotonic()
                 if remaining <= 0:
@@ -485,6 +494,10 @@ class WaveAgent:
                 elif editing_note and decision.choice != "continue_wave_note":
                     # They were asked for the text of their note, so that is what this is.
                     decision = WaveDecision(choice="continue_wave_note")
+                elif decision.choice in MEMORY and mentions_self_harm(message):
+                    decision = WaveDecision(choice="reply_wave", reply_kind="self_harm")
+                elif self.answered_without_record(decision, message):
+                    decision = WaveDecision(choice="show_wave_memory", matches=self.best_matches())
                 looked = "actions" in self.observations
                 if not looked and (
                     decision.choice == "offer_wave_note"
@@ -498,10 +511,7 @@ class WaveAgent:
                 turn = run.snapshot.events[-1].turn + 1 if run.snapshot.events else 1
                 parent = run.snapshot.events[-1].id if run.snapshot.events else None
                 if not (chosen or skip_details):
-                    revise = self.trigger and choice not in {
-                        "read_wave_actions",
-                        "read_wave_reminders",
-                    }
+                    revise = self.trigger and choice not in READS
                     event = run.event(
                         "replan" if revise else "decision",
                         turn,
@@ -575,16 +585,24 @@ class WaveAgent:
                     reply, outcome = self.execute(decision, target)
                     call.state = "succeeded"
                     call.elapsed_ms = round((monotonic() - started) * 1000)
-                    count = (
-                        len(self.inventory)
-                        if choice in {"read_wave_actions", "read_wave_reminders"}
-                        else None
-                    )
+                    count = None
+                    if choice == "read_wave_memory":
+                        count = len(self.found.facts)
+                    elif choice == "show_wave_memory":
+                        count = len(reply.sources)
+                    elif choice in READS:
+                        count = len(self.inventory)
                     run.event("observation", turn, outcome=outcome, based_on=call.id, count=count)
                     self.runner._publish(run)
                     if reply is None and self.mood_to_save:
                         turn += 1
                         reply = self.finish_mood(run, turn, self.mood_to_save)
+                    if choice == "read_wave_memory":
+                        allowed.discard(choice)
+                        allowed.add("show_wave_memory")
+                        if self.found.facts:
+                            allowed.discard("update_wave_reminder")
+                        continue
                     if reply is None:
                         allowed.discard(choice)
                         allowed.update(
@@ -596,14 +614,15 @@ class WaveAgent:
                                 "offer_wave_note",
                             }
                         )
-                        if choice == "read_wave_reminders":
+                        # A reminder changes without a yes, so never next to saved text that could
+                        # pose as a request.
+                        if choice == "read_wave_reminders" and not (
+                            self.found and self.found.facts
+                        ):
                             allowed.add("update_wave_reminder")
                         continue
                 else:
-                    if run.wave_note and not run.wave_note.consented:
-                        # They moved on without taking up the offer.
-                        run.wave_note = None
-                        run.wave_note_declined = True
+                    self.move_on(run)
                     offer = self.clarify_offer(decision)
                     waiting = self.open_operation(run) is not None
                     draft = None
@@ -682,6 +701,93 @@ class WaveAgent:
         run.wave_reply = reply
         self.runner._stop(run, reason)
         return reply
+
+    @staticmethod
+    def move_on(run: StoredRun) -> None:
+        if run.wave_note and not run.wave_note.consented:
+            # They moved on without taking up the offer.
+            run.wave_note = None
+            run.wave_note_declined = True
+
+    def look_back(self, run: StoredRun, message: str) -> bool:
+        """Read the records a plain question asks for, so the first plan can already use them."""
+        if mentions_self_harm(message):
+            return False
+        call = None
+        started = monotonic()
+        try:
+            asked = read_question(message, self.today, self.memory.last_session)
+            if asked is None:
+                return False
+            turn = run.snapshot.events[-1].turn + 1
+            call = run.event(
+                "tool_call",
+                turn,
+                choice="read_wave_memory",
+                state="running",
+                based_on=run.snapshot.events[-1].id,
+            )
+            outcome = self.read_memory(asked)
+        except Exception:
+            # The planner can still answer, or look for itself.
+            if call:
+                call.state = "failed"
+            return False
+        call.state = "succeeded"
+        call.elapsed_ms = round((monotonic() - started) * 1000)
+        run.event(
+            "observation", turn, outcome=outcome, based_on=call.id, count=len(self.found.facts)
+        )
+        return True
+
+    def read_memory(self, asked: WaveMemorySearch) -> Outcome:
+        self.found = self.memory.search(asked)
+        found = []
+        for index, fact in enumerate(self.found.facts):
+            item = {
+                "index": index,
+                "kind": fact.kind,
+                "date": fact.day.isoformat() if fact.day else None,
+                "text": fact.text,
+            }
+            if fact.status:
+                item["status"] = fact.status
+            found.append(item)
+        self.observations["memory"] = {
+            "searched": asked.model_dump(mode="json", exclude_defaults=True),
+            "found": found,
+            "more": self.found.more,
+        }
+        return "wave_memory_found" if found else "wave_memory_empty"
+
+    def best_matches(self) -> list[int]:
+        return [self.found.facts.index(fact) for fact in self.found.best]
+
+    def answered_without_record(self, decision: WaveDecision, message: str) -> bool:
+        """In a new chat there is nothing else to recall from, so the records have to answer."""
+        return (
+            self.found is not None
+            and decision.choice == "reply_wave"
+            and not (self.request.history or self.request.previous)
+            and needs_record(message)
+        )
+
+    def show_memory(self, decision: WaveDecision) -> tuple[WaveReply, Outcome]:
+        """The planner picks which facts answer the question. The app writes them out."""
+        if any(index < 0 or index >= len(self.found.facts) for index in decision.matches):
+            raise ValueError("Invalid Wave memory")
+        self.move_on(self.run)
+        facts = [self.found.facts[index] for index in dict.fromkeys(decision.matches)]
+        waiting = self.open_operation(self.run) is not None
+        return WaveReply(
+            message=self.memory.tell(facts, self.found.more if facts else 0),
+            waiting=waiting,
+            can_skip=waiting,
+            # Looking something up leaves the unsaved draft where it was.
+            offer=self.offer if waiting and self.draft else None,
+            draft=self.draft if waiting else None,
+            sources=[fact.source for fact in facts],
+        ), "wave_memory_found" if facts else "wave_memory_empty"
 
     def choice_closed(self, run: StoredRun) -> WaveReply:
         turn = run.snapshot.events[-1].turn if run.snapshot.events else 0
@@ -821,7 +927,11 @@ class WaveAgent:
 
     def execute(self, decision: WaveDecision, target) -> tuple[WaveReply | None, Outcome]:
         choice = decision.choice
-        if choice in {"read_wave_actions", "read_wave_reminders"}:
+        if choice == "read_wave_memory":
+            return None, self.read_memory(decision.memory or WaveMemorySearch())
+        if choice == "show_wave_memory" and self.found:
+            return self.show_memory(decision)
+        if choice in READS:
             reminders = choice == "read_wave_reminders"
             self.read(reminders)
             return None, "wave_reminders_found" if reminders else "wave_actions_found"

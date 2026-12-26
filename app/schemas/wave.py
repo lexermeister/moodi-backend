@@ -11,6 +11,8 @@ from app.schemas.session_insights import MoodMeasurement, StrictModel
 type WaveOperation = Literal[
     "read_wave_actions",
     "read_wave_reminders",
+    "read_wave_memory",
+    "show_wave_memory",
     "show_wave_actions",
     "complete_wave_action",
     "log_wave_mood",
@@ -167,6 +169,18 @@ type WaveDraftField = Literal[
 ]
 
 
+type WaveMemoryKind = Literal["note", "check_in", "session", "action", "outcome", "upcoming"]
+
+
+class WaveMemorySearch(StrictModel):
+    """What to look for in saved records. An empty list or date leaves that part open."""
+
+    words: list[str] = Field(default_factory=list, max_length=8)
+    kinds: list[WaveMemoryKind] = Field(default_factory=list, max_length=6)
+    since: date | None = None
+    until: date | None = None
+
+
 class WaveDecision(StrictModel):
     """What the planner read in a message. It has no way to say that something was confirmed."""
 
@@ -196,6 +210,7 @@ class WaveDecision(StrictModel):
     note_text: str | None = Field(default=None, max_length=1500)
     note_feeling: str | None = Field(default=None, max_length=500)
     note_requested: bool = False
+    memory: WaveMemorySearch | None = None
 
 
 type WaveActionKind = Literal["mood", "activity", "practice", "todo"]
@@ -280,4 +295,6 @@ class WaveReply(StrictModel):
     # The next message is the text of their note. This is what it says so far.
     compose: str | None = None
     receipt: WaveReceipt | None = None
+    # The saved records this reply shows, such as note:<id>. The stored reply keeps only these.
+    sources: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
     failed: bool = False

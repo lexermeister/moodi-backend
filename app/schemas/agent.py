@@ -120,6 +120,8 @@ type Outcome = Literal[
     "limit",
     "unavailable",
     "wave_actions_found",
+    "wave_memory_found",
+    "wave_memory_empty",
     "wave_no_match",
     "wave_message_received",
     "wave_activity_selected",

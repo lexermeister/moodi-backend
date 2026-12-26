@@ -115,6 +115,9 @@ def wave_provider():
                 outcome="completed",
                 report={"actual_minutes": 10, "how_it_went": facts["message"]},
             )
+        if "memory" in facts["observations"]:
+            found = facts["observations"]["memory"]["found"]
+            return answer("show_wave_memory", matches=[item["index"] for item in found])
         if "long story" in text:
             return answer("reply_wave", question="That sounds like a lot to carry. " * 4)
         if "record a session" in text:
