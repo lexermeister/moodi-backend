@@ -15,6 +15,7 @@ from PIL import Image
 
 from app.core.config import Settings
 from app.main import create_app
+from app.schemas.action_schedule import ActionSchedule
 from app.schemas.actions import PracticeAction, PracticeActionSettings
 from app.services.therapist_snapshot import _shared_action
 from tests.test_practice_actions import candidate as practice_candidate
@@ -83,7 +84,9 @@ def summary_payload(draft, **updates):
     } | updates
 
 
-def confirm_plan(patient, base, draft, *, todo_details=None, skip_todo=False):
+def confirm_plan(
+    patient, base, draft, *, todo_details=None, skip_todo=False, activity_schedule=None
+):
     actions = []
     for candidate in draft["result"]["action_candidates"]:
         if candidate["type"] == "todo":
@@ -104,8 +107,15 @@ def confirm_plan(patient, base, draft, *, todo_details=None, skip_todo=False):
                     "timing",
                     "reference_period",
                 )
-            } | {"reminder_time": "19:15", "reminder_time_zone": "Asia/Dubai"}
+            }
+            if activity_schedule is None:
+                settings |= {"reminder_time": "19:15", "reminder_time_zone": "Asia/Dubai"}
             skip = False
+        schedule = (
+            activity_schedule
+            if candidate["type"] == "do_enjoyable_or_meaningful_activity"
+            else None
+        )
         action_review = read(
             patient.put(
                 base + f"/action-candidates/{candidate['id']}/review",
@@ -113,6 +123,7 @@ def confirm_plan(patient, base, draft, *, todo_details=None, skip_todo=False):
                 | {
                     "disposition": "reject" if skip else "activate",
                     "settings": None if skip else settings,
+                    "schedule": schedule,
                 },
             )
         )
@@ -156,6 +167,32 @@ def reviewer_post(browser, path, token, **options):
         headers={"X-Moodi-Review": token} | options.pop("headers", {}),
         **options,
     )
+
+
+def test_structured_activity_preserves_agreed_relative_timing(tmp_path):
+    app = guest_app(tmp_path)
+    with guest(app) as patient:
+        open_workspace(patient)
+        base, draft = create_sample(patient)
+        read(patient.put(base + "/insights/review", json=summary_payload(draft)))
+        activity, _ = confirm_plan(
+            patient, base, draft, activity_schedule={"time": "19:15", "time_zone": "Asia/Dubai"}
+        )
+        assert activity["schedule"]["date"] is None
+        assert activity["schedule"]["repeat"] is None
+        assert activity["schedule"]["time"] == "19:15"
+        assert activity["schedule"]["time_zone"] == "Asia/Dubai"
+        _, token = share(patient, base + PUBLIC)
+        snapshot = read(reviewer_post(guest(app), "snapshot", token))["snapshot"]
+
+    assert snapshot["actions"][0] == {
+        "title": "Take a five-minute walk",
+        "instructions": ACTIVITY,
+        "details": {
+            "Time": "19:15 (Asia/Dubai)",
+            "Agreed timing": "Second evening after the session, 7:15 p.m. Dubai time",
+        },
+    }
 
 
 def revise_summary(patient, base, draft, revised_item):
@@ -578,14 +615,49 @@ def test_mood_plan_and_reminder_keep_using_saved_schedule(tmp_path):
         )
 
 
-def test_practice_snapshot_has_instruction_details_without_patient_history():
+@pytest.mark.parametrize(
+    ("frequency", "timing", "schedule", "expected_schedule"),
+    [
+        (
+            "Every other day",
+            "Before lunch",
+            None,
+            {"Frequency": "Every other day", "When": "Before lunch"},
+        ),
+        (
+            "Every other day",
+            "Before lunch",
+            {"time": "11:30"},
+            {
+                "Time": "11:30 (Asia/Dubai)",
+                "Agreed timing": "Before lunch",
+                "Agreed frequency": "Every other day",
+            },
+        ),
+        (
+            "Every day",
+            "2027-05-12",
+            {"date": "2027-05-12", "repeat": "daily"},
+            {"Starts": "2027-05-12", "Frequency": "Daily"},
+        ),
+        (
+            "One-off",
+            "at 11:30 a.m.",
+            {"time": "11:30"},
+            {"Time": "11:30 (Asia/Dubai)"},
+        ),
+    ],
+)
+def test_practice_snapshot_has_instruction_details_without_patient_history(
+    frequency, timing, schedule, expected_schedule
+):
     candidate = practice_candidate(
         technique="Slow exhale",
         duration_minutes=4,
         repetitions="Two rounds",
         limits="Pause if uncomfortable",
-        frequency="Every other day",
-        timing="Before lunch",
+        frequency=frequency,
+        timing=timing,
         resource_url="https://example.invalid/practice",
     )
     action = PracticeAction(
@@ -597,6 +669,9 @@ def test_practice_snapshot_has_instruction_details_without_patient_history():
         candidate_id=candidate.id,
         source_ids=candidate.source_ids,
         source_excerpt=candidate.source_excerpt,
+        schedule=ActionSchedule.model_validate({"time_zone": "Asia/Dubai"} | schedule)
+        if schedule
+        else None,
         settings=PracticeActionSettings(
             **candidate.model_dump(
                 include={
@@ -621,7 +696,6 @@ def test_practice_snapshot_has_instruction_details_without_patient_history():
         "Duration": "4 min",
         "Repetitions": "Two rounds",
         "Limits": "Pause if uncomfortable",
-        "Frequency": "Every other day",
-        "When": "Before lunch",
+        **expected_schedule,
         "Resource": "https://example.invalid/practice",
     }

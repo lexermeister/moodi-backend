@@ -1,4 +1,5 @@
 import json
+import re
 from dataclasses import dataclass
 from hashlib import sha256
 from typing import Literal
@@ -164,7 +165,9 @@ def _shared_action(candidate: ActionCandidate, action: Action) -> SharedAction:
             scale = settings.configuration.scale
             details["Scale"] = f"0 ({scale.minimum_label}) to 10 ({scale.maximum_label})"
         if action.schedule:
-            details.update(_schedule_details(action.schedule))
+            details.update(
+                _schedule_details(action.schedule, candidate if candidate.source_ids else None)
+            )
             if action.schedule.date is None:
                 details["Schedule"] = "Record when you want to"
             return _action("Record mood", settings.exact_task, details)
@@ -204,7 +207,7 @@ def _shared_action(candidate: ActionCandidate, action: Action) -> SharedAction:
             settings.exact_task,
             {
                 **(
-                    _schedule_details(action.schedule)
+                    _schedule_details(action.schedule, candidate)
                     if action.schedule
                     else {
                         "Frequency": settings.frequency,
@@ -248,7 +251,7 @@ def _shared_action(candidate: ActionCandidate, action: Action) -> SharedAction:
                 "Repetitions": settings.repetitions,
                 "Limits": settings.limits,
                 **(
-                    _schedule_details(action.schedule)
+                    _schedule_details(action.schedule, candidate)
                     if action.schedule
                     else {
                         "Frequency": settings.frequency,
@@ -266,7 +269,7 @@ def _shared_action(candidate: ActionCandidate, action: Action) -> SharedAction:
         return _action(
             action.title or "To-do",
             action.settings.exact_task,
-            _schedule_details(action.schedule)
+            _schedule_details(action.schedule, candidate)
             if action.schedule
             else {"Agreed timing": action.agreed_timing, "Due date": action.settings.due_date},
         )
@@ -274,17 +277,52 @@ def _shared_action(candidate: ActionCandidate, action: Action) -> SharedAction:
     raise ShareBlocked("actions")
 
 
-def _schedule_details(schedule: ActionSchedule) -> dict:
+def _schedule_details(
+    schedule: ActionSchedule,
+    candidate: EnjoyableActivityCandidate
+    | PracticeCandidate
+    | RecordMoodCandidate
+    | TodoCandidate
+    | None,
+) -> dict:
     frequencies = {"daily": "Daily", "weekdays": "Weekdays", "weekly": "Weekly"}
     frequency = frequencies.get(schedule.repeat)
     if schedule.repeat == "weekly" and schedule.date:
         frequency = f"Weekly on {WEEKDAYS[schedule.date.weekday()]}"
-    return {
+    details = {
         "Starts" if schedule.repeat else "Date": schedule.date,
         "Time": f"{schedule.time} ({schedule.time_zone})" if schedule.time else None,
         "Frequency": frequency,
         "Ends": schedule.end_date,
     }
+    if candidate is None:
+        return details
+
+    # The patient sees agreed wording that adds context to the editable calendar schedule.
+    instructions = candidate.exact_task.casefold()
+    timing = (candidate.timing or "").strip()
+    timing_text = timing.casefold().rstrip(".!?")
+    simple_date = schedule.date and re.fullmatch(r"\d{4}-\d{2}-\d{2}", timing_text)
+    simple_time = schedule.time and re.fullmatch(
+        r"(?:at )?(?:(?:1[0-2]|0?[1-9])(?::[0-5]\d)?\s*[ap]\.?m|(?:[01]\d|2[0-3]):[0-5]\d)",
+        timing_text,
+    )
+    if timing_text and timing_text not in instructions and not (simple_date or simple_time):
+        details["Agreed timing"] = timing
+
+    agreed_frequency = (
+        "" if isinstance(candidate, TodoCandidate) else (candidate.frequency or "").strip()
+    )
+    cadence_text = agreed_frequency.casefold().rstrip(".!?")
+    one_off = re.fullmatch(r"once|one[- ]off", cadence_text)
+    simple_repeat = schedule.repeat and re.fullmatch(
+        r"daily|weekdays|weekly|(?:once )?(?:each|every) (?:day|weekday|week)"
+        r"|once a (?:day|week)|on weekdays",
+        cadence_text,
+    )
+    if cadence_text and cadence_text not in instructions and not (one_off or simple_repeat):
+        details["Agreed frequency"] = agreed_frequency
+    return details
 
 
 def _require_original(settings: StrictModel, candidate: ActionCandidate, *fields: str) -> None:
