@@ -131,3 +131,31 @@ the past, so it counts as something the person told Wave. After it, the model's 
 follow-up about a deleted record. Neither gap is fixed in `ee6b53d`. A follow-up with no match was not run.
 
 The full record is in `examples/wave-benchmark/live-ee6b53d.json`.
+
+### Fixed since, and checked only offline
+
+No more live calls were made. The planner's instructions did not change.
+
+- "When was that?", "show me that again" and similar follow-ups now read exactly the records the last
+  answer showed. The app answers, with **no model call**. If all of them are gone it says so, and if some
+  are, it shows the rest and says that some are missing.
+- "What else?" and "what about last month?" do one fresh search, and the planner cannot search again. If
+  nothing is found, Wave says so. A message that names a subject still goes to the planner once, because
+  only the planner can catch a need for support that the fixed word list misses.
+- Asking for something no longer counts as telling Wave about it. The model's own words can never answer a
+  follow-up about records.
+
+`tests/test_wave_meaning.py` replays the decisions in `live-ee6b53d.json`, second search included. On
+`ee6b53d` they give the same wrong reply as the live run. Now the last two turns make no calls and end
+with "What I found then has since been changed or deleted." The `recallSleep` browser flow runs the same
+chat with a planner that refuses both follow-ups.
+
+What this does not cover:
+
+- Follow-ups are recognised from a list of English wordings, and only straight after an answer from the
+  records. Any other wording goes to the planner as a new message, where it can search or answer itself.
+- An edited record shows its new text, without a sign that it was edited.
+- A sentence that both tells and asks, such as "My sister is moving, can you believe it?", counts as
+  asking. Wave may then say it found nothing saved about it. A request with no question mark or asking
+  word, such as "that thing that helped me sleep", still counts as telling.
+- If the records cannot be read, a follow-up that names a subject goes to the planner without them.

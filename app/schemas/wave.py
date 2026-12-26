@@ -187,8 +187,9 @@ class WaveRecall(StrictModel):
     search: WaveMemorySearch
     # What the person called it, in their words.
     words: list[str] = Field(default_factory=list)
-    # The sources of the records shown so far.
+    # The sources of the records shown so far, and of those the last answer showed.
     shown: list[str] = Field(default_factory=list)
+    last: list[str] = Field(default_factory=list)
 
 
 class WaveDecision(StrictModel):

@@ -154,7 +154,7 @@ def follow(message):
     ],
 )
 def test_asking_for_more_repeats_the_search_without_what_was_shown(message):
-    assert follow(message) == FollowUp(OMAR, more=True)
+    assert follow(message) == FollowUp(OMAR, more=True, fixed=True)
 
 
 @pytest.mark.parametrize(
@@ -169,41 +169,79 @@ def test_asking_for_more_repeats_the_search_without_what_was_shown(message):
         "Can you show me that again?",
         "What did I say exactly?",
         "How did I feel about it?",
+        "What was that again?",
+        "Can you bring that back up?",
+        "Show me that note again please",
+        "When was that again?",
+        "When exactly was that?",
+        "When was this from?",
+        "Remind me when that was",
+        "Can you tell me what day that was?",
+        "What day did I write that?",
+        "Which day did that happen?",
+        "Was that last week?",
+        "What did it say?",
+        "What did that note say again?",
+        "Remind me what it said",
+        "Show me again",
+        "Can you show them to me one more time?",
+        "Read it back to me",
+        "Can I see that again?",
+        "Can you find that again?",
+        "One more time",
+        "Again?",
+        "Thanks, when was that?",
+        "Great. When was that?",
     ],
 )
 def test_asking_about_what_was_shown_reads_the_same_records_again(message):
-    assert follow(message) == FollowUp(OMAR, same=True)
+    assert follow(message) == FollowUp(OMAR, same=True, fixed=True)
 
 
 @pytest.mark.parametrize(
-    ("message", "changes"),
+    ("message", "changes", "fixed"),
     [
-        ("What about last month?", {"since": date(2026, 11, 1), "until": date(2026, 11, 30)}),
-        ("And before November?", {"since": None, "until": date(2026, 10, 31)}),
+        ("What about last month?", {"since": date(2026, 11, 1), "until": date(2026, 11, 30)}, True),
+        ("And before November?", {"since": None, "until": date(2026, 10, 31)}, True),
         (
             "What about last session?",
             {"kinds": ["session", "action"], "since": SESSION, "until": SESSION},
+            False,
         ),
-        ("And my sister?", {"words": ["sister"], "kinds": [], "since": None}),
-        ("What about work?", {"words": ["work"], "kinds": [], "since": None}),
+        ("And my sister?", {"words": ["sister"], "kinds": [], "since": None}, False),
+        ("What about work?", {"words": ["work"], "kinds": [], "since": None}, False),
+        ("Thanks. What about work?", {"words": ["work"], "kinds": [], "since": None}, False),
+        (
+            "What about my good friend?",
+            {"words": ["good", "friend"], "kinds": [], "since": None},
+            False,
+        ),
     ],
 )
-def test_a_follow_up_changes_only_what_it_names(message, changes):
-    assert follow(message) == FollowUp(OMAR.model_copy(update=changes))
+def test_a_follow_up_changes_only_what_it_names(message, changes, fixed):
+    """Only fixed words and dates may skip the model. It reads anything else for support."""
+    assert follow(message) == FollowUp(OMAR.model_copy(update=changes), fixed=fixed)
 
 
 @pytest.mark.parametrize(
-    ("message", "changes"),
+    ("message", "changes", "fixed"),
     [
         (
             "Anything else from last month?",
             {"since": date(2026, 11, 1), "until": date(2026, 11, 30)},
+            True,
         ),
-        ("What else did I say about my sister?", {"words": ["sister"], "kinds": [], "since": None}),
+        (
+            "What else did I say about my sister?",
+            {"words": ["sister"], "kinds": [], "since": None},
+            False,
+        ),
+        # No word here is one to search for, but a model still has to read it.
+        ("What else about being gone?", {}, False),
     ],
 )
-def test_more_can_also_name_a_date_or_a_subject(message, changes):
-    assert follow(message) == FollowUp(OMAR.model_copy(update=changes), more=True)
+def test_more_can_also_name_a_date_or_a_subject(message, changes, fixed):
+    assert follow(message) == FollowUp(OMAR.model_copy(update=changes), more=True, fixed=fixed)
 
 
 @pytest.mark.parametrize(
@@ -216,6 +254,20 @@ def test_more_can_also_name_a_date_or_a_subject(message, changes):
         "Okay, do that",
         "That was hard",
         "What else should I do today?",
+        "What about my reminders?",
+        "Can you bring him back?",
+        "Can you bring them back?",
+        "Can you tell him?",
+        "Can I see her again?",
+        "I want to see him again",
+        "What did he say?",
+        "It happened again",
+        "Not again",
+        "That was last week",
+        "Was that my fault?",
+        "Was that normal?",
+        "When will that happen?",
+        "Can you show me how to breathe?",
         "Anything else I need to do?",
         "What else can you do?",
         "What about going for a walk?",

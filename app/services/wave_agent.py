@@ -76,6 +76,7 @@ from app.services.wave_recall import (
     follow_up,
     needs_record,
     read_question,
+    statements,
     subject,
 )
 from app.services.wave_reminders import open_reminder
@@ -353,7 +354,8 @@ class WaveAgent:
             return reply.model_copy(update={"message": LOST})
         facts = self.memory.again(reply.sources).facts
         words = run.wave_recall.words if run.wave_recall else []
-        message = self.memory.tell(facts, words=words)[0] if facts else GONE
+        missing = len(facts) < len(reply.sources)
+        message = self.memory.tell(facts, words=words, missing=missing)[0] if facts else GONE
         return reply.model_copy(update={"message": message})
 
     @staticmethod
@@ -524,8 +526,15 @@ class WaveAgent:
                 return self.start_reminder(run, self.request.reminder)
             if self.request.activity_action_id:
                 return self.start_activity_report(run, self.request.activity_action_id)
-            if not (chosen or operation) and self.look_back(run, message):
+            if not chosen and self.look_back(run, message, only_follow_up=bool(operation)):
                 allowed.add("show_wave_memory")
+                if self.follows:
+                    # The planner may pick from what was read here, but not look for anything else.
+                    allowed.discard("read_wave_memory")
+                    if self.follows.fixed and (self.follows.same or not self.found.facts):
+                        # Nothing is left to choose or to read, so no model is asked.
+                        everything = list(range(len(self.found.facts)))
+                        chosen = WaveDecision(choice="show_wave_memory", matches=everything)
             for left in (2, 1, 0):
                 if not left:
                     # The last step has to answer.
@@ -587,8 +596,15 @@ class WaveAgent:
                     decision = WaveDecision(choice="continue_wave_note")
                 elif decision.choice in MEMORY and mentions_self_harm(message):
                     decision = WaveDecision(choice="reply_wave", reply_kind="self_harm")
-                elif decision.choice == "read_wave_memory" and self.found and not left:
-                    # It has looked twice, and nothing fits.
+                elif self.follows and not self.found.facts:
+                    # There is nothing to show, and nothing else may stand in for it.
+                    decision = WaveDecision(choice="show_wave_memory")
+                elif (
+                    decision.choice == "read_wave_memory"
+                    and self.found
+                    and (self.follows or not left)
+                ):
+                    # It has looked as often as it may, and nothing fits.
                     decision = WaveDecision(choice="show_wave_memory")
                 elif self.answered_without_record(decision, message):
                     decision = WaveDecision(choice="show_wave_memory", matches=self.best_matches())
@@ -807,8 +823,11 @@ class WaveAgent:
             run.wave_note = None
             run.wave_note_declined = True
 
-    def look_back(self, run: StoredRun, message: str) -> bool:
-        """Read the records a plain question asks for, so the first plan can already use them."""
+    def look_back(self, run: StoredRun, message: str, only_follow_up: bool = False) -> bool:
+        """Read the records a plain question asks for, so the first plan can already use them.
+
+        With `only_follow_up`, only a question about the answer just given counts.
+        """
         if mentions_self_harm(message):
             return False
         call = None
@@ -817,8 +836,10 @@ class WaveAgent:
             last_session = self.memory.last_session
             if self.earlier:
                 asked = follow_up(message, self.earlier.search, self.today, last_session)
-                if asked and (self.earlier.shown or not asked.same):
+                if asked and (self.earlier.last or not asked.same):
                     self.follows = asked
+            if only_follow_up and not self.follows:
+                return False
             asked = self.follows and self.follows.search
             asked = asked or read_question(message, self.today, last_session)
             if asked is None:
@@ -836,10 +857,13 @@ class WaveAgent:
             )
             outcome = self.read_memory(asked)
         except Exception:
-            # The planner can still answer, or look for itself.
-            self.follows = None
             if call:
                 call.state = "failed"
+            if self.follows and self.follows.fixed:
+                # Only those records can answer, so nothing else gets to try.
+                raise
+            # The planner can still answer, or look for itself.
+            self.follows = None
             return False
         call.state = "succeeded"
         call.elapsed_ms = round((monotonic() - started) * 1000)
@@ -852,12 +876,11 @@ class WaveAgent:
         if not self.read_saved_text:
             # Words picked with a record in view may come from it, so they are not kept for later.
             self.asked = asked
-        shown = self.earlier.shown if self.earlier and self.follows else []
-        if self.follows and self.follows.same and self.found is None:
-            self.found = self.memory.again(shown)
+        if self.follows and self.follows.same:
+            self.found = self.memory.again(self.earlier.last)
         else:
             more = self.follows and self.follows.more
-            self.found = self.memory.search(asked, skip=shown if more else ())
+            self.found = self.memory.search(asked, skip=self.earlier.shown if more else ())
         self.read_saved_text |= bool(self.found.facts)
         found = []
         for index, fact in enumerate(self.found.facts):
@@ -882,36 +905,39 @@ class WaveAgent:
         return [
             self.found.facts.index(fact)
             for fact in self.found.best
-            if not self.words or self.follows or mentions(fact, self.words)
+            if not self.words or mentions(fact, self.words)
         ]
 
     def answered_without_record(self, decision: WaveDecision, message: str) -> bool:
-        """Only a record can answer a question about records, unless they told Wave in this chat."""
-        return (
-            self.found is not None
-            and decision.choice == "reply_wave"
-            and (self.follows is not None or self.chose_to_look or needs_record(message))
-            and not self.told_here()
-        )
+        """Only a record can answer a question about records, unless they told Wave in this chat.
+
+        A follow-up is about the records themselves, so what they told Wave does not count.
+        """
+        if self.found is None or decision.choice != "reply_wave":
+            return False
+        about_records = self.chose_to_look or needs_record(message)
+        return self.follows is not None or (about_records and not self.told_here())
 
     def told_here(self) -> bool:
         """Whether the person said something about this earlier in the chat, beyond asking."""
         said = [item.text for item in self.request.history if item.role == "user"]
-        said = [text for text in said if not needs_record(text)]
-        if self.request.previous:
-            said.append(self.request.previous)
-        words = stems(self.asked.words)
-        if not words:
-            return bool(said) and not self.follows
-        return any(set(words) & set(stems([text])) for text in said)
+        said = list(filter(None, map(statements, [*said, self.request.previous or ""])))
+        words = set(stems(self.asked.words))
+        return any(words & set(stems([text])) for text in said) if words else bool(said)
 
     def remember(self, run: StoredRun, sources: list[str] | None = None) -> None:
         """Keep what they asked for, so a short follow-up can look again."""
-        before = self.earlier.shown if self.earlier and self.follows else []
+        before, last = [], sources or []
+        if self.earlier and self.follows:
+            before = self.earlier.shown
+            if self.follows.same or (self.follows.more and not last):
+                # Still about the same ones, also when some of them are gone by now.
+                last = self.earlier.last
         run.wave_recall = WaveRecall(
             search=self.asked,
             words=self.words,
-            shown=list(dict.fromkeys([*before, *(sources or [])])),
+            shown=list(dict.fromkeys([*before, *last])),
+            last=last,
         )
 
     def show_memory(self, decision: WaveDecision) -> tuple[WaveReply, Outcome]:
@@ -922,10 +948,14 @@ class WaveAgent:
         facts = [self.found.facts[index] for index in dict.fromkeys(decision.matches)]
         message, sources = NOT_FOUND, []
         if facts:
-            # The records they are asking about are theirs, whatever words an edit left in them.
-            shown = self.earlier.shown if self.earlier and self.follows else []
-            known = all(fact.source in shown for fact in facts)
-            message, sources = self.memory.tell(facts, self.found.more, [] if known else self.words)
+            same = self.follows is not None and self.follows.same
+            message, sources = self.memory.tell(
+                facts,
+                self.found.more,
+                # What they are asking about is theirs, whatever words an edit left in it.
+                words=[] if same else self.words,
+                missing=same and len(facts) < len(self.earlier.last),
+            )
         elif self.follows and self.follows.same and not self.found.facts:
             message = GONE
         elif self.follows and self.follows.more and self.earlier.shown:

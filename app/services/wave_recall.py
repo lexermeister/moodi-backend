@@ -53,6 +53,10 @@ UPCOMING = re.compile(
 PLEASE = r"(?: please)?[ .!?]*"
 CAN_YOU = r"(?:(?:can|could|would|will) you (?:please )?)?"
 THAT = r"(?:that|this|it|those|these|them|him|her)"
+# Said before a follow-up, and no part of it.
+THANKS = re.compile(
+    r"^(?:(?:thanks|thank you|great|good|nice|cool|oh|right|hmm?|got it)\b[,.! ]*)+"
+)
 SAYING = r"(?:say|write|tell you|mention|note|log|save|record|talk|discuss|agree)"
 MORE = re.compile(
     LEAD
@@ -72,18 +76,32 @@ MORE = re.compile(
     + r"[^.!?]{1,60}?)?"
     + PLEASE
 )
+WHEN = r"(?:when|(?:what|which) (?:day|date|time|week|month))"
+AGAIN = r"(?:again|one more time|once more)"
+# What was shown, but not a person: “can you bring him back” is not about a record.
+IT = r"(?:that|this|it|those|these)(?: (?:one|ones|notes?))?"
+SHOWN = rf"(?:{IT}|them)"
 SAME = re.compile(
     LEAD
     + "(?:"
     + "|".join(
         (
-            rf"when (?:was|were|did) {THAT}(?: happen)?",
-            rf"when did (?:i|we) {SAYING} {THAT}",
-            rf"(?:what|which) (?:day|date|time|week|month) (?:was|were) {THAT}(?: on)?",
-            rf"(?:how )?long ago was {THAT}",
-            rf"{CAN_YOU}(?:say|show|tell|repeat|read)(?: me)? {THAT}(?: to me)?(?: again)?",
-            rf"what (?:exactly )?did (?:i|we) {SAYING}(?: about {THAT})?(?: exactly| again)?",
+            rf"{WHEN}(?: exactly)? (?:was|were) {SHOWN}(?: from| on)?(?: {AGAIN})?",
+            rf"{WHEN}(?: exactly)? did (?:{SHOWN} happen|(?:i|we) {SAYING} {SHOWN})(?: {AGAIN})?",
+            rf"{CAN_YOU}(?:remind|tell) me {WHEN} {SHOWN} (?:was|were|happened)(?: {AGAIN})?",
+            rf"(?:how )?long ago was {IT}",
+            rf"was {IT} (?:from )?(?:today|yesterday|(?:this|last) (?:week|month|year|session))",
+            rf"what (?:was|were) {SHOWN}(?: {AGAIN})?",
+            rf"what did {IT} say(?: {AGAIN})?",
+            rf"{CAN_YOU}(?:remind|tell) me what {IT} (?:was|said)(?: {AGAIN})?",
+            rf"{CAN_YOU}(?:say|show|repeat|read)(?: me)? {SHOWN}(?: back)?(?: to me)?(?: {AGAIN})?",
+            rf"{CAN_YOU}tell me {IT}(?: {AGAIN})?",
+            rf"{CAN_YOU}(?:(?:say|show|read)(?: me)?|find {IT}) {AGAIN}",
+            rf"{CAN_YOU}(?:bring|pull) {IT} (?:back(?: up)?|up)(?: {AGAIN})?",
+            rf"(?:can|could|may) i (?:see|read|hear) {SHOWN}(?: {AGAIN})?",
+            rf"what (?:exactly )?did (?:i|we) {SAYING}(?: about {THAT})?(?: exactly| {AGAIN})?",
             rf"how did i feel(?: about {THAT})?(?: then| that day| after(?:wards?)?)?",
+            AGAIN,
         )
     )
     + ")"
@@ -96,6 +114,11 @@ INSTEAD = re.compile(
     + r"(?=.*\?)(?:and|or)(?= (?:my|our|the|in|on|at|from|last|this|since|before|after|during)\b))"
     + r"(?P<about> [^.!?]{1,60}?)"
     + PLEASE
+)
+# “Can you bring back that thing that helped me sleep” asks for something and tells Wave nothing.
+REQUEST = re.compile(
+    LEAD + r"(?:(?:can|could|would|will) you|(?:show|tell|remind|give) me|find|search|"
+    r"look (?:up|for)|(?:bring|pull) (?:back|up))\b"
 )
 # Reminders and what is still open already have their own current reads.
 ELSEWHERE = re.compile(r"\b(?:reminders?|left|still (?:open|to)|pending|outstanding|remaining)\b")
@@ -261,6 +284,8 @@ class FollowUp:
     more: bool = False
     # The records that were shown, as they are now.
     same: bool = False
+    # Only fixed words and dates, so there is nothing else in it for a model to read.
+    fixed: bool = False
 
 
 class _Dates:
@@ -323,6 +348,17 @@ def needs_record(message: str) -> bool:
     return bool(_find(message, UPCOMING) or (asked and RECORDED.search(asked)))
 
 
+def statements(message: str) -> str:
+    """What a message says, without the sentences that only ask Wave for something."""
+    text = " ".join(message.casefold().replace("’", "'").split())
+    parts = re.split(r"(?<=[.!?;]) ", text)
+    return " ".join(
+        part
+        for part in parts
+        if not (part.endswith("?") or REQUEST.match(part) or needs_record(part))
+    )
+
+
 def _read(text: str, today: date, last_session: Callable[[], date | None]) -> WaveMemorySearch:
     """The words, dates and kinds of record that a text names."""
     dates = _Dates(today)
@@ -367,14 +403,15 @@ def follow_up(
     last_session: Callable[[], date | None],
 ) -> FollowUp | None:
     """What a short message right after an answer from the records asks about it, if anything."""
-    text = " ".join(message.casefold().replace("’", "'").split())
+    text = THANKS.sub("", " ".join(message.casefold().replace("’", "'").split()), count=1)
     if SAME.fullmatch(text):
-        return FollowUp(earlier, same=True)
+        return FollowUp(earlier, same=True, fixed=True)
     match = MORE.fullmatch(text) or INSTEAD.fullmatch(text)
-    if match is None:
+    if match is None or ELSEWHERE.search(text):
         return None
     more = match.re is MORE
-    asked = _read(match["about"] or "", today, last_session)
+    about = match["about"] or ""
+    asked = _read(about, today, last_session)
     changes: dict = {}
     if asked.words:
         # Another subject, so the dates and kinds of the first one no longer count.
@@ -385,4 +422,10 @@ def follow_up(
         changes |= {"since": asked.since, "until": asked.until}
     if not (changes or more):
         return None
-    return FollowUp(earlier.model_copy(update=changes), more=more)
+    rest = _Dates(today).take(about)
+    return FollowUp(
+        earlier.model_copy(update=changes),
+        more=more,
+        fixed=re.fullmatch(rf"(?: *(?:about|on|from|in|since|before|after|{THAT})\b)* *", rest)
+        is not None,
+    )

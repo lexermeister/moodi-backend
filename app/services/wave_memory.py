@@ -47,6 +47,7 @@ NOT_FOUND = (
     "summaries, plan, check-ins and notes, but not past chats."
 )
 GONE = "What I found then has since been changed or deleted."
+REST_GONE = "Some of what I found then has since been changed or deleted, so it isn’t shown."
 NO_MORE = "That’s everything I found about that in what you’ve saved."
 HEADINGS = {
     "note": "Your note",
@@ -515,19 +516,24 @@ class WaveMemory:
         return f"{day:%B} {day.day}" + ("" if day.year == self.today.year else f", {day.year}")
 
     def tell(
-        self, facts: list[Fact], more: int = 0, words: Collection[str] = ()
+        self,
+        facts: list[Fact],
+        more: int = 0,
+        words: Collection[str] = (),
+        missing: bool = False,
     ) -> tuple[str, list[str]]:
         """Write the facts as they are saved, under what they are and when they happened.
 
         Returns the text and the sources of the facts that fit in it. `words` are the person's own.
         When none of the facts uses one, the text does not claim to be what they asked for.
+        `missing` says that some of what they are asking about is no longer there.
         """
         # What is true now comes before what happened, and the latest of that comes first.
         current = [fact for fact in facts if fact.kind in ("action", "upcoming")]
         earlier = sorted((fact for fact in facts if fact not in current), key=_age, reverse=True)
         named = not words or any(mentions(fact, words) for fact in facts)
         text, heading, sources = FOUND if named else CLOSEST, None, []
-        ending = f"\n\n{MORE}"
+        ending, gone = f"\n\n{MORE}", f"\n\n{REST_GONE}" if missing else ""
         for fact in current + earlier:
             above = (
                 PLAN_HEADINGS[fact.status or "active"]
@@ -539,12 +545,12 @@ class WaveMemory:
             added = f"\n• {fact.text}"
             if above != heading:
                 added = f"\n\n{above}{added}"
-            if len(text + added + ending) > LONGEST_REPLY:
+            if len(text + added + ending + gone) > LONGEST_REPLY:
                 more += 1
                 break
             text, heading = text + added, above
             sources.append(fact.source)
-        return text + (ending if more else ""), sources
+        return text + (ending if more else "") + gone, sources
 
 
 def shows_records(text: str) -> bool:

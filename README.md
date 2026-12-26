@@ -1054,8 +1054,12 @@ own notes, and what is coming up. It keeps no memory of its own.
   stored chat keeps its `sources`, such as `note:<id>`, and not its text. The app shows it but sends
   "Moodi used saved records here." in its place, and the server does the same for an older app. Records
   reach the model provider only on a turn that looks them up, and run traces hold only their number.
-- Right after such a reply, "what else?", "when was that?" and "what about last month?" look again with
-  the same search. They read the records as they are then, so an edit shows and a deletion is said.
+- Right after such a reply, "when was that?" and "show me that again" read exactly the records it showed,
+  as they are now, and no model is asked. An edit shows. If some records are gone the reply says so, and
+  if all are gone it says only that.
+- "What else?" and "what about last month?" do one fresh search. The planner can only pick from what it
+  finds. With nothing new, Wave says so without a model. If the message names a subject, the planner still
+  reads it, but only to catch a need for support. Other wordings go to the planner as a new message.
 - `DELETE /recordings/{id}` marks a guest session as deleted, and Wave stops bringing up its summary.
   Actions agreed in it stay, and so do its files until the demo is reset or expires. Private mode keeps
   using its own history.

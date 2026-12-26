@@ -97,6 +97,11 @@ def wave_provider():
         text = facts["message"].casefold()
         if "slowly" in text:
             time.sleep(1.5)
+        if text in ("when was that?", "can you show me that again?"):
+            raise AssertionError("The app answers this from the records, without a model")
+        if "bring back that thing" in text and "memory" not in facts["observations"]:
+            words = ["sleep", "asleep", "bed", "insomnia", "night", "fall"]
+            return answer("read_wave_memory", memory={"words": words})
         if "break once" in text and text not in failed:
             failed.add(text)
             raise RuntimeError("Fictional planner outage")
