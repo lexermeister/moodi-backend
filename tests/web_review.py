@@ -111,6 +111,8 @@ def make_review_site(
             therapist_review_demo_enabled=therapist_review,
             agent_inspector_enabled=agent,
             wave_agent_enabled=wave_chat,
+            mood_reminders_enabled=wave_chat,
+            contextual_reminders_enabled=wave_chat,
             openai_api_key="fictional",
         ),
         provider,

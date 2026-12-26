@@ -3,14 +3,18 @@
 Loopback only. No model is called: replies are chosen from the words in the message.
 """
 
+import json
 import time
 from datetime import UTC, datetime, timedelta
-from uuid import uuid4
+from types import SimpleNamespace
+from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
+from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
+from app.schemas.action_schedule import ActionScheduleUpdate
 from app.schemas.actions import (
     ActivityAction,
     ActivityActionSettings,
@@ -22,6 +26,9 @@ from app.schemas.actions import (
     TodoAction,
     TodoActionSettings,
 )
+from app.schemas.mood_preparation import MoodOpening
+from app.schemas.mood_reminders import MoodReminderDecision
+from app.schemas.reminder_context import ReminderContextCheck, ReminderContextReply
 from app.schemas.reminders import SessionAppointment
 from app.schemas.session_insights import (
     MoodScaleDefinition,
@@ -33,6 +40,33 @@ from tests.test_wave_agent import answer, mock_wave
 from tests.therapist_review_fixture import fictional_review_provider
 
 SEED_PATH = "/__fixture__/seed"
+# What the person said about each step, and the line the scheduler prepares from it.
+REASONS = {
+    "activity": ("because it clears my head", "Fresh air tends to clear your head. Ready for it?"),
+    "practice": ("so I can settle", "This is your moment to settle. Ready to breathe?"),
+    "todo": ("because I want calmer evenings", "Calmer evenings matter to you. This is a start."),
+}
+
+
+def prepare_reminder(text_format, payload):
+    """What the scheduler asks a model for before it publishes a reminder."""
+    if text_format is MoodReminderDecision:
+        source = payload["sources"][0]["id"]
+        return MoodReminderDecision(
+            decision="send",
+            card_text="Take a moment to notice how today went.",
+            source_ids=[source],
+            opening=MoodOpening(
+                introduction="How did today feel?", reflection_prompt=None, source_ids=[source]
+            ),
+        )
+    if text_format is ReminderContextCheck:
+        return ReminderContextCheck(
+            same_meaning=True, nothing_added=True, names_nobody=True, kind=True
+        )
+    quotes = " ".join(payload["sources"])
+    reason, text = next(item for item in REASONS.values() if item[0] in quotes)
+    return ReminderContextReply(reason=reason, text=text)
 
 
 def wave_provider():
@@ -42,6 +76,16 @@ def wave_provider():
     parse = provider.responses.parse
 
     def respond(**kwargs):
+        if kwargs["text_format"] in (
+            MoodReminderDecision,
+            ReminderContextCheck,
+            ReminderContextReply,
+        ):
+            payload = json.loads(kwargs["input"][1]["content"])
+            return SimpleNamespace(
+                output_parsed=prepare_reminder(kwargs["text_format"], payload),
+                _request_id="fictional-reminder",
+            )
         # The sample sessions in the app are the ones the therapist review check already covers.
         summary = kwargs["text_format"] in (SessionInsightsResult, TodoWordingResult)
         return (sessions if summary else parse)(**kwargs)
@@ -98,7 +142,6 @@ def fictional_actions():
         "recording_id": uuid4(),
         "transcript_version": "fictional",
         "source_ids": ["S1"],
-        "source_excerpt": "Fictional plan",
         "created_at": datetime.now(UTC) - timedelta(days=2),
         "revision": 1,
     }
@@ -127,6 +170,7 @@ def fictional_actions():
                     ),
                 ),
             ),
+            source_excerpt="Fictional plan",
             **source,
         ),
         "activity": ActivityAction(
@@ -143,6 +187,7 @@ def fictional_actions():
                 agreed_activity="take a five-minute walk",
                 frequency="every day",
             ),
+            source_excerpt=f"I'll walk {REASONS['activity'][0]}.",
             **source,
         ),
         "practice": PracticeAction(
@@ -152,6 +197,7 @@ def fictional_actions():
             settings=PracticeActionSettings(
                 exact_task="Practice breathing", technique="Box breathing", duration_minutes=2
             ),
+            source_excerpt=f"I'll practice breathing {REASONS['practice'][0]}.",
             **source,
         ),
         "todo": TodoAction(
@@ -161,6 +207,7 @@ def fictional_actions():
             title="Send the form",
             agreed_timing=None,
             settings=TodoActionSettings(exact_task="Send the form", due_date=None),
+            source_excerpt=f"I'll send the form {REASONS['todo'][0]}.",
             **source,
         ),
     }
@@ -184,9 +231,36 @@ def seed(services, kinds, session=None, zone="UTC"):
     return {kind: str(items[kind].id) for kind in kinds}
 
 
+def publish(services, ids, kinds, zone):
+    """Schedule these reminders for this minute, and let the real scheduler publish them."""
+    now = datetime.now(UTC)
+    local = now.astimezone(ZoneInfo(zone))
+    for kind in kinds:
+        if kind == "session":
+            services.session_reminder_service.update(enabled=True, lead_hours=24)
+            continue
+        schedule = {
+            "date": local.date(),
+            "time": local.strftime("%H:%M"),
+            "time_zone": zone,
+            "repeat": None if kind == "todo" else "daily",
+            "alert": "at",
+        }
+        services.action_service.update_action_schedule(
+            UUID(ids[kind]),
+            ActionScheduleUpdate(expected_revision=1, schedule=schedule),
+            available=True,
+            now=now - timedelta(minutes=1),
+        )
+    services.reminder_scheduler.tick()
+
+
 async def seed_workspace(app, scope, receive, send):
     request = Request(scope, receive)
     body = await request.json()
     services = app.state.workspace_registry.services[body["workspace"]]
-    saved = seed(services, body.get("actions", []), body.get("session"), body.get("zone", "UTC"))
+    zone = body.get("zone", "UTC")
+    saved = seed(services, body.get("actions", []), body.get("session"), zone)
+    if reminders := body.get("remind"):
+        await run_in_threadpool(publish, services, saved, reminders, zone)
     await JSONResponse(saved)(scope, receive, send)
