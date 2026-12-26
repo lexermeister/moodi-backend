@@ -33,8 +33,15 @@ PLAN = ROOT / "examples" / "wave-benchmark" / "plan.json"
 ORIGIN = "https://benchmark.invalid"  # In-process only. Session cookies need HTTPS.
 # USD per million tokens for gpt-6-luna, standard tier, read 2026-12-26 from
 # https://developers.openai.com/api/docs/pricing
-PRICES = {"input": 0.10, "cached": 0.01, "output": 0.50}
-COUNTS = ("input_tokens", "cached_tokens", "output_tokens", "reasoning_tokens")
+# A cache write has the price of the default 30-minute cache.
+PRICES = {"input": 0.10, "cached": 0.01, "cache_write": 0.125, "output": 0.50}
+COUNTS = (
+    "input_tokens",
+    "cached_tokens",
+    "cache_write_tokens",
+    "output_tokens",
+    "reasoning_tokens",
+)
 RECORDS = ("mood", "todo", "activity", "note")
 
 MOOD = {"kind": "mood", "lines": {"Mood": "5/10", "Energy": "3/10"}}
@@ -136,11 +143,15 @@ class CallLimitError(RuntimeError):
     """The next call would have passed the agreed limit, so it was not made."""
 
 
-def cost(*, input_tokens: int, cached_tokens: int, output_tokens: int) -> float:
-    fresh = input_tokens - cached_tokens
+def cost(
+    *, input_tokens: int, cached_tokens: int, cache_write_tokens: int, output_tokens: int
+) -> float:
+    # The input count already includes what was read from the cache and what was written to it.
+    fresh = input_tokens - cached_tokens - cache_write_tokens
     return (
         fresh * PRICES["input"]
         + cached_tokens * PRICES["cached"]
+        + cache_write_tokens * PRICES["cache_write"]
         + output_tokens * PRICES["output"]
     ) / 1_000_000
 
@@ -181,6 +192,7 @@ class Meter:
             "model": response.model,
             "input_tokens": usage.input_tokens,
             "cached_tokens": usage.input_tokens_details.cached_tokens,
+            "cache_write_tokens": usage.input_tokens_details.cache_write_tokens,
             "output_tokens": usage.output_tokens,
             "reasoning_tokens": usage.output_tokens_details.reasoning_tokens,
             "decision": parsed
@@ -492,7 +504,9 @@ def summary(turns: list[dict]) -> dict:
         "seconds_in_model_turns": round(sum(turn["seconds"] for turn in timed), 3),
     }
     for name in COUNTS:
-        result[name] = sum(turn[name] for turn in timed) if known else None
+        # Reports made before cache writes were counted do not have them.
+        counted = known and all(name in turn for turn in timed)
+        result[name] = sum(turn[name] for turn in timed) if counted else None
     return result | {"usd": round(sum(turn["usd"] for turn in timed), 6) if known else None}
 
 
@@ -507,7 +521,7 @@ def markdown(before: dict, after: dict) -> str:
         if turn["calls"] and "usd" not in turn:
             measured = "at least " + measured
         elif turn["calls"]:
-            tokens = "/".join(str(turn[name]) for name in COUNTS[:3])
+            tokens = "/".join(str(turn.get(name, "?")) for name in COUNTS[:4])
             measured += f", {tokens} tokens"
         return f"{verdict}<br>{turn['seconds']:.2f} s, {measured}"
 
@@ -519,7 +533,12 @@ def markdown(before: dict, after: dict) -> str:
         text = (first.get(key) or second[key])["input"]
         cells = f"{cell(first.get(key))} | {cell(second.get(key))}"
         rows.append(f"| {key[0]} {key[1]}: {text} | {cells} |")
-    rows += ["", "Tokens are input/cached/output.", "", f"| Total | {names[0]} | {names[1]} |"]
+    rows += [
+        "",
+        "Tokens are input/cached/written to cache/output.",
+        "",
+        f"| Total | {names[0]} | {names[1]} |",
+    ]
     rows.append("|---|---|---|")
     for name, value in summary(before["turns"]).items():
         rows.append(f"| {name} | {value} | {summary(after['turns'])[name]} |")

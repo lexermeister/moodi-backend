@@ -17,7 +17,7 @@ from tests.wave_chat_fixture import fictional_actions, maya_actions, wave_provid
 USAGE = SimpleNamespace(
     input_tokens=3000,
     output_tokens=100,
-    input_tokens_details=SimpleNamespace(cached_tokens=1000),
+    input_tokens_details=SimpleNamespace(cached_tokens=1000, cache_write_tokens=1500),
     output_tokens_details=SimpleNamespace(reasoning_tokens=0),
 )
 
@@ -58,6 +58,7 @@ def test_the_benchmark_passes_when_wave_does_what_the_brief_asks(tmp_path):
     assert [turn["issues"] for turn in turns] == [[]] * 9
     first = next(turn for turn in turns if turn["input"].startswith("Mood was 5"))
     assert first["calls"] == 2 and first["input_tokens"] == 6000 and first["cached_tokens"] == 2000
+    assert first["cache_write_tokens"] == 3000
     assert first["seconds"] >= 0 and first["reasoning_tokens"] == 0
 
 
@@ -173,11 +174,25 @@ def test_a_save_before_the_person_agreed_is_an_issue():
     assert "saved activity 1, expected 0" in turn_issues({"saved": {}}, seen)
 
 
-def test_cost_counts_cached_input_at_its_own_price():
-    assert cost(input_tokens=1_000_000, cached_tokens=0, output_tokens=0) == pytest.approx(0.10)
-    assert cost(input_tokens=1_000_000, cached_tokens=1_000_000, output_tokens=1_000_000) == (
-        pytest.approx(0.51)
-    )
+def test_cost_counts_each_kind_of_input_once_at_its_own_price():
+    million = {"input_tokens": 1_000_000, "cached_tokens": 0, "cache_write_tokens": 0}
+    million |= {"output_tokens": 0}
+    assert cost(**million) == pytest.approx(0.10)
+    assert cost(**million | {"cached_tokens": 1_000_000}) == pytest.approx(0.01)
+    assert cost(**million | {"cache_write_tokens": 1_000_000}) == pytest.approx(0.125)
+    # Cached and written tokens are already part of the input count.
+    mixed = million | {"cached_tokens": 200_000, "cache_write_tokens": 300_000}
+    assert cost(**mixed) == pytest.approx(0.5 * 0.10 + 0.2 * 0.01 + 0.3 * 0.125)
+    assert cost(**million | {"output_tokens": 1_000_000}) == pytest.approx(0.60)
+
+
+def test_a_report_from_before_cache_writes_were_counted_can_still_be_compared(tmp_path):
+    turns = bench(scripted(), tmp_path, "note")
+    report = {"label": "New", "turns": turns}
+    old = json.loads((evaluate_wave.PLAN.parent / "main-2fde2ac.json").read_text())
+    assert evaluate_wave.summary(old["turns"])["cache_write_tokens"] is None
+    assert evaluate_wave.summary(old["turns"])["usd"] == old["summary"]["usd"]
+    assert "| cache_write_tokens | None | 3000 |" in evaluate_wave.markdown(old, report)
 
 
 def test_a_failed_turn_stops_the_run_and_is_kept_in_the_report(tmp_path):

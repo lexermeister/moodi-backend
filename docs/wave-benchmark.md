@@ -24,6 +24,8 @@ uv run python -m scripts.evaluate_wave compare examples/wave-benchmark/main-2fde
   and the script stops before any model call when Wave is off. A site does not report its tokens, so
   the script gives the fewest calls its replies can mean. `--session FILE` keeps the guest workspace,
   so a stopped run can go on without paying for its plan again. Do not commit that file.
+- Input tokens include the ones read from the prompt cache and the ones written to it. The report
+  counts all three and prices each once.
 - The key and the password are read by the script and never printed. Provider errors are kept as a
   type and status only. Any provider error or failed turn stops the run.
 
@@ -40,6 +42,9 @@ ran once, so read times as a rough guide and a pass as "it worked this time".
 | Input tokens (from cache) | 24,559 (19,755) | 44,140 (37,020) |
 | Output tokens (reasoning) | 1,125 (0) | 1,877 (0) |
 | Estimated cost | $0.0012 | $0.0020 |
+
+These two reports are from before the script counted cache writes, which cost a quarter more than
+ordinary input. They hold no such count, so their costs cannot be corrected and are slightly low.
 
 Five of Main's nine misses are its own first mistakes: no note offer, no work-request draft, no
 check-in draft, a lost energy score, and a walk saved without asking. The other four are taps that
