@@ -21,6 +21,7 @@ from app.schemas.wave import (
     PendingWaveMood,
     PendingWaveNote,
     PendingWaveReport,
+    WaveRecall,
     WaveReply,
     WaveTranscriptMessage,
 )
@@ -56,6 +57,10 @@ class StoredRun(BaseModel):
     wave_question: str = ""
     # They would rather just talk, so notes are not offered again unless they ask.
     wave_note_declined: bool = False
+    # What a short follow-up such as “what else?” refers to. The next turn uses it or drops it.
+    wave_recall: WaveRecall | None = None
+    # Messages answered from saved records. An app may still send its copy of those answers.
+    wave_recalled: list[str] = []
     wave_archive_after: datetime | None = None
     # The reply to wave_sequence, so a turn whose response was lost can be answered again.
     wave_reply: WaveReply | None = None

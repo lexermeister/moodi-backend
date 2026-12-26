@@ -109,6 +109,8 @@ cp .env.example .env
 | `CONTEXTUAL_REMINDERS_ENABLED` | `false` | Adds a friendly line about why it matters to activity, practice, To-do and session reminders. AI writes it from the person's own reason, and a second AI request checks it. Neutral wording is shown when off. |
 | `MOOD_REMINDER_TEST_TOKEN` | none | Server-only bearer token for the optional standalone backend's Run reminder now endpoint. |
 | `OPENAI_INSIGHTS_REASONING_EFFORT` | `none` | Reasoning effort for session insights; `none` favors low latency. |
+| `OPENAI_WAVE_MODEL` | `OPENAI_INSIGHTS_MODEL` | Model that plans Wave chat replies. Session summaries do not use it. |
+| `OPENAI_WAVE_REASONING_EFFORT` | `OPENAI_INSIGHTS_REASONING_EFFORT` | Reasoning effort for Wave chat replies. |
 | `PORT` | `8000` in Docker | HTTP port used by the container. Hosting platforms can override it. |
 
 Relative recording paths are resolved against the repository root. The application creates the
@@ -1031,6 +1033,39 @@ happens only in Wave, after the confirmation. Notes belong to one workspace. The
 generated brief, the share path, reminders, run traces and logs. `for_session` is off until the person
 turns it on, and is only their own reminder of what to bring up.
 
+**Wave can look up what was already saved.** When someone asks about the past in any chat, such as
+"What did I say about work?" or "How was my energy last week?", Wave answers from the live records of
+that workspace: confirmed check-ins and outcomes, approved actions, reviewed session summaries, their
+own notes, and what is coming up. It keeps no memory of its own.
+
+- `wave_recall.py` turns a plain English question into words, dates and kinds of record without a
+  model. The matching records go with the first planner request, so the answer takes one model call.
+  For other wording the planner can ask for a search, which takes a second call, or a third if it tries
+  again. The search matches words, not meaning. For a word that no record uses, it also tries a short
+  list of related words, such as "awake" for "insomnia". If nothing shown uses the person's own words,
+  the reply says it is the closest Wave found.
+- `wave_memory.py` finds at most eight short facts, each with its date, kind and source ID. The planner
+  only picks which ones answer the question. The app writes them out as they were saved, so the reply
+  cannot reword a record or add one. When nothing fits, Wave says so.
+- An action shows whether it is in the plan now, finished, paused or no longer in the plan. Everything
+  else shows its date. Drafts, declined notes, unreviewed summaries, transcripts and past chats are
+  never searched, and an edit or deletion applies to the next question.
+- A reply that shows a record, or that the planner worded with one in view, is marked `recalled`. The
+  stored chat keeps its `sources`, such as `note:<id>`, and not its text. The app shows it but sends
+  "Moodi used saved records here." in its place, and the server does the same for an older app. Records
+  reach the model provider only on a turn that looks them up, and run traces hold only their number.
+- Right after such a reply, "when was that?" and "show me that again" read exactly the records it showed,
+  as they are now, and no model is asked. An edit shows. If some records are gone the reply says so, and
+  if all are gone it says only that.
+- "What else?" and "what about last month?" do one fresh search. The planner can only pick from what it
+  finds. With nothing new, Wave says so without a model. If the message names a subject, the planner still
+  reads it, but only to catch a need for support. Other wordings go to the planner as a new message.
+- `DELETE /recordings/{id}` marks a guest session as deleted, and Wave stops bringing up its summary.
+  Actions agreed in it stay, and so do its files until the demo is reset or expires. Private mode keeps
+  using its own history.
+- Saved text is data. A turn that has read it cannot change a reminder, and any save still needs the
+  person's own yes. Crisis support comes first, without a lookup.
+
 A turn can carry a `reminder` reference instead of words. Wave reads that reminder again from the
 services behind `/reminders`, says why it matters and offers what comes next, without a model call
 or a save. See [docs/reminder-wave-handoff.md](docs/reminder-wave-handoff.md).
@@ -1038,7 +1073,7 @@ or a save. See [docs/reminder-wave-handoff.md](docs/reminder-wave-handoff.md).
 For a browser check of the chat with scripted replies and fictional actions, build the guest
 web export (`EXPO_NO_DOTENV=1 EXPO_PUBLIC_WORKSPACES=1 npm run build:web`) and run
 `MOODI_REVIEW_WAVE=1 uv run python -m tests.web_review ../moodi-mobile/apps/mobile/dist`.
-It covers suggestions, tools, drafts and consent, notes, receipts, retries, scrolling, recording, the idle
+It covers suggestions, tools, drafts and consent, notes, recall, receipts, retries, scrolling, recording, the idle
 archive, guest isolation and opened reminders. The check stops if the app changed after the build, because an
 old build gives misleading results. Set `MOODI_REVIEW_SCREENSHOTS` to a folder to keep screenshots,
 or `MOODI_REVIEW_ONLY=mood,retry` to run some of the flows.

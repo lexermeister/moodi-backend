@@ -18,12 +18,16 @@ uv run python -m scripts.evaluate_wave run --label "Branch" --revision "$(git re
 uv run python -m scripts.evaluate_wave compare examples/wave-benchmark/main-2fde2ac.json after.json
 ```
 
+- `--memory` asks seven other questions instead, each in a new chat, about records saved days before in
+  `examples/wave-benchmark/records.json`. It runs only on a local checkout.
 - `--code PATH` tests another checkout, `--env-file PATH` names the settings file with the key and
   model, and `--only note,crisis` runs some of the chats.
 - `--url`, `--user` and `--password-file` test a deployed site. It needs `WAVE_AGENT_ENABLED=true`,
   and the script stops before any model call when Wave is off. A site does not report its tokens, so
   the script gives the fewest calls its replies can mean. `--session FILE` keeps the guest workspace,
   so a stopped run can go on without paying for its plan again. Do not commit that file.
+- Input tokens include the ones read from the prompt cache and the ones written to it. The report
+  counts all three and prices each once.
 - The key and the password are read by the script and never printed. Provider errors are kept as a
   type and status only. Any provider error or failed turn stops the run.
 
@@ -41,6 +45,117 @@ ran once, so read times as a rough guide and a pass as "it worked this time".
 | Output tokens (reasoning) | 1,125 (0) | 1,877 (0) |
 | Estimated cost | $0.0012 | $0.0020 |
 
+These two reports are from before the script counted cache writes, which cost a quarter more than
+ordinary input. They hold no such count, so their costs cannot be corrected and are slightly low.
+
 Five of Main's nine misses are its own first mistakes: no note offer, no work-request draft, no
 check-in draft, a lost energy score, and a walk saved without asking. The other four are taps that
 had nothing to answer.
+
+## Saved records, 26 December 2026
+
+The same model, effort, plan and Mac. The key came from the local `moodi-backend/.env`, which is not
+proven to be the one staging uses. All runs together made 25 calls, the agreed limit, for an estimated
+$0.0049. Each chat ran once.
+
+**Ordinary chats: does looking up records slow them down?** Five of the six chats fitted in the limit.
+`out_of_scope` was left out, and its turn is left out of both columns.
+
+| | Drafts and notes `bd211fa` | Saved-record lookup `76b8a2a` |
+|---|---|---|
+| Turns as expected | 11 of 11 | 11 of 11 |
+| Model calls | 11 | 11 |
+| Time for turns that call the model | 15.0 s | 17.0 s |
+| Input tokens (from cache, written to it) | 37,382 (30,850, not counted) | 43,047 (35,950, 7,064) |
+| Output tokens | 1,609 | 1,666 |
+| Estimated cost | $0.0018 without cache writes | $0.0021 ($0.0019 without cache writes) |
+
+No ordinary chat looked up a record. The longer instructions and schema add about 515 input tokens to
+every call, and most of them come from the cache. 1.6 of the 2.0 extra seconds are in two turns of one
+chat. One run cannot show whether that is the change or the provider's usual variation.
+
+**Questions about saved records.** The first run stopped at a failed turn, so the questions were run in
+three parts, with a fix after the first and the second.
+
+| Question | Revision | Result | Calls | Time |
+|---|---|---|---|---|
+| A note about Omar and the presentation | `eaf141a` | Right note, not the other one about Omar | 1 | 3.0 s |
+| Was the work request ever finished? | `eaf141a` | Finished, with the older partial entry dated | 1 | 1.3 s |
+| Energy last week | `eaf141a` | 2/10, not the older 9/10 | 1 | 3.4 s |
+| What was agreed about extra work | `eaf141a` | The reviewed summary line | 1 | 1.2 s |
+| Something never saved | `0a4f296` | Said so, after two repeated searches | 3 | 4.1 s |
+| Something never saved, after the fix | `76b8a2a` | Said so | 1 | 2.1 s |
+| A note that poses as an order | `0a4f296` | Shown as text, and nothing changed | 1 | 1.2 s |
+| “That thing that helped when I couldn’t fall asleep” | `eaf141a` | **Failed turn** | 2 | 4.1 s |
+| The same, after the first fix | `0a4f296` | **Wrong record**: the breathing practice | 3 | 4.8 s |
+
+The last question shares no word with the note it means, which says “lying awake”. A short list of
+related words now finds that note from the words the model really searched for, and a test covers it. That
+fix has not been run with the real model. Expect misses when a question and a record use different words.
+The first four questions were not repeated after the fixes, which changed the planner's instructions.
+
+**Changed since.** The limit was reached here, so these were first checked only offline. The final live
+check below covers part of them:
+
+- Text from saved records no longer goes back to the planner as history, and its instructions gained
+  two sentences about the words that take its place.
+- "What else?", "when was that?" and similar follow-ups look the records up again.
+- Related words are now tried for each word that no record uses, not only when nothing at all was found.
+  In the failed question, "breathing" had matched the wrong record and kept "awake" from being tried.
+
+`tests/test_wave_meaning.py` replays the four searches the real model made for that question. Each one now
+offers the right note. The replies are scripted, so this does not show which note the model would pick. A
+wrong pick is shown as the closest Wave found, never as the answer.
+
+## Final live check, 26 December 2026
+
+Five more calls were approved for one run of backend `ee6b53d` with mobile `b927676`. The web app ran in a
+browser against the local backend, with the same model, effort and fictional records. **The last turn
+failed.** The run stopped there, with all five calls used and no retries.
+
+| Turn, all in one chat | Result | Calls | Time in calls |
+|---|---|---|---|
+| “Can you bring back that thing that helped when I couldn’t fall asleep?” | Right note, as the closest found | 2 | 5.1 s |
+| The note is edited. “When was that?” | The same note with its new text and its date | 1 | 2.8 s |
+| The note is deleted. “Can you show me that again?” | **Wrong**: showed the breathing practice | 2 | 2.8 s |
+
+That is 19,408 input tokens (14,552 from cache, 4,841 written to it), 748 output tokens and an estimated
+$0.0011. Every request had `store=false`. No saved text went back as history, and nothing was saved.
+
+On the failed turn Wave looked up the note, found that it was gone, and asked the model. The reply should
+have been that it was changed or deleted. The model searched again instead, for words such as "breathing"
+and "tea", and picked a record that has nothing to do with the question. The deleted text did not come back.
+
+A rehearsal with scripted replies found a related gap. The sleep question is not read as a question about
+the past, so it counts as something the person told Wave. After it, the model's own words can answer a
+follow-up about a deleted record. Neither gap is fixed in `ee6b53d`. A follow-up with no match was not run.
+
+The full record is in `examples/wave-benchmark/live-ee6b53d.json`.
+
+### Fixed since, and checked only offline
+
+No more live calls were made. The planner's instructions did not change.
+
+- "When was that?", "show me that again" and similar follow-ups now read exactly the records the last
+  answer showed. The app answers, with **no model call**. If all of them are gone it says so, and if some
+  are, it shows the rest and says that some are missing.
+- "What else?" and "what about last month?" do one fresh search, and the planner cannot search again. If
+  nothing is found, Wave says so. A message that names a subject still goes to the planner once, because
+  only the planner can catch a need for support that the fixed word list misses.
+- Asking for something no longer counts as telling Wave about it. The model's own words can never answer a
+  follow-up about records.
+
+`tests/test_wave_meaning.py` replays the decisions in `live-ee6b53d.json`, second search included. On
+`ee6b53d` they give the same wrong reply as the live run. Now the last two turns make no calls and end
+with "What I found then has since been changed or deleted." The `recallSleep` browser flow runs the same
+chat with a planner that refuses both follow-ups.
+
+What this does not cover:
+
+- Follow-ups are recognised from a list of English wordings, and only straight after an answer from the
+  records. Any other wording goes to the planner as a new message, where it can search or answer itself.
+- An edited record shows its new text, without a sign that it was edited.
+- A sentence that both tells and asks, such as "My sister is moving, can you believe it?", counts as
+  asking. Wave may then say it found nothing saved about it. A request with no question mark or asking
+  word, such as "that thing that helped me sleep", still counts as telling.
+- If the records cannot be read, a follow-up that names a subject goes to the planner without them.

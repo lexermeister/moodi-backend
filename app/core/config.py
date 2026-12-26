@@ -8,6 +8,8 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 
+type ReasoningEffort = Literal["none", "low", "medium", "high", "xhigh", "max"]
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
@@ -117,9 +119,10 @@ class Settings(BaseSettings):
     ios_push_enabled: bool = False
     expo_push_access_token: SecretStr | None = None
     mood_reminder_test_token: SecretStr | None = None
-    openai_insights_reasoning_effort: Literal["none", "low", "medium", "high", "xhigh", "max"] = (
-        "none"
-    )
+    openai_insights_reasoning_effort: ReasoningEffort = "none"
+    # Wave uses the two settings above unless it is given its own.
+    openai_wave_model: str | None = None
+    openai_wave_reasoning_effort: ReasoningEffort | None = None
 
     @property
     def recordings_path(self) -> Path:

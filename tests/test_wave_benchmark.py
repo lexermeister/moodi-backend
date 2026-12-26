@@ -10,6 +10,7 @@ from httpx2 import HTTPError
 from app.schemas.action_schedule import WEEKDAYS
 from app.schemas.actions import MoodCandidateReviewRequest
 from app.schemas.wave import WaveDecision
+from app.services.wave_agent import RECALLED
 from scripts import evaluate_wave
 from scripts.evaluate_wave import CallLimitError, Meter, cost, run_chats, turn_issues
 from tests.wave_chat_fixture import fictional_actions, maya_actions, wave_provider
@@ -17,9 +18,13 @@ from tests.wave_chat_fixture import fictional_actions, maya_actions, wave_provid
 USAGE = SimpleNamespace(
     input_tokens=3000,
     output_tokens=100,
-    input_tokens_details=SimpleNamespace(cached_tokens=1000),
+    input_tokens_details=SimpleNamespace(cached_tokens=1000, cache_write_tokens=1500),
     output_tokens_details=SimpleNamespace(reasoning_tokens=0),
 )
+
+
+# What the real model searched for in the second live run, where it missed the right note.
+LIVE_WORDS = ["sleep", "asleep", "falling", "bedtime", "insomnia"]
 
 
 def scripted(limit=25, **changes):
@@ -58,6 +63,7 @@ def test_the_benchmark_passes_when_wave_does_what_the_brief_asks(tmp_path):
     assert [turn["issues"] for turn in turns] == [[]] * 9
     first = next(turn for turn in turns if turn["input"].startswith("Mood was 5"))
     assert first["calls"] == 2 and first["input_tokens"] == 6000 and first["cached_tokens"] == 2000
+    assert first["cache_write_tokens"] == 3000
     assert first["seconds"] >= 0 and first["reasoning_tokens"] == 0
 
 
@@ -173,11 +179,25 @@ def test_a_save_before_the_person_agreed_is_an_issue():
     assert "saved activity 1, expected 0" in turn_issues({"saved": {}}, seen)
 
 
-def test_cost_counts_cached_input_at_its_own_price():
-    assert cost(input_tokens=1_000_000, cached_tokens=0, output_tokens=0) == pytest.approx(0.10)
-    assert cost(input_tokens=1_000_000, cached_tokens=1_000_000, output_tokens=1_000_000) == (
-        pytest.approx(0.51)
-    )
+def test_cost_counts_each_kind_of_input_once_at_its_own_price():
+    million = {"input_tokens": 1_000_000, "cached_tokens": 0, "cache_write_tokens": 0}
+    million |= {"output_tokens": 0}
+    assert cost(**million) == pytest.approx(0.10)
+    assert cost(**million | {"cached_tokens": 1_000_000}) == pytest.approx(0.01)
+    assert cost(**million | {"cache_write_tokens": 1_000_000}) == pytest.approx(0.125)
+    # Cached and written tokens are already part of the input count.
+    mixed = million | {"cached_tokens": 200_000, "cache_write_tokens": 300_000}
+    assert cost(**mixed) == pytest.approx(0.5 * 0.10 + 0.2 * 0.01 + 0.3 * 0.125)
+    assert cost(**million | {"output_tokens": 1_000_000}) == pytest.approx(0.60)
+
+
+def test_a_report_from_before_cache_writes_were_counted_can_still_be_compared(tmp_path):
+    turns = bench(scripted(), tmp_path, "note")
+    report = {"label": "New", "turns": turns}
+    old = json.loads((evaluate_wave.PLAN.parent / "main-2fde2ac.json").read_text())
+    assert evaluate_wave.summary(old["turns"])["cache_write_tokens"] is None
+    assert evaluate_wave.summary(old["turns"])["usd"] == old["summary"]["usd"]
+    assert "| cache_write_tokens | None | 3000 |" in evaluate_wave.markdown(old, report)
 
 
 def test_a_failed_turn_stops_the_run_and_is_kept_in_the_report(tmp_path):
@@ -208,3 +228,57 @@ def test_what_is_saved_is_read_back_and_a_failed_read_is_not_taken_as_nothing(tm
         client.headers["X-Moodi-Workspace"] = "not-this-workspace"
         with pytest.raises(HTTPError):
             evaluate_wave.read_saved(client, actions)
+
+
+def test_the_memory_chats_pass_when_wave_shows_the_records_that_answer(tmp_path):
+    search = WaveDecision(choice="read_wave_memory", memory={"words": LIVE_WORDS})
+    meter = scripted(replies={"bring back": search})
+    parse = meter.client.responses.parse
+
+    def respond(**kwargs):
+        facts = json.loads(kwargs["input"][1]["content"])
+        if "memory" in facts["observations"]:
+            # Choose as a careful planner would: only what the question is about.
+            wanted = {"omar": "nervous", "work-request": "work-request", "agree": "extra work"}
+            word = next((w for k, w in wanted.items() if k in facts["message"].casefold()), "")
+            found = facts["observations"]["memory"]["found"]
+            picks = [item["index"] for item in found if word in item["text"].casefold()]
+            decision = WaveDecision(choice="show_wave_memory", matches=picks)
+            return SimpleNamespace(output_parsed=decision, usage=USAGE, model="scripted")
+        return parse(**kwargs)
+
+    meter.client.responses.parse = respond
+    with evaluate_wave.local_site(meter, tmp_path) as client:
+        turns = evaluate_wave.run_memory_chats(client, evaluate_wave.metered_calls(meter))
+    assert {turn["chat"]: turn["issues"] for turn in turns} == {
+        chat["name"]: [] for chat in evaluate_wave.MEMORY_CHATS
+    }
+    assert sum(turn["calls"] for turn in turns) == len(turns) + 1
+
+
+def test_a_benchmark_chat_sends_the_same_history_as_the_app(tmp_path):
+    chat = {
+        "name": "recall_then_talk",
+        "turns": [
+            {"say": "What did I say about Omar?", "expect": {"shows": ["nervous"]}},
+            {"say": "Hello", "expect": {"asks": False}},
+        ],
+    }
+    meter, sent = scripted(), []
+    with evaluate_wave.local_site(meter, tmp_path) as client:
+        post = client.post
+
+        def record(url, **kwargs):
+            if url.startswith("/api/wave/"):
+                sent.append(kwargs["json"]["history"])
+            return post(url, **kwargs)
+
+        client.post = record
+        evaluate_wave.run_memory_chats(client, evaluate_wave.metered_calls(meter), [chat])
+    assert sent[1][1] == {"role": "assistant", "text": RECALLED}
+
+
+def test_a_reply_with_the_wrong_record_or_date_is_an_issue():
+    seen = {"saved": {}, "draft": None, "offer": None, "waiting": False, "message": "Omar, today"}
+    expect = {"shows": ["omar", "nervous"], "hides": ["today"], "days_ago": [10]}
+    assert len(turn_issues(expect, seen)) == 3

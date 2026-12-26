@@ -52,6 +52,9 @@ class PrivateHistory:
         # Remove the library index only. Actions may still refer to this source.
         (self.directory / f"{recording_id}.item").unlink()
 
+    def includes(self, recording_id: UUID) -> bool:
+        return (self.directory / f"{recording_id}.item").exists()
+
     def library(self, services: State) -> list[dict]:
         store = TranscriptStore(self.storage.directory)
         result = []

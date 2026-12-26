@@ -143,6 +143,8 @@ def configure_workspace_services(
                 settings.openai_insights_model,
                 settings.openai_insights_reasoning_effort,
                 transcription_client,
+                wave_model=settings.openai_wave_model,
+                wave_reasoning_effort=settings.openai_wave_reasoning_effort,
             ),
         )
     report_note_summarizer = OpenAIReportNoteSummarizer(

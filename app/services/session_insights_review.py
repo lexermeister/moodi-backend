@@ -17,6 +17,8 @@ from app.schemas.session_insights_review import (
 )
 from app.services.session_insights import CompletedSessionInsights, SessionInsightsService
 
+SUFFIX = ".insights-review.json"
+
 
 class InsightsReviewError(Exception):
     """Base error raised while loading or saving a reviewed insights layer."""
@@ -62,6 +64,10 @@ class SessionInsightsReviewService:
         if current.status != "reviewed":
             raise InsightsReviewNotFoundError("No reviewed session insights were found")
         return current
+
+    def recording_ids(self) -> list[UUID]:
+        """Every session with a saved review, whether or not it is still current."""
+        return [UUID(path.name.split(".")[0]) for path in self.directory.glob(f"*{SUFFIX}")]
 
     def load_saved(self, recording_id: UUID) -> SessionInsightsReviewResponse:
         return self._load_saved(recording_id, self._load_draft(recording_id))
@@ -322,7 +328,7 @@ class SessionInsightsReviewService:
             raise InsightsReviewStorageError("Saved summary items are invalid")
 
     def _path(self, recording_id: UUID) -> Path:
-        return self.directory / f"{recording_id}.insights-review.json"
+        return self.directory / f"{recording_id}{SUFFIX}"
 
     def _save(self, review: SessionInsightsReviewResponse) -> None:
         destination = self._path(review.recording_id)

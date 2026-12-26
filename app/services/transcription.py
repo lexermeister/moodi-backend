@@ -10,6 +10,7 @@ import httpx
 from openai import APITimeoutError, OpenAI
 from pydantic import BaseModel, ValidationError
 
+from app.core.config import ReasoningEffort
 from app.core.logging import get_logger
 from app.schemas.agent import AgentDecision
 from app.schemas.mood_preparation import (
@@ -359,7 +360,7 @@ class _OpenAIInsightsClient:
         self,
         api_key: str | None,
         model: str,
-        reasoning_effort: Literal["none", "low", "medium", "high", "xhigh", "max"],
+        reasoning_effort: ReasoningEffort,
         client: TranscriptionClient | None = None,
     ) -> None:
         self.api_key = api_key
@@ -410,10 +411,24 @@ class OpenAIReviewPlanner(_OpenAIInsightsClient):
         encoding="utf-8"
     )
 
+    def __init__(
+        self,
+        api_key: str | None,
+        model: str,
+        reasoning_effort: ReasoningEffort,
+        client: TranscriptionClient | None = None,
+        *,
+        wave_model: str | None = None,
+        wave_reasoning_effort: ReasoningEffort | None = None,
+    ) -> None:
+        super().__init__(api_key, model, reasoning_effort, client)
+        self.wave_model = wave_model or model
+        self.wave_reasoning_effort = wave_reasoning_effort or reasoning_effort
+
     def decide_wave(self, facts: dict, timeout: float) -> WaveDecision:
         response = self._get_client().responses.parse(
-            model=self.model,
-            reasoning={"effort": self.reasoning_effort},
+            model=self.wave_model,
+            reasoning={"effort": self.wave_reasoning_effort},
             input=[
                 {"role": "system", "content": self.wave_prompt},
                 {"role": "user", "content": json.dumps(facts)},

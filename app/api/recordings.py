@@ -1,4 +1,5 @@
 from typing import Annotated
+from uuid import UUID
 
 from fastapi import APIRouter, File, HTTPException, Request, UploadFile, status
 
@@ -8,6 +9,7 @@ from app.schemas.recordings import RecordingResponse
 from app.services.recording_storage import (
     EmptyRecordingError,
     InvalidRecordingTypeError,
+    RecordingNotFoundError,
     RecordingStorage,
     RecordingStorageError,
     RecordingTooLargeError,
@@ -82,3 +84,21 @@ def create_recording(
         size_bytes=saved.size_bytes,
         status="saved",
     )
+
+
+@router.delete("/{recording_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_recording(request: Request, recording_id: UUID) -> None:
+    """Moodi no longer brings up a session the person deleted. Actions agreed in it are kept."""
+    try:
+        get_recording_storage(request).remove(recording_id)
+    except RecordingNotFoundError as error:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Recording not found.") from error
+    except OSError as error:
+        logger.error(
+            "Could not mark the recording as deleted. | "
+            "event=recording_delete_failed error_type=%s",
+            type(error).__name__,
+        )
+        raise HTTPException(
+            status.HTTP_500_INTERNAL_SERVER_ERROR, "Could not delete recording"
+        ) from error

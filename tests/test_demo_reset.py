@@ -17,6 +17,7 @@ def test_restart_demo_clears_generated_data_and_preserves_fixture(tmp_path: Path
         directory / f"{recording_id}.transcript.json",
         directory / f"{recording_id}.insights.json",
         directory / f"{recording_id}.insights-review.json",
+        directory / f"{recording_id}.removed",
         directory / f".{recording_id}.transcript.tmp",
     ]
     for path in generated:

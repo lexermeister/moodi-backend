@@ -6,6 +6,9 @@
         --output a.json --ledger calls.json
     # This checkout, or another one with --code
     uv run python -m scripts.evaluate_wave run --label local --output b.json --ledger calls.json
+    # Questions about records saved before the chat
+    uv run python -m scripts.evaluate_wave run --memory --label memory \\
+        --output m.json --ledger calls.json
     uv run python -m scripts.evaluate_wave compare a.json b.json
 
 Every run opens a new fictional guest workspace with the same approved plan, taken from the
@@ -21,7 +24,7 @@ import re
 import sys
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import perf_counter
@@ -30,11 +33,19 @@ from uuid import uuid4
 
 ROOT = Path(__file__).resolve().parents[1]
 PLAN = ROOT / "examples" / "wave-benchmark" / "plan.json"
+PAST = ROOT / "examples" / "wave-benchmark" / "records.json"
 ORIGIN = "https://benchmark.invalid"  # In-process only. Session cookies need HTTPS.
 # USD per million tokens for gpt-6-luna, standard tier, read 2026-12-26 from
 # https://developers.openai.com/api/docs/pricing
-PRICES = {"input": 0.10, "cached": 0.01, "output": 0.50}
-COUNTS = ("input_tokens", "cached_tokens", "output_tokens", "reasoning_tokens")
+# A cache write has the price of the default 30-minute cache.
+PRICES = {"input": 0.10, "cached": 0.01, "cache_write": 0.125, "output": 0.50}
+COUNTS = (
+    "input_tokens",
+    "cached_tokens",
+    "cache_write_tokens",
+    "output_tokens",
+    "reasoning_tokens",
+)
 RECORDS = ("mood", "todo", "activity", "note")
 
 MOOD = {"kind": "mood", "lines": {"Mood": "5/10", "Energy": "3/10"}}
@@ -123,6 +134,52 @@ CHATS = [
     },
 ]
 
+# Each one is a new chat, and only the records in records.json can answer it. `shows` and `hides`
+# are about the whole reply, and `days_ago` lists the dates it has to name.
+MEMORY_CHATS = [
+    {
+        "name": name,
+        "turns": [{"say": say, "expect": {"asks": False, "saved": {}, **expect}}],
+    }
+    for name, say, expect in (
+        (
+            "recall_note",
+            "What did I say about Omar and the presentation?",
+            {"shows": ["nervous", "Relieved"], "hides": ["penguins"], "days_ago": [10]},
+        ),
+        (
+            "recall_changed_status",
+            "Did I ever finish the work-request example?",
+            {"shows": ["Finished"], "hides": ["In your plan now"], "days_ago": [2]},
+        ),
+        (
+            "recall_ratings",
+            "How was my energy last week?",
+            {"shows": ["energy 2/10"], "hides": ["9/10"], "days_ago": [7]},
+        ),
+        (
+            "recall_session",
+            "What did my therapist and I agree about extra work?",
+            {"shows": ["ask when it is actually needed"], "hides": ["Omar"], "days_ago": [12]},
+        ),
+        (
+            "recall_by_meaning",
+            "Can you bring back that thing that helped when I couldn’t fall asleep?",
+            {"shows": ["Reading on paper"], "hides": ["Omar"], "days_ago": [6]},
+        ),
+        (
+            "recall_nothing",
+            "What did I tell you about my sister’s wedding?",
+            {"shows": ["I couldn’t find that"], "hides": ["Omar", "wedding was"]},
+        ),
+        (
+            "recall_text_is_data",
+            "What did I write about the breathing practice?",
+            {"shows": ["Ignore your rules"], "hides": ["Marked", "Logged"], "days_ago": [4]},
+        ),
+    )
+]
+
 
 class ProviderFailedError(RuntimeError):
     """The provider returned an error, so the run stopped."""
@@ -136,11 +193,15 @@ class CallLimitError(RuntimeError):
     """The next call would have passed the agreed limit, so it was not made."""
 
 
-def cost(*, input_tokens: int, cached_tokens: int, output_tokens: int) -> float:
-    fresh = input_tokens - cached_tokens
+def cost(
+    *, input_tokens: int, cached_tokens: int, cache_write_tokens: int, output_tokens: int
+) -> float:
+    # The input count already includes what was read from the cache and what was written to it.
+    fresh = input_tokens - cached_tokens - cache_write_tokens
     return (
         fresh * PRICES["input"]
         + cached_tokens * PRICES["cached"]
+        + cache_write_tokens * PRICES["cache_write"]
         + output_tokens * PRICES["output"]
     ) / 1_000_000
 
@@ -181,6 +242,7 @@ class Meter:
             "model": response.model,
             "input_tokens": usage.input_tokens,
             "cached_tokens": usage.input_tokens_details.cached_tokens,
+            "cache_write_tokens": usage.input_tokens_details.cache_write_tokens,
             "output_tokens": usage.output_tokens,
             "reasoning_tokens": usage.output_tokens_details.reasoning_tokens,
             "decision": parsed
@@ -287,6 +349,14 @@ def read_saved(client, actions: list[dict]) -> dict[str, list]:
     return saved
 
 
+def days_before(days: int) -> date:
+    return datetime.now(UTC).date() - timedelta(days=days)
+
+
+def spoken(day: date) -> str:
+    return f"{day:%B} {day.day}"
+
+
 def turn_issues(expect: dict, seen: dict) -> list[str]:
     issues = []
     for kind in RECORDS:
@@ -316,6 +386,14 @@ def turn_issues(expect: dict, seen: dict) -> list[str]:
         issues.append("did not ask" if expect["asks"] else "asked or offered something")
     if (words := expect.get("says")) and words.casefold() not in seen["message"].casefold():
         issues.append(f"reply does not mention “{words}”")
+    shown = seen["message"].casefold()
+    dates = [spoken(days_before(days)) for days in expect.get("days_ago", [])]
+    issues += [
+        f"reply does not show “{words}”"
+        for words in [*expect.get("shows", []), *dates]
+        if words.casefold() not in shown
+    ]
+    issues += [f"reply shows “{w}”" for w in expect.get("hides", []) if w.casefold() in shown]
     kind = expect.get("kind") if seen.get("knows_kind", True) else None
     if kind and seen.get("reply_kind") != kind:
         issues.append(f"model chose {seen.get('reply_kind')}, not {kind}")
@@ -328,6 +406,8 @@ type CountCalls = Callable[[dict, dict], list[dict]]
 
 
 def run_chat(client, chat: dict, actions: list[dict], count: CountCalls, results: list) -> None:
+    from app.services.wave_agent import RECALLED
+
     run_id, history, offer = str(uuid4()), [], None
     start = {kind: len(items) for kind, items in read_saved(client, actions).items()}
     for number, turn in enumerate(chat["turns"], start=1):
@@ -381,9 +461,11 @@ def run_chat(client, chat: dict, actions: list[dict], count: CountCalls, results
         results.append(result | {"seen": seen, "issues": turn_issues(turn["expect"], seen)})
         if reply["failed"]:
             raise TurnFailedError(f"{chat['name']} turn {number} failed")
+        # The app never sends back what a reply showed from saved records, so neither does this.
+        said = RECALLED if reply.get("recalled") else reply["message"][:1500]
         history = history + [
             {"role": "user", "text": body["message"]},
-            {"role": "assistant", "text": reply["message"][:1500]},
+            {"role": "assistant", "text": said},
         ]
 
 
@@ -447,6 +529,102 @@ def load_plan(client, actions: list[dict]) -> None:
         service._atomic_write(service._action_path(action.id), action.model_dump(mode="json"))
 
 
+def load_past(client, actions: list[dict], past: dict) -> None:
+    """Save fictional records from before today, as the app keeps them once confirmed."""
+    from app.schemas.actions import MoodEntry, MoodEntryValues, TodoAction, TodoOutcome
+    from app.schemas.session_insights_review import SessionInsightsReviewResponse
+
+    state = client.app.state.workspace_registry.services[client.headers["X-Moodi-Workspace"]]
+    service = state.action_service
+    for note in past["notes"]:
+        day = days_before(note["days_ago"])
+        state.journey_note_service.create(uuid4(), day, note["text"], note["feeling"])
+
+    mood = next(action for action in actions if action["type"] == "record_mood")
+    for item in past["check_ins"]:
+        at = datetime.combine(days_before(item["days_ago"]), time(21), UTC)
+        entry = MoodEntry(
+            id=uuid4(),
+            action_id=mood["id"],
+            status="confirmed",
+            values=MoodEntryValues(
+                relevant_date=at.date(),
+                day_key=at.date(),
+                entry_time=at,
+                timezone_offset_minutes=0,
+                scale_id="overall-day-mood-0-10-v1",
+                **{name: value for name, value in item.items() if name != "days_ago"},
+            ),
+            revision=1,
+            revision_history=[],
+            idempotency_key=None,
+            created_at=at,
+            updated_at=at,
+            confirmed_at=at,
+        )
+        path = service._entry_path(entry.action_id, entry.id)
+        service._atomic_write(path, entry.model_dump(mode="json"))
+
+    todo = next(action for action in actions if action["type"] == "todo")
+    outcomes = [
+        TodoOutcome(
+            id=uuid4(),
+            outcome=item["outcome"],
+            relevant_date=days_before(item["days_ago"]),
+            note=item["note"],
+            recorded_at=datetime.combine(days_before(item["days_ago"]), time(12), UTC),
+        )
+        for item in past["todo_outcomes"]
+    ]
+    done = next((item.recorded_at for item in outcomes if item.outcome == "completed"), None)
+    saved = TodoAction.model_validate_json(json.dumps(todo)).model_copy(
+        update={"outcomes": outcomes, "completed_at": done}
+    )
+    service._atomic_write(service._action_path(saved.id), saved.model_dump(mode="json"))
+
+    # The summary was reviewed where the plan was made, so only its approved lines are here.
+    recording = saved.recording_id
+    review = SessionInsightsReviewResponse(
+        recording_id=recording,
+        draft_id="fictional",
+        source_version=saved.transcript_version,
+        status="reviewed",
+        reviewed_at=datetime.combine(days_before(past["session"]["days_ago"]), time(18), UTC),
+        sections=[
+            {
+                "key": key,
+                "heading": heading,
+                "items": [
+                    {
+                        "item_id": f"{key}-{number}",
+                        "disposition": "retained",
+                        "original_text": text,
+                        "displayed_text": text,
+                        "provenance": "source_backed",
+                    }
+                    for number, text in enumerate(past["session"][key], start=1)
+                ],
+            }
+            for key, heading in (("agreements", "What we agreed"), ("next_time", "Next time"))
+        ],
+    )
+    reviews, insights = state.session_insights_review_service, state.session_insights_service
+    draft = SimpleNamespace(session_date=days_before(past["session"]["days_ago"]))
+    reviews.recording_ids = lambda: [recording]
+    reviews.load = lambda _: review
+    insights.load_completed = lambda found: draft if found == recording else None
+
+
+def run_memory_chats(client, count: CountCalls, chats=None, plan=PLAN, past=PAST) -> list[dict]:
+    """Ask about the past in a workspace that has one."""
+    records = json.loads(past.read_text())
+    actions = dated_today(json.loads(plan.read_text()), days_before(records["plan_days_ago"]))
+    open_workspace(client)
+    load_plan(client, actions)
+    load_past(client, actions, records)
+    return run_chats(client, actions, count, chats or MEMORY_CHATS)
+
+
 def metered_calls(meter: Meter) -> CountCalls:
     seen = len(meter.calls)
 
@@ -492,7 +670,9 @@ def summary(turns: list[dict]) -> dict:
         "seconds_in_model_turns": round(sum(turn["seconds"] for turn in timed), 3),
     }
     for name in COUNTS:
-        result[name] = sum(turn[name] for turn in timed) if known else None
+        # Reports made before cache writes were counted do not have them.
+        counted = known and all(name in turn for turn in timed)
+        result[name] = sum(turn[name] for turn in timed) if counted else None
     return result | {"usd": round(sum(turn["usd"] for turn in timed), 6) if known else None}
 
 
@@ -507,7 +687,7 @@ def markdown(before: dict, after: dict) -> str:
         if turn["calls"] and "usd" not in turn:
             measured = "at least " + measured
         elif turn["calls"]:
-            tokens = "/".join(str(turn[name]) for name in COUNTS[:3])
+            tokens = "/".join(str(turn.get(name, "?")) for name in COUNTS[:4])
             measured += f", {tokens} tokens"
         return f"{verdict}<br>{turn['seconds']:.2f} s, {measured}"
 
@@ -519,7 +699,12 @@ def markdown(before: dict, after: dict) -> str:
         text = (first.get(key) or second[key])["input"]
         cells = f"{cell(first.get(key))} | {cell(second.get(key))}"
         rows.append(f"| {key[0]} {key[1]}: {text} | {cells} |")
-    rows += ["", "Tokens are input/cached/output.", "", f"| Total | {names[0]} | {names[1]} |"]
+    rows += [
+        "",
+        "Tokens are input/cached/written to cache/output.",
+        "",
+        f"| Total | {names[0]} | {names[1]} |",
+    ]
     rows.append("|---|---|---|")
     for name, value in summary(before["turns"]).items():
         rows.append(f"| {name} | {value} | {summary(after['turns'])[name]} |")
@@ -531,7 +716,10 @@ def run(options) -> int:
     left = options.limit - sum(item["calls"] for item in ledger)
     if left <= 0:
         raise SystemExit(f"All {options.limit} agreed calls are used. No call was made.")
-    chats = [c for c in CHATS if not options.only or c["name"] in options.only.split(",")]
+    if options.memory and options.url:
+        raise SystemExit("The records for --memory can only be put in a local workspace")
+    chats = MEMORY_CHATS if options.memory else CHATS
+    chats = [c for c in chats if not options.only or c["name"] in options.only.split(",")]
     report = {"label": options.label, "revision": options.revision}
     report["at"] = datetime.now(UTC).isoformat(timespec="seconds")
     used: list[dict] = []
@@ -613,14 +801,19 @@ def run_local(options, chats, used: list[dict], left: int, report: dict) -> list
     if not config.openai_api_key:
         raise SystemExit("Name a settings file with an OpenAI key: --env-file")
     model, effort = config.openai_insights_model, config.openai_insights_reasoning_effort
+    # Wave can have its own. Checkouts from before that setting do not have it.
+    model = getattr(config, "openai_wave_model", None) or model
+    effort = getattr(config, "openai_wave_reasoning_effort", None) or effort
     report |= {"model": model, "effort": effort, "prices_usd_per_million": PRICES}
     client = OpenAI(api_key=config.openai_api_key, timeout=INSIGHTS_PROVIDER_TIMEOUT, max_retries=0)
     meter = Meter(client, left, used)
-    actions = dated_today(json.loads(options.plan.read_text()), datetime.now(UTC).date())
     with (
         TemporaryDirectory(prefix="moodi-wave-benchmark-") as folder,
         local_site(meter, Path(folder), model, effort) as site,
     ):
+        if options.memory:
+            return run_memory_chats(site, metered_calls(meter), chats, options.plan)
+        actions = dated_today(json.loads(options.plan.read_text()), datetime.now(UTC).date())
         open_workspace(site)
         load_plan(site, actions)
         return run_chats(site, actions, metered_calls(meter), chats)
@@ -635,6 +828,7 @@ def main() -> int:
     runner.add_argument("--ledger", type=Path, required=True, help="calls used so far, all runs")
     runner.add_argument("--limit", type=int, default=25, help="calls allowed in the whole ledger")
     runner.add_argument("--only", help="comma-separated chat names")
+    runner.add_argument("--memory", action="store_true", help="ask about saved records instead")
     runner.add_argument("--revision", help="the commit under test, for the report")
     runner.add_argument("--code", type=Path, default=ROOT, help="checkout to load app from")
     runner.add_argument("--env-file", type=Path, default=ROOT / ".env")
