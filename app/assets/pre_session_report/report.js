@@ -8,16 +8,17 @@ const status = document.querySelector('#status');
 const context = document.querySelector('#context');
 const period = document.querySelector('#period');
 const headings = {
-  last_session: 'Where we left off',
-  since_last_session: 'What I did',
   mood: 'How I felt',
+  since_last_session: 'What I did',
+  last_session: 'Where we left off',
   carry_forward: 'What to discuss',
 };
 const metricNames = { mood: 'Whole-day mood', energy: 'Energy', sleep_quality: 'Sleep quality', motivation: 'Motivation' };
 const outcomeNames = { completed: 'Completed', partly_completed: 'Partially completed', stopped_early: 'Stopped early', skipped: 'Skipped' };
+const scheduleNames = { unknown: 'Schedule unknown', unscheduled: 'No set schedule' };
 const dayMs = 86_400_000;
 const shortDate = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' });
-const longDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeZone: 'UTC' });
+const longDate = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
 
 function node(tag, text, className) {
   const element = document.createElement(tag);
@@ -26,43 +27,69 @@ function node(tag, text, className) {
   return element;
 }
 
-function rows(values) {
-  const list = node('dl');
-  for (const [label, value] of values) {
-    const row = node('div', null, 'daily');
-    row.append(node('dt', label), node('dd', value));
-    list.append(row);
-  }
-  return list;
+function dateNode(day, format = shortDate) {
+  const date = node('time', format.format(new Date(day)));
+  date.dateTime = day;
+  return date;
 }
 
-function disclosure(label, content) {
+function disclosure(label, content, accessibleLabel) {
   const details = node('details');
-  details.append(node('summary', label), content);
+  const summary = node('summary');
+  const mark = node('span', null, 'disclosure-mark');
+  mark.setAttribute('aria-hidden', 'true');
+  if (accessibleLabel) summary.setAttribute('aria-label', accessibleLabel);
+  summary.append(node('span', label), mark);
+  details.append(summary, content);
   return details;
 }
 
-function actionCard(action) {
-  const card = node('div', null, 'action');
-  card.append(node('h3', action.title));
-  const parts = [];
-  for (const [outcome, label] of Object.entries(outcomeNames)) {
-    const count = action.records.filter(record => record.outcome === outcome).length;
-    if (count) parts.push(label + ' ' + count);
+function recordDetail(record) {
+  const detail = node('div', null, 'record');
+  const meta = node('div', null, 'record-meta');
+  const date = node('span', null, 'muted');
+  date.append(dateNode(record.day));
+  if (record.reported_date_only) date.append(' (report date)');
+  meta.append(node('span', outcomeNames[record.outcome], 'pill ' + record.outcome), date);
+  detail.append(meta);
+  if (record.note) detail.append(node('p', record.note, 'copy'));
+  return detail;
+}
+
+function actionRow(action) {
+  const item = node('li', null, 'action');
+  const heading = node('div');
+  heading.append(node('h3', action.title));
+  if (scheduleNames[action.schedule]) {
+    heading.append(node('p', scheduleNames[action.schedule], 'muted'));
   }
-  if (action.in_progress) parts.push('In progress');
-  if (!parts.length) parts.push('Not recorded');
-  card.append(node('p', parts.join(' · ')));
-  const schedule = { unknown: 'Schedule unknown', unscheduled: 'No set schedule' }[action.schedule];
-  if (schedule) card.append(node('p', schedule, 'muted'));
-  if (action.records.length) {
-    const values = action.records.map(record => [
-      shortDate.format(new Date(record.day)) + (record.reported_date_only ? ' (report date)' : ''),
-      outcomeNames[record.outcome],
-    ]);
-    card.append(disclosure('Recorded outcomes for ' + action.title, rows(values)));
+  item.append(heading);
+  if (action.records.length === 1) item.append(recordDetail(action.records[0]));
+  if (action.records.length > 1 || action.in_progress) {
+    const outcomes = node('ul', null, 'outcomes');
+    outcomes.setAttribute('role', 'list');
+    if (action.records.length > 1) {
+      for (const [outcome, label] of Object.entries(outcomeNames)) {
+        const count = action.records.filter(record => record.outcome === outcome).length;
+        if (count) outcomes.append(node('li', label + ' · ' + count, 'pill ' + outcome));
+      }
+    }
+    if (action.in_progress) outcomes.append(node('li', 'In progress', 'pill'));
+    item.append(outcomes);
+  } else if (!action.records.length) {
+    item.append(node('p', 'No outcome recorded', 'muted'));
   }
-  return card;
+  if (action.records.length > 1) {
+    const records = node('ul', null, 'record-list');
+    records.setAttribute('role', 'list');
+    for (const record of action.records) {
+      const row = node('li');
+      row.append(recordDetail(record));
+      records.append(row);
+    }
+    item.append(disclosure('Recorded outcomes', records, 'Recorded outcomes for ' + action.title));
+  }
+  return item;
 }
 
 function svgNode(tag, props) {
@@ -72,102 +99,146 @@ function svgNode(tag, props) {
 }
 
 function chart(series, start, end) {
-  const chart = svgNode('svg', { viewBox: '0 0 256 112', class: 'chart', 'aria-hidden': 'true' });
+  const figure = node('div', null, 'figure');
+  figure.setAttribute('aria-hidden', 'true');
+  const axis = node('div', null, 'axis');
+  const plot = svgNode('svg', { class: 'chart', focusable: 'false' });
   const first = Date.parse(start);
-  const days = Math.round((Date.parse(end) - first) / dayMs);
-  const xFor = day => days === 0 ? 138 : 25 + 222 * ((Date.parse(day) - first) / dayMs) / days;
-  const scoreY = value => 90 - value * 8;
+  const span = Date.parse(end) - first;
+  const xFor = stamp => span ? ((stamp - first) / span) * 100 + '%' : '50%';
+  const yFor = value => 100 - value * 10 + '%';
   for (const score of [10, 5, 0]) {
-    const y = scoreY(score);
-    const label = svgNode('text', { x: 0, y: y + 4, class: 'axis' });
-    label.textContent = score;
-    chart.append(svgNode('line', { x1: 25, x2: 247, y1: y, y2: y, class: 'grid' }), label);
+    const y = yFor(score);
+    axis.append(node('span', String(score)));
+    plot.append(svgNode('line', { x1: '0%', x2: '100%', y1: y, y2: y, class: 'grid' }));
   }
+
   let previous;
+  const points = [];
   for (const rating of series.ratings) {
-    const x = xFor(rating.day), y = scoreY(rating.value);
-    if (previous && Date.parse(rating.day) - Date.parse(previous.day) === dayMs) {
-      chart.append(svgNode('line', {
-        x1: xFor(previous.day), y1: scoreY(previous.value), x2: x, y2: y, class: 'trace',
-      }));
+    const stamp = Date.parse(rating.day);
+    const x = xFor(stamp), y = yFor(rating.value);
+    if (previous && stamp - previous.stamp === dayMs) {
+      plot.append(svgNode('line', { x1: previous.x, y1: previous.y, x2: x, y2: y, class: 'trace' }));
     }
-    chart.append(svgNode('circle', { cx: x, cy: y, r: 3, class: 'point' }));
-    previous = rating;
+    points.push(svgNode('circle', { cx: x, cy: y, r: 4, class: 'point' }));
+    previous = { stamp, x, y };
   }
-  for (const [day, x, anchor] of [[start, 25, 'start'], [end, 247, 'end']]) {
-    if (x === 247 && start === end) continue;
-    const text = svgNode('text', { x, y: 109, 'text-anchor': anchor, class: 'axis' });
-    text.textContent = shortDate.format(new Date(day));
-    chart.append(text);
-  }
-  return chart;
+  plot.append(...points);
+  const dates = node('div', null, 'date-axis');
+  dates.append(dateNode(start));
+  if (end !== start) dates.append(dateNode(end));
+  figure.append(axis, plot, dates);
+  return figure;
 }
 
-function metricCard(series, data, multipleMoodScales) {
-  const name = metricNames[series.metric] + (series.metric === 'mood' && multipleMoodScales ? ' · scale ' + series.number : '');
-  const summary = series.rated_days + ' of ' + data.facts.eligible_days + ' days recorded';
-  const range = series.low === series.high ? series.low : series.low + '–' + series.high;
-  const card = node('div', null, 'metric');
-  card.append(node('h3', name), node('p', summary + ' · ' + range + ' out of 10', 'muted'));
-  const figure = chart(series, data.period_start, data.period_end);
-  card.append(figure);
+function ratingRows(series, start, end) {
+  const list = node('dl');
   const ratings = new Map(series.ratings.map(rating => [rating.day, rating.value]));
-  const values = [];
-  for (let stamp = Date.parse(data.period_start); stamp <= Date.parse(data.period_end); stamp += dayMs) {
-    const date = new Date(stamp);
-    const value = ratings.get(date.toISOString().slice(0, 10));
-    values.push([shortDate.format(date), value === undefined ? 'Not recorded' : value + ' out of 10']);
+  const last = Date.parse(end);
+  for (let stamp = Date.parse(start); stamp <= last; stamp += dayMs) {
+    const day = new Date(stamp).toISOString().slice(0, 10);
+    const value = ratings.get(day);
+    const row = node('div', null, 'daily');
+    const date = node('dt');
+    date.append(dateNode(day));
+    row.append(date, value === undefined
+      ? node('dd', 'Not recorded', 'missing')
+      : node('dd', value + ' out of 10'));
+    list.append(row);
   }
-  card.append(disclosure(name + ' by day', rows(values)));
+  return list;
+}
+
+function metricCard(series, data, multipleMoodScales = false) {
+  const name = metricNames[series.metric] + (multipleMoodScales ? ' · scale ' + series.number : '');
+  const range = series.low === series.high ? 'Score ' + series.low : 'Range ' + series.low + '–' + series.high;
+  const card = node('div', null, 'metric');
+  const meta = node('div', null, 'metric-meta');
+  const coverage = node('p');
+  coverage.append(node('strong', series.rated_days + ' of ' + data.facts.eligible_days + ' days'), ' recorded');
+  meta.append(coverage, node('p', range + ' / 10', 'range'));
+  const start = data.period_start;
+  const end = data.period_end;
+  card.append(node('h3', name), meta, chart(series, start, end),
+    disclosure(name + ' by day', ratingRows(series, start, end)));
   return card;
 }
 
+function moodEvidence(data) {
+  const evidence = node('div', null, 'mood-evidence');
+  const primary = data.facts.metrics.filter(series => series.metric === 'mood');
+  const other = data.facts.metrics.filter(series => series.metric !== 'mood');
+  if (primary.length) {
+    evidence.append(...primary.map(series => metricCard(series, data, primary.length > 1)));
+  } else {
+    const message = other.length ? 'No whole-day mood ratings in this period.' : 'No numeric check-ins in this period.';
+    evidence.append(node('p', message, 'muted'));
+  }
+  if (data.facts.metrics.some(series => series.rated_days < data.facts.eligible_days)) {
+    evidence.append(node('p', 'Gaps show days without a saved rating.', 'muted'));
+  }
+  if (data.facts.metrics.length && data.facts.partial_first_day) {
+    evidence.append(node('p', 'First-day ratings were entered after the previous session began.', 'muted'));
+  }
+  if (other.length) {
+    const metrics = node('div', null, 'other-metrics');
+    metrics.append(...other.map(series => metricCard(series, data)));
+    evidence.append(disclosure('Other recorded ratings', metrics));
+  }
+  return evidence;
+}
+
+function reportSection(key, title, className = 'section') {
+  const section = node('section', null, className);
+  const heading = node('h2', title);
+  heading.id = 'section-' + key;
+  section.setAttribute('aria-labelledby', heading.id);
+  section.append(heading);
+  return section;
+}
+
 function render(data) {
-  const start = longDate.format(new Date(data.period_start));
-  const end = longDate.format(new Date(data.period_end));
-  period.textContent = start === end ? end : start + ' – ' + end;
-  const cards = [];
-  for (const section of data.sections) {
-    const card = node('section', null, section.key === 'carry_forward' ? 'card discussion' : 'card');
-    card.append(node('h2', headings[section.key]));
-    if (section.points.length > 1 || (section.key === 'last_session' && section.points.length)) {
-      const list = node('ul');
-      list.append(...section.points.map(point => node('li', point)));
-      card.append(list);
-    } else if (section.points.length === 1) {
-      card.append(node('p', section.points[0]));
-    }
-    if (section.key === 'since_last_session') {
-      if (data.facts.actions.length) card.append(...data.facts.actions.map(actionCard));
-      else card.append(node('p', 'No agreed actions in this report.', 'muted'));
-    }
-    if (section.key === 'mood') {
-      if (data.facts.metrics.length) {
-        const multipleMoodScales = data.facts.metrics.filter(series => series.metric === 'mood').length > 1;
-        card.append(node('p', 'Blank days have no saved rating.', 'muted'));
-        if (data.facts.partial_first_day) {
-          card.append(node('p', 'Ratings on the first day were entered after the previous session began.', 'muted'));
-        }
-        const primary = data.facts.metrics.filter(series => series.metric === 'mood');
-        const secondary = data.facts.metrics.filter(series => series.metric !== 'mood');
-        card.append(...primary.map(series => metricCard(series, data, multipleMoodScales)));
-        if (secondary.length) {
-          const metrics = node('div');
-          metrics.append(...secondary.map(series => metricCard(series, data, false)));
-          card.append(disclosure('Other recorded ratings', metrics));
-        }
+  const start = data.period_start;
+  const end = data.period_end;
+  period.replaceChildren(dateNode(end, longDate));
+  if (start !== end) {
+    const format = start.slice(0, 4) === end.slice(0, 4) ? shortDate : longDate;
+    period.prepend(dateNode(start, format), ' – ');
+  }
+  const sections = [];
+  for (const [key, title] of Object.entries(headings)) {
+    const content = data.sections.find(section => section.key === key);
+    if (!content) continue;
+    const { points } = content;
+    if (!points.length && key !== 'since_last_session' && key !== 'mood') continue;
+    const section = reportSection(key, title, key === 'carry_forward' ? 'section discussion' : 'section');
+    if (key === 'mood') section.append(moodEvidence(data));
+    if (key === 'since_last_session') {
+      if (data.facts.actions.length) {
+        const actions = node('ul', null, 'action-list');
+        actions.setAttribute('role', 'list');
+        actions.append(...data.facts.actions.map(actionRow));
+        section.append(actions);
       } else {
-        card.append(node('p', 'No numeric check-ins in this period.', 'muted'));
+        section.append(node('p', 'No agreed actions in this report.', 'muted'));
       }
     }
-    if (section.points.length || section.key === 'since_last_session' || section.key === 'mood') cards.push(card);
+    if (points.length > 1 || (key === 'last_session' && points.length)) {
+      const list = node('ul', null, 'recap');
+      list.append(...points.map(point => node('li', point)));
+      section.append(list);
+    } else if (points.length === 1) {
+      section.append(node('p', points[0], 'copy'));
+    }
+    sections.push(section);
   }
   if (data.note) {
-    const note = node('section', null, 'card');
-    note.append(node('h2', 'Personal note'), node('p', data.note));
-    cards.push(note);
+    const note = reportSection('note', 'Personal note');
+    note.append(node('p', data.note, 'copy'));
+    sections.push(note);
   }
-  report.replaceChildren(...cards);
+  report.replaceChildren(...sections);
   for (const item of [period, context, report]) item.hidden = false;
   status.hidden = true;
 }

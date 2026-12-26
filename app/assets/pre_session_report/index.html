@@ -10,14 +10,16 @@
 </head>
 <body>
   <main>
-    <header>
-      <p class="identity">Moodi</p>
-      <h1>Pre-session report</h1>
-      <p id="period" class="muted" hidden></p>
-      <p id="context" class="context" hidden>This is a fictional, patient-reviewed report. “You” refers to the patient.</p>
-    </header>
-    <p id="status" role="status">Loading report…</p>
-    <div id="report" hidden></div>
+    <p class="identity">Moodi</p>
+    <div class="report-sheet">
+      <header class="report-header">
+        <h1 id="report-title">Pre-session report</h1>
+        <p id="period" class="period" hidden></p>
+        <p id="context" class="muted" hidden>Fictional, patient-reviewed report. “You” refers to the patient.</p>
+      </header>
+      <p id="status" class="section muted" role="status">Loading report…</p>
+      <article id="report" aria-labelledby="report-title" hidden></article>
+    </div>
   </main>
 </body>
 </html>
