@@ -31,6 +31,7 @@ from app.schemas.wave import (
     PendingWaveReport,
     WaveDecision,
     WaveOffer,
+    WaveReminderRef,
     WaveReply,
     WaveTranscriptMessage,
     WaveTurn,
@@ -39,6 +40,7 @@ from app.services.action_schedule import alert_occurrence, occurrence_schedule
 from app.services.actions import ActionConflictError, ActionError, ActionNotFoundError
 from app.services.agent_runner import StoredRun
 from app.services.wave_mood import SKIP_MOOD_DETAILS, collect_mood, save_mood
+from app.services.wave_reminders import open_reminder
 from app.services.wave_report import collect_report, collect_todo_report, save_report
 from app.services.wave_response import (
     LEFT_UNLOGGED,
@@ -190,7 +192,9 @@ class WaveAgent:
                 turn,
                 based_on=self.trigger,
                 outcome=(
-                    "wave_activity_selected"
+                    "wave_reminder_opened"
+                    if self.request.reminder
+                    else "wave_activity_selected"
                     if self.request.activity_action_id
                     else "reply_received"
                     if self.trigger
@@ -198,7 +202,7 @@ class WaveAgent:
                 ),
                 count=len(self.request.history),
             )
-            if self.request.activity_action_id:
+            if self.request.activity_action_id or self.request.reminder:
                 run.wave_archive_after = datetime.now(UTC) + WAVE_IDLE_TIMEOUT
             else:
                 self.record_message(run, "user", self.request.message)
@@ -263,6 +267,28 @@ class WaveAgent:
             run, WaveReply(message=message, waiting=True, can_skip=True, offer=offer)
         )
 
+    def start_reminder(self, run: StoredRun, reminder: WaveReminderRef) -> WaveReply:
+        turn = run.snapshot.events[-1].turn + 1
+        call = run.event(
+            "tool_call",
+            turn,
+            choice="read_wave_reminders",
+            state="running",
+            based_on=run.snapshot.events[-1].id,
+        )
+        self.runner._publish(run)
+        started = monotonic()
+        reply, report = open_reminder(self.services, reminder)
+        run.wave_mood = None
+        run.wave_report = report
+        call.state = "succeeded"
+        call.elapsed_ms = round((monotonic() - started) * 1000)
+        found = "wave_reminders_found" if reply.offer else "wave_left_unlogged"
+        observation = run.event("observation", turn, outcome=found, based_on=call.id)
+        if report:
+            run.event("verification", turn, outcome="wave_report_pending", based_on=observation.id)
+        return self.finish_reply(run, reply)
+
     def run_turn(self, run: StoredRun):
         self.run = run
         message = self.request.message.strip()
@@ -298,6 +324,8 @@ class WaveAgent:
         if chosen and chosen.choice not in allowed:
             return self.choice_closed(run)
         try:
+            if self.request.reminder:
+                return self.start_reminder(run, self.request.reminder)
             if self.request.activity_action_id:
                 return self.start_activity_report(run, self.request.activity_action_id)
             for _ in range(3):

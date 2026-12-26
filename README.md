@@ -1009,10 +1009,14 @@ choices for the question in that reply, built from saved state. The client sends
 shows one for an unsaved entry. Repeating a turn returns 409 `wave_turn_handled` with the
 stored reply instead of saving again. `failed` marks a turn that can be tried again.
 
+A turn can carry a `reminder` reference instead of words. Wave reads that reminder again from the
+services behind `/reminders`, says why it matters and offers what comes next, without a model call
+or a save. See [docs/reminder-wave-handoff.md](docs/reminder-wave-handoff.md).
+
 For a browser check of the chat with scripted replies and fictional actions, build the guest
 web export (`EXPO_NO_DOTENV=1 EXPO_PUBLIC_WORKSPACES=1 npm run build:web`) and run
 `MOODI_REVIEW_WAVE=1 uv run python -m tests.web_review ../moodi-mobile/apps/mobile/dist`.
 It covers suggestions, tools, consent, receipts, retries, scrolling, recording, the idle
-archive and guest isolation. The check stops if the app changed after the build, because an
+archive, guest isolation and opened reminders. The check stops if the app changed after the build, because an
 old build gives misleading results. Set `MOODI_REVIEW_SCREENSHOTS` to a folder to keep screenshots,
 or `MOODI_REVIEW_ONLY=mood,retry` to run some of the flows.

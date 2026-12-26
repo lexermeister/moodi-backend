@@ -123,6 +123,7 @@ type Outcome = Literal[
     "wave_no_match",
     "wave_message_received",
     "wave_activity_selected",
+    "wave_reminder_opened",
     "wave_activity_summarized",
     "wave_activity_note_kept",
     "wave_practice_summarized",
