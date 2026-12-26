@@ -223,3 +223,35 @@ def test_what_is_saved_is_read_back_and_a_failed_read_is_not_taken_as_nothing(tm
         client.headers["X-Moodi-Workspace"] = "not-this-workspace"
         with pytest.raises(HTTPError):
             evaluate_wave.read_saved(client, actions)
+
+
+def test_the_memory_chats_pass_when_wave_shows_the_records_that_answer(tmp_path):
+    search = WaveDecision(choice="read_wave_memory", memory={"words": ["awake", "drowsy"]})
+    meter = scripted(replies={"bring back": search})
+    parse = meter.client.responses.parse
+
+    def respond(**kwargs):
+        facts = json.loads(kwargs["input"][1]["content"])
+        if "memory" in facts["observations"]:
+            # Choose as a careful planner would: only what the question is about.
+            wanted = {"omar": "nervous", "work-request": "work-request", "agree": "extra work"}
+            word = next((w for k, w in wanted.items() if k in facts["message"].casefold()), "")
+            found = facts["observations"]["memory"]["found"]
+            picks = [item["index"] for item in found if word in item["text"].casefold()]
+            decision = WaveDecision(choice="show_wave_memory", matches=picks)
+            return SimpleNamespace(output_parsed=decision, usage=USAGE, model="scripted")
+        return parse(**kwargs)
+
+    meter.client.responses.parse = respond
+    with evaluate_wave.local_site(meter, tmp_path) as client:
+        turns = evaluate_wave.run_memory_chats(client, evaluate_wave.metered_calls(meter))
+    assert {turn["chat"]: turn["issues"] for turn in turns} == {
+        chat["name"]: [] for chat in evaluate_wave.MEMORY_CHATS
+    }
+    assert sum(turn["calls"] for turn in turns) == len(turns) + 1
+
+
+def test_a_reply_with_the_wrong_record_or_date_is_an_issue():
+    seen = {"saved": {}, "draft": None, "offer": None, "waiting": False, "message": "Omar, today"}
+    expect = {"shows": ["omar", "nervous"], "hides": ["today"], "days_ago": [10]}
+    assert len(turn_issues(expect, seen)) == 3
