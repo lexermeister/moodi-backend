@@ -162,6 +162,7 @@ class WaveAgent:
         self.observations = {}
         self.memory = WaveMemory(services, self.zone, self.today)
         self.found: Found | None = None
+        self.read_saved_text = False
         self.report_to_summarize: ActivityAttempt | PracticeAttempt | None = None
         self.mood_to_save: MoodAction | None = None
         self.mood_to_summarize: MoodEntry | None = None
@@ -441,7 +442,10 @@ class WaveAgent:
                 return self.start_activity_report(run, self.request.activity_action_id)
             if not (chosen or operation) and self.look_back(run, message):
                 allowed.add("show_wave_memory")
-            for _ in range(3):
+            for left in (2, 1, 0):
+                if not left:
+                    # The last step has to answer.
+                    allowed.discard("read_wave_memory")
                 remaining = deadline - monotonic()
                 if remaining <= 0:
                     raise TimeoutError
@@ -496,6 +500,9 @@ class WaveAgent:
                     decision = WaveDecision(choice="continue_wave_note")
                 elif decision.choice in MEMORY and mentions_self_harm(message):
                     decision = WaveDecision(choice="reply_wave", reply_kind="self_harm")
+                elif decision.choice == "read_wave_memory" and self.found and not left:
+                    # It has looked with other words too, and nothing fits.
+                    decision = WaveDecision(choice="show_wave_memory")
                 elif self.answered_without_record(decision, message):
                     decision = WaveDecision(choice="show_wave_memory", matches=self.best_matches())
                 looked = "actions" in self.observations
@@ -598,9 +605,8 @@ class WaveAgent:
                         turn += 1
                         reply = self.finish_mood(run, turn, self.mood_to_save)
                     if choice == "read_wave_memory":
-                        allowed.discard(choice)
                         allowed.add("show_wave_memory")
-                        if self.found.facts:
+                        if self.read_saved_text:
                             allowed.discard("update_wave_reminder")
                         continue
                     if reply is None:
@@ -616,9 +622,7 @@ class WaveAgent:
                         )
                         # A reminder changes without a yes, so never next to saved text that could
                         # pose as a request.
-                        if choice == "read_wave_reminders" and not (
-                            self.found and self.found.facts
-                        ):
+                        if choice == "read_wave_reminders" and not self.read_saved_text:
                             allowed.add("update_wave_reminder")
                         continue
                 else:
@@ -742,6 +746,7 @@ class WaveAgent:
 
     def read_memory(self, asked: WaveMemorySearch) -> Outcome:
         self.found = self.memory.search(asked)
+        self.read_saved_text |= bool(self.found.facts)
         found = []
         for index, fact in enumerate(self.found.facts):
             item = {

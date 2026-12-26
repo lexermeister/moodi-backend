@@ -32,7 +32,7 @@ from app.services.session_insights_review import (
     InsightsReviewDraftNotFoundError,
     InsightsReviewNotFoundError,
 )
-from app.services.wave_recall import SKIP
+from app.services.wave_recall import search_words
 from app.services.wave_response import REPORT_OUTCOMES, listed
 from app.services.wave_ui import label, sentence
 
@@ -63,7 +63,9 @@ PLAN_HEADINGS = {
 SAME = {
     "angry": "anger",
     "anxiety": "anxious",
+    "asleep": "sleep",
     "ate": "eat",
+    "awake": "wake",
     "drank": "drink",
     "fought": "fight",
     "met": "meet",
@@ -72,6 +74,7 @@ SAME = {
     "swam": "swim",
     "taught": "teach",
     "went": "go",
+    "woke": "wake",
 }
 
 
@@ -411,8 +414,7 @@ class WaveMemory:
 
     def search(self, asked: WaveMemorySearch) -> Found:
         """The few facts that match every date and kind, and at least one word, that were given."""
-        said = [token[0].casefold() for word in asked.words for token in _tokens(word)]
-        words = list(dict.fromkeys(stem(word) for word in said if word not in SKIP))
+        words = list(dict.fromkeys(stem(word) for word in search_words(" ".join(asked.words))))
         found = self._matching(self.all(asked.kinds), words, asked)
         if not found and words and asked.kinds:
             # The word says what they meant. The kind was only a guess at where it is.

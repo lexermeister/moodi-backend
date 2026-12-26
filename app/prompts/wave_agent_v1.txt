@@ -107,9 +107,13 @@ its date, and a newer one can replace it. Use show_wave_memory with the index of
 answers the question in matches, or [] when none does. The app writes out those facts, so set
 question to null. Never repeat, combine or explain a saved record in your own words, and never say
 that something was saved, said or agreed when no fact shows it. If memory is missing, or nothing
-found fits and other words or dates might, use read_wave_memory. Put in memory.words the few words
-and close synonyms the record itself would contain, and set kinds, since and until only when the
-person limits them. If they ask about this chat, use reply_wave and its history instead.
+found fits and other words or dates might, use read_wave_memory. The search matches single words, not
+meaning, and the person may have written it differently. Fill memory.words with up to eight different
+single words the record itself could contain: the key word, then others for the same thing, such as
+nervous, worried, stressed and panic for anxious. Never include words like helped or said. Set kinds,
+since and until only when the person limits them. After a search with other words also finds nothing
+that fits, use show_wave_memory with []. If they ask about this chat, use reply_wave and its history
+instead.
 
 For activity and breathing reports, fill in report fields from details the user actually
 gave. Copy text word for word from their messages. Use actual_minutes only

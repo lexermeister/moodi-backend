@@ -76,7 +76,7 @@ SKIP = frozenset(
         r"\w+",
         """
     a about actually again ago all also am an and any anything are around as ask asked at be been
-    before being between but by can could day days did do does doing don done down each else ever
+    before being between but by can could day days did do does doing done down each else ever
     every everything for from get give go goes going gone got had happen happened has have having he
     hello her hers hey hi him his how i if in into is it its just know last let like log logged
     long look made make many may me mean mention mentioned might mine more most much my need new no
@@ -237,6 +237,12 @@ class _Dates:
         return first, max(self.until, default=None)
 
 
+def search_words(text: str) -> list[str]:
+    """The words that say what this is about, without “didn't” or the end of “sister's”."""
+    text = re.sub(r"\w+n't\b|'\w+", " ", text.casefold().replace("’", "'"))
+    return list(dict.fromkeys(word for word in re.findall(r"[^\W_]+", text) if word not in SKIP))
+
+
 def _find(message: str, *patterns: re.Pattern[str]) -> str | None:
     """The first sentence that asks one of these."""
     text = " ".join(message.casefold().replace("’", "'").split())
@@ -274,11 +280,11 @@ def read_question(
         if pattern.search(text):
             kinds.extend(named)
     since, until = dates.span()
-    words = [word for word in re.findall(r"[^\W_]+", re.sub(r"'\w+", "", text)) if word not in SKIP]
+    words = search_words(text)
     if not (words or kinds or until):
         return None
     return WaveMemorySearch(
-        words=list(dict.fromkeys(words))[:8],
+        words=words[:8],
         kinds=list(dict.fromkeys(kinds)),
         since=since,
         until=until,

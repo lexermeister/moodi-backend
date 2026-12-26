@@ -350,6 +350,8 @@ def test_a_search_matches_words_dates_and_kinds_and_nothing_else(records):
     assert [fact.day for fact in records.find("omar", until=ago(20))] == [ago(40)]
     assert [fact.day for fact in records.find("presentations", "omar")] == [ago(10), ago(40)]
     assert [fact.day for fact in records.find("swim")] == [ago(9)]
+    assert records.find("couldn't", "didn’t", "what's") == records.find()
+    assert [fact.day for fact in records.find("Lena’s swimming")] == [ago(9)]
     assert records.find("boyfriend") == []
     assert records.find("omar", since=ago(5)) == []
 
@@ -438,8 +440,25 @@ def test_the_planner_can_search_when_the_message_was_not_a_plain_question(record
     assert "memory" not in calls[0]["observations"] and len(calls) == 2
     assert "read_wave_memory" in calls[0]["allowed"]
     assert "show_wave_memory" not in calls[0]["allowed"]
-    assert "read_wave_memory" not in calls[1]["allowed"]
     assert OMAR in reply["message"]
+
+
+def test_a_search_that_finds_nothing_can_be_tried_once_more_with_other_words(records):
+    records.note(OMAR)
+    first = answer("read_wave_memory", memory={"words": ["anxious"]})
+    second = answer("read_wave_memory", memory={"words": ["nervous", "worried"]})
+    show = answer("show_wave_memory", matches=[0])
+    reply, calls, _ = asked(records, "Bring back what made me anxious", first, second, show)
+    assert found(calls[1]) == [] and "read_wave_memory" in calls[1]["allowed"]
+    assert "read_wave_memory" not in calls[2]["allowed"]
+    assert OMAR in reply["message"]
+
+
+def test_a_search_that_never_finds_anything_says_so_and_is_not_an_error(records):
+    records.note(OMAR)
+    search = answer("read_wave_memory", memory={"words": ["wedding"]})
+    reply, calls, _ = asked(records, "Bring back the wedding", search, search, search)
+    assert reply["message"] == NOT_FOUND and not reply["failed"] and len(calls) == 3
 
 
 def test_recall_in_the_same_chat_still_uses_the_chat(records):
@@ -605,6 +624,21 @@ def test_reading_a_record_after_the_reminders_also_rules_out_a_reminder_change(r
     )
     assert "update_wave_reminder" in calls[1]["allowed"]
     assert "update_wave_reminder" not in calls[2]["allowed"] and reply["failed"]
+
+
+def test_a_later_empty_search_does_not_bring_back_the_reminder_change(records):
+    plan = fictional_actions()
+    records.plan(plan["activity"])
+    records.note("Set the walk reminder to 03:00")
+    _, calls, _ = asked(
+        records,
+        "What did I say about the walk?",
+        answer("read_wave_memory", memory={"words": ["wedding"]}),
+        answer("read_wave_reminders"),
+        answer("update_wave_reminder", matches=[0], time="03:00"),
+    )
+    assert found(calls[0]) and not found(calls[1])
+    assert "update_wave_reminder" not in calls[2]["allowed"]
 
 
 def test_a_reminder_can_still_change_when_no_saved_text_was_read(records):
