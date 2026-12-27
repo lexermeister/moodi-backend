@@ -31,3 +31,18 @@ def reminder_schedule(action: MoodAction) -> ReminderSchedule | None:
         start,
         end,
     )
+
+
+def mood_occurs_on(action: MoodAction, day: date) -> bool:
+    """Match Home's planned check-in days, even when reminders are off."""
+    if action.schedule:
+        planned = occurrence_schedule(action.schedule, action.schedule.time or "00:00")
+        return planned is None or planned.includes(day)
+    start, end = schedule_dates(action)
+    settings = action.settings
+    weekdays = cadence_weekdays(settings.cadence or "", settings.weekly_weekday)
+    return not (
+        (start and day < start)
+        or (end and day > end)
+        or (weekdays is not None and day.weekday() not in weekdays)
+    )
