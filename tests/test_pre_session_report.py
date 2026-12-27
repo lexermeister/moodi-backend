@@ -305,7 +305,9 @@ def test_interval_action_states_and_counting(tmp_path):
         assert rows[practice.type]["in_progress"] and rows[practice.type]["schedule"] == "unknown"
         assert rows[practice.type]["records"][0]["outcome"] == "stopped_early"
         assert not facts["metrics"]
-        assert any(item.get("before_rating_retrospective") for item in provider_input)
+        (logged,) = (item for item in provider_input if item["kind"] == "practice")
+        assert logged["before_rating_retrospective"]
+        assert (logged["tension_before"], logged["tension_after"]) == (9, 0)
         assert "tension_after" not in response.text and "due_count" not in response.text
 
 
