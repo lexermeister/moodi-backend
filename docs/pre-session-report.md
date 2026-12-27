@@ -9,6 +9,12 @@ The existing GET/POST/PUT `/pre-session-insights` contract keeps the generated p
 - An action row represents an activated action from the current draft or confirmation. It includes kind, title, schedule knowledge, recorded outcomes and an in-progress flag for an explicitly started draft. `reported_date_only` identifies an older activity logged without an occurrence date. Rows can include mixed outcomes and multiple attempts. An empty outcome list with no started draft means “Not recorded.” The schedule field is descriptive. There are no due-count or adherence metrics.
 - Patient drilldown expands dates and outcomes or scores within the brief. Internal evidence IDs stay on the server. Preserve the interval narrative before the action list so important safety-related observations remain prominent. The original AI safeguards and the separation between generated prose and patient edits still apply.
 
+## Names and days
+
+Each action has the name the app gives it on Home, in the summary and in Journey. A breathing practice is “Practice breathing”, however long its agreed technique is. The saved report is still matched by the original title, so this changed no saved edits.
+
+“7 of 8 days recorded” counts calendar days with a rating. It is not a measure of how well someone kept to a plan. The report is often made on the morning of a session, before that day's check-in, so a line under the chart names that day when it has no rating. The app and the shared page use the same words.
+
 ## What to discuss
 
 The model returns up to three points, and each one names its own records before its words. The backend refuses a point with an unknown record, with digits, or with no record that an earlier point has not used. So a point is always about something in this person's evidence, and two points cannot rest on the same records.

@@ -30,7 +30,7 @@ from app.schemas.pre_session_insights import (
 from app.services.actions import ActionConflictError, ActionNotFoundError, ActionService
 from app.services.activity_attempts import ActivityAttemptService
 from app.services.practice_attempts import PracticeAttemptService
-from app.services.pre_session_facts import action_outcome, metric_series
+from app.services.pre_session_facts import action_outcome, metric_series, shown_title
 from app.services.recording_storage import RecordingStorage
 from app.services.session_insights import InsightsProviderError
 from app.services.session_insights_review import (
@@ -81,6 +81,16 @@ class IntervalEvidence:
     period: dict[str, str | None]
     evidence: list[dict[str, object]]
     facts: IntervalFacts
+    # What each action in the facts is called on screen, in the same order.
+    titles: list[str]
+
+    @property
+    def shown_facts(self) -> IntervalFacts:
+        actions = [
+            action.model_copy(update={"title": title})
+            for action, title in zip(self.facts.actions, self.titles, strict=True)
+        ]
+        return self.facts.model_copy(update={"actions": actions})
 
 
 class BriefChangedError(Exception):
@@ -418,7 +428,7 @@ class PreSessionInsightsService:
             )
 
         mood_entries: list[MoodEntry] = []
-        outcomes = []
+        outcomes, titles = [], []
         for action in reversed(self.actions.list_actions()):
             current_candidate = (
                 draft
@@ -433,6 +443,7 @@ class PreSessionInsightsService:
             )
             if outcome is not None:
                 outcomes.append(outcome)
+                titles.append(shown_title(action))
             candidate_id = confirmed_candidates.get(action.id)
             if candidate_id is None and current_candidate:
                 candidate_id = action.candidate_id
@@ -563,6 +574,7 @@ class PreSessionInsightsService:
                     if outcome is None:
                         outcome = action_outcome(action)
                         outcomes.append(outcome)
+                        titles.append(shown_title(action))
                     outcome.records.append(
                         RecordedOutcome(
                             day=entry.relevant_date, outcome=entry.outcome, note=entry.note
@@ -628,6 +640,7 @@ class PreSessionInsightsService:
                 ),
                 actions=outcomes,
             ),
+            titles=titles,
         )
 
     @staticmethod
@@ -778,7 +791,7 @@ class PreSessionInsightsService:
                 **period,
                 "sections": sections,
                 "has_interval_records": has_interval_records,
-                "facts": interval.facts,
+                "facts": interval.shown_facts,
                 "brief_id": cached.fingerprint,
                 "revision": cached.revision,
                 "reviewed_sections": cached.reviewed_sections,

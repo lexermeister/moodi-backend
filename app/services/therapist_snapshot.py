@@ -19,6 +19,7 @@ from app.schemas.session_insights import (
 )
 from app.services.action_schedule import repeat_label
 from app.services.actions import ActionConflictError, ActionNotFoundError
+from app.services.pre_session_facts import practice_title
 from app.services.recording_storage import DEMO_SESSION_SUFFIX, RecordingNotFoundError
 from app.services.session_insights_review import (
     InsightsReviewConflictError,
@@ -240,9 +241,7 @@ def _shared_action(candidate: ActionCandidate, action: Action) -> SharedAction:
         if settings.frequency != (candidate.frequency or "Every day"):
             raise ShareBlocked("private_text")
         return _action(
-            "Practice breathing"
-            if "breath" in f"{settings.exact_task} {settings.technique}".lower()
-            else "Practice relaxation",
+            practice_title(settings),
             settings.exact_task,
             {
                 "Technique": settings.technique,
