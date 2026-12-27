@@ -87,6 +87,8 @@ class WaveTurn(StrictModel):
     time_zone: str = Field(min_length=1, max_length=120)
     previous_reply: str | None = Field(default=None, max_length=600)
     cancel: bool = False
+    # Clients with the shared inline check-in can open it instead of asking for a typed score.
+    guided_mood: bool = False
     choice: WaveChoiceRef | None = None
     reminder: WaveReminderRef | None = None
 

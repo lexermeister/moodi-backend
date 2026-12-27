@@ -50,6 +50,11 @@ REASONS = {
 
 # The planner's side of the conversation in the natural flow. "on" is a word in the action's name.
 CONVERSATION = {
+    "i don’t feel good today": {
+        "choice": "log_wave_mood",
+        "on": "mood",
+        "mood_context": "I don’t feel good today",
+    },
     # A live model read the plan twice for these two and never said what they were.
     "i just wanted to tell someone i got through the team meeting without freezing.": {
         "choice": "read_wave_actions"

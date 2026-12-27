@@ -2395,7 +2395,11 @@ class WaveAgent:
         run.event("observation", turn, based_on=call.id, outcome=outcome)
 
     def mood_day(self, action):
-        zone = ZoneInfo(action.settings.preferred_time_zone or self.request.time_zone)
+        zone = ZoneInfo(
+            action.schedule.time_zone
+            if action.schedule
+            else action.settings.preferred_time_zone or self.request.time_zone
+        )
         return self.actions.now().astimezone(zone).date()
 
     def log_mood(self, action: MoodAction, decision: WaveDecision):
@@ -2448,7 +2452,42 @@ class WaveAgent:
             heard=self.heard(self.run, decision),
             confirmed=self.confirmed,
             editing=self.editing,
+            guided=self.request.guided_mood and not mentions_self_harm(self.message),
         )
+        if reply and reply.destination == "mood":
+            # Explicit consent, but no whole-day number yet: use the exact same
+            # adaptive entry as Home / Wave's to-dos. The guided flow owns confirmation.
+            collected = self.run.wave_mood
+            assert collected is not None
+            context = collected.context
+            if collected.feeling and collected.feeling not in (context or ""):
+                context = "\n".join(filter(None, [context, collected.feeling]))[:2000]
+            initial = {
+                key: value
+                for key, value in {
+                    "context": context,
+                    "energy_value": collected.energy_value,
+                    "sleep_quality_value": collected.sleep_quality_value,
+                    "motivation_value": collected.motivation_value,
+                }.items()
+                if value is not None
+            }
+            self.run.wave_mood = None
+            try:
+                entry = self.actions.open_daily(
+                    action.id, self.request.time_zone, adaptive=True, initial_answers=initial
+                )
+            except ActionConflictError:
+                return WaveReply(
+                    message="Your mood check-in isn’t open today."
+                ), "wave_left_unlogged"
+            if entry.status == "confirmed":
+                return WaveReply(
+                    message="You’ve already logged today’s mood."
+                ), "wave_already_saved"
+            if context and entry.values.context == context:
+                reply.message = "Let’s check in. You can review what you shared before saving."
+            return reply, outcome
         if self.run.wave_mood is None:
             self.run.wave_note_declined = True
         if reply is None:
