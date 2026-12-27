@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo
 from app.core.logging import get_logger
 from app.schemas.actions import MoodAction, MoodEntry
 from app.schemas.mood_preparation import (
+    MAX_QUESTION_LENGTH,
     MAX_REFLECTION_QUESTIONS,
     MAX_SUMMARY_LENGTH,
     GeneratedMoodReflection,
@@ -109,6 +110,13 @@ CLOSING_REPLIES = {
     "stop",
     "please stop",
     "no more questions",
+    "no thanks",
+    "no thank you",
+    "not now",
+    "skip",
+    "id rather not",
+    "id rather not say",
+    "i dont want to say",
     "i dont want to talk about it",
 }
 
@@ -143,6 +151,11 @@ def latest_reviewed_session(
     return max(sessions, key=lambda item: item[:3]) if sessions else None
 
 
+def spoken_date(token: re.Match[str]) -> str:
+    day = date.fromisoformat(token[1])
+    return f"{day:%B} {day.day}"
+
+
 class ReflectionValidationError(ValueError):
     def __init__(self, reason: str, correction: str) -> None:
         super().__init__(correction)
@@ -173,7 +186,7 @@ class MoodPreparationService:
         prompts = Path(__file__).resolve().parents[1] / "prompts"
         self.prompt = (prompts / "mood_preparation_v2.txt").read_text(encoding="utf-8")
         self.adaptive_prompt = (prompts / "mood_preparation_v6.txt").read_text(encoding="utf-8")
-        self.reflection_prompt = (prompts / "mood_reflection_v4.txt").read_text(encoding="utf-8")
+        self.reflection_prompt = (prompts / "mood_reflection_v5.txt").read_text(encoding="utf-8")
         self.summary_prompt = (prompts / "mood_summary_v1.txt").read_text(encoding="utf-8")
 
     def prepare(
@@ -449,7 +462,6 @@ class MoodPreparationService:
         if trace and reflection.reply:
             choice, result, pause = {
                 "question": ("ask_question", "question_ready", "reply_pending"),
-                "note": ("suggest_note", "note_proposed", "note_pending"),
                 "finish": ("end_reflection", "reflection_done", "check_in_pending"),
             }[reflection.reply.kind]
             trace.call(choice, system=rule)
@@ -482,9 +494,13 @@ class MoodPreparationService:
         if trace and trace.begin():
             trace.call("summarize_entry", system=True)
         recording_id = self.actions.load_action(action_id).recording_id
+        content = entry.values.summary_input()
+        for turn in content.get("reflection_answers", []):
+            # A recap that repeats a date token is discarded, so questions go in with plain dates.
+            turn["question"] = turn["question"] and DATE_TOKEN.sub(spoken_date, turn["question"])
         try:
             generated = self.generator.generate_mood_summary(
-                recording_id, self.summary_prompt, entry.values.summary_input()
+                recording_id, self.summary_prompt, content
             )
             summary = summary.model_copy(
                 update={"status": "ready", "text": self.summary_text(generated)}
@@ -574,65 +590,52 @@ class MoodPreparationService:
                 )
             return MoodReflectionReply(kind="finish", text=None, source_ids=[])
         if not reply.text or not reply.text.strip():
-            raise ReflectionValidationError(
-                "empty_reply", "Supply nonempty text for a question or note."
-            )
+            raise ReflectionValidationError("empty_reply", "Supply nonempty text for a question.")
         if re.search(r"\b\d{1,2}\s*(?:/\s*|out\s+of\s+)10\b", reply.text, re.I):
             raise ReflectionValidationError(
                 "numeric_rating", "Leave numerical ratings out of the reply."
             )
-        if reply.kind == "question":
-            if (
-                current_id not in ids
-                or reply.text.count("?") != 1
-                or not reply.text.strip().endswith("?")
-            ):
-                raise ReflectionValidationError(
-                    "invalid_question",
-                    "Return one question ending in a question mark and cite current_entry.id.",
-                )
-            if answers:
-                excerpt = reflection_words(reply.answer_excerpt or "")
-                latest = f" {reflection_words(answers[-1].answer)} "
-                if (
-                    not reply.follow_up_reason
-                    or not reply.follow_up_reason.strip()
-                    or not excerpt
-                    or excerpt in CLOSING_REPLIES
-                    or f" {excerpt} " not in latest
-                    or any(
-                        f" {excerpt} " in f" {reflection_words(answer.answer)} "
-                        for answer in answers[:-1]
-                    )
-                ):
-                    return MoodReflectionReply(kind="finish", text=None, source_ids=[])
-        elif not answers or ids != {current_id}:
+        if (
+            current_id not in ids
+            or reply.text.count("?") != 1
+            or not reply.text.strip().endswith("?")
+        ):
             raise ReflectionValidationError(
-                "invalid_note_sources",
-                "Base a note only on current answers and cite only current_entry.id.",
+                "invalid_question",
+                "Return one question ending in a question mark and cite current_entry.id.",
             )
-        text = (
-            cls.normalize_date_text(reply.text.strip(), current_local_date)
-            if reply.kind == "question"
-            else reply.text.strip()
-        )
-        if reply.kind == "question":
-            try:
-                cls.validate_dates(text, allowed_dates)
-            except ValueError as error:
-                raise ReflectionValidationError(
-                    cls.validation_reason(error), "Use an allowed date token or leave the date out."
-                ) from None
-            if any(
-                answer.question and answer.question.casefold() == text.casefold()
-                for answer in answers
+        if answers:
+            excerpt = reflection_words(reply.answer_excerpt or "")
+            latest = f" {reflection_words(answers[-1].answer)} "
+            if (
+                not reply.follow_up_reason
+                or not reply.follow_up_reason.strip()
+                or not excerpt
+                or excerpt in CLOSING_REPLIES
+                or f" {excerpt} " not in latest
+                or any(
+                    f" {excerpt} " in f" {reflection_words(answer.answer)} "
+                    for answer in answers[:-1]
+                )
             ):
                 return MoodReflectionReply(kind="finish", text=None, source_ids=[])
-        elif "{{" in text or "}}" in text:
+        text = cls.normalize_date_text(reply.text.strip(), current_local_date)
+        if len(text) > MAX_QUESTION_LENGTH:
+            # A date is stored as a token, which is longer than the word it replaces.
             raise ReflectionValidationError(
-                "invalid_note_text", "Use plain text without date tokens in a session note."
+                "reply_too_long", "Shorten the reply and keep one question."
             )
-        return MoodReflectionReply(kind=reply.kind, text=text, source_ids=reply.source_ids)
+        try:
+            cls.validate_dates(text, allowed_dates)
+        except ValueError as error:
+            raise ReflectionValidationError(
+                cls.validation_reason(error), "Use an allowed date token or leave the date out."
+            ) from None
+        if any(
+            answer.question and answer.question.casefold() == text.casefold() for answer in answers
+        ):
+            return MoodReflectionReply(kind="finish", text=None, source_ids=[])
+        return MoodReflectionReply(kind="question", text=text, source_ids=reply.source_ids)
 
     @staticmethod
     def validation_reason(error: Exception) -> MoodValidationReason:

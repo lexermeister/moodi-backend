@@ -102,6 +102,12 @@ def converse(facts, step):
     return answer(**{key: value for key, value in step.items() if key != "on"}, matches=matches)
 
 
+DINNER_SUMMARY = (
+    "An unhurried dinner with old friends lifted your mood. "
+    "You want to keep your phone away again next time."
+)
+
+
 def prepare_reminder(text_format, payload):
     """What the scheduler asks a model for before it publishes a reminder."""
     if text_format is MoodReminderDecision:
@@ -125,7 +131,7 @@ def prepare_reminder(text_format, payload):
 
 def wave_provider():
     provider = PlannerFixture()
-    mock_check_in_models(provider)
+    mock_check_in_models(provider).rehearse("positive", DINNER_SUMMARY)
     sessions = fictional_review_provider().responses.parse
     parse = provider.responses.parse
 
