@@ -25,8 +25,9 @@ CHAT_ZONE = "Europe/Belgrade"
 class Chat:
     """One conversation as the app holds it: ordered turns, and a tap refers to the last offer."""
 
-    def __init__(self, client):
+    def __init__(self, client, *, guided_mood=False):
         self.client = client
+        self.guided_mood = guided_mood
         self.path = f"/api/wave/{uuid4()}"
         self.sequence = 0
         self.reply = None
@@ -38,6 +39,7 @@ class Chat:
                 "message": message,
                 "sequence": self.sequence,
                 "time_zone": CHAT_ZONE,
+                "guided_mood": self.guided_mood,
                 **extra,
             },
         )
@@ -518,3 +520,66 @@ def test_mood_confirmation_relays_fixed_support_without_the_generated_recap(plan
     assert entry.ai_summary.status == "ready"
     assert saved["receipt"]["entry_id"] == str(entry.id)
     assert len(calls) == 3 and len(summary.summary_inputs) == 1
+
+
+def test_guided_mood_handoff_uses_canonical_draft(planner):
+    client, fake, actions, use = planner
+    target, draft = sample(client)
+    action_id = review(client, target, draft)["action"]["id"]
+    mock_check_in_models(fake)
+    words = "I don’t feel good today"
+
+    def decide(facts):
+        if not facts["observations"]:
+            return answer("read_wave_actions")
+        return answer("log_wave_mood", matches=[0], mood_context=words)
+
+    use(decide)
+    chat = Chat(client, guided_mood=True)
+    assert chat.say(words)["offer"]["kind"] == "mood_consent"
+    assert not actions.list_entries(action_id)
+    chat.tap("not_now")
+    assert not actions.list_entries(action_id)
+
+    chat = Chat(client, guided_mood=True)
+    chat.say(words)
+    guide = chat.tap("log_mood")
+    assert guide["destination"] == "mood" and guide["action_id"] == action_id
+    assert not guide["waiting"] and guide["draft"] is None and not guide["changed"]
+    assert guide["receipt"] is None
+    (entry,) = actions.list_entries(action_id)
+    assert entry.status == "draft" and entry.adaptive
+    assert entry.values.context == words and entry.values.mood_value is None
+
+    opened = client.post(
+        f"/api/actions/{action_id}/entries/today",
+        json={"time_zone": CHAT_ZONE, "adaptive": True},
+    )
+    assert opened.status_code == 200, opened.text
+    assert opened.json()["id"] == str(entry.id)
+    assert opened.json()["values"]["context"] == words
+
+    # Resuming the guide does not create another entry or overwrite the first.
+    fresh_chat = Chat(client, guided_mood=True)
+    guide = fresh_chat.say("Log my mood")
+    assert guide["destination"] == "mood"
+    assert [e.id for e in actions.list_entries(action_id)] == [entry.id]
+    assert actions.list_entries(action_id)[0].values.context == words
+
+
+def test_guided_mood_explicit_ratings_keep_quick_confirmation(planner):
+    client, fake, actions, use = planner
+    target, draft = sample(client)
+    action_id = review(client, target, draft)["action"]["id"]
+    mock_check_in_models(fake)
+
+    def decide(facts):
+        if not facts["observations"]:
+            return answer("read_wave_actions")
+        return answer("log_wave_mood", matches=[0], mood_value=5)
+
+    use(decide)
+    chat = Chat(client, guided_mood=True)
+    reply = chat.say("My mood was 5 out of 10 today")
+    assert reply["draft"]["lines"][0] == {"label": "Mood", "value": "5/10"}
+    assert reply["destination"] is None and not actions.list_entries(action_id)

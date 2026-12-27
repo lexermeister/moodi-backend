@@ -1456,6 +1456,7 @@ class ActionService:
         adaptive: bool = False,
         at: datetime | None = None,
         prepare_only: bool = False,
+        initial_answers: dict | None = None,
     ) -> MoodEntry:
         """Reserve the existing entry before preparation or answers, in one process."""
         with self._mutation_lock:
@@ -1487,13 +1488,35 @@ class ActionService:
                     entry = entry.model_copy(update={"check_in_time_zone": zone_name})
                     self._save_entry(entry)
                 if entry.prepared_only and not prepare_only:
-                    return self._start_prepared_entry(entry, now)
+                    entry = self._start_prepared_entry(entry, now)
+                # A handoff may initialize a new/untouched draft, but never replace a
+                # person's existing answers or a confirmed check-in.
+                if (
+                    initial_answers
+                    and entry.adaptive
+                    and entry.status == "draft"
+                    and (
+                        entry.values.current_step == "mood"
+                        and entry.values.mood_value is None
+                        and not entry.values.summary_input()
+                        and all(getattr(entry.values, key) is None for key in initial_answers)
+                    )
+                ):
+                    values = MoodEntryValues.model_validate(
+                        {**entry.values.model_dump(), **initial_answers}
+                    )
+                    return self._save_draft(
+                        action_id,
+                        entry.id,
+                        SaveMoodEntryDraftRequest(values=values, expected_revision=entry.revision),
+                    )
                 return entry
             values = MoodEntryValues(
                 relevant_date=today,
                 day_key=today,
                 entry_time=now,
                 timezone_offset_minutes=int(now.utcoffset().total_seconds() // 60),
+                **(initial_answers or {}),
             )
             self._validate_values(action, values, confirmed=False)
             entry = self._next_entry(

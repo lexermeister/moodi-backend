@@ -80,6 +80,7 @@ def collect_mood(
     heard: str | None = None,
     confirmed: bool = False,
     editing: bool = False,
+    guided: bool = False,
 ) -> MoodCollection:
     """Add what this message says. `said` came before it, and `heard` is a short reply to it."""
     config = action.settings.configuration
@@ -203,6 +204,12 @@ def collect_mood(
             "wave_mood_rating_pending",
         )
     if config.scale and pending.value is None:
+        if guided:
+            return (
+                pending,
+                WaveReply(message="Let’s check in.", destination="mood", action_id=action.id),
+                "wave_opened",
+            )
         pending.asking = "mood"
         question = (
             f"Thinking about the whole day, how would you rate your mood from 0 "
