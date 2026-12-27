@@ -199,7 +199,7 @@ def test_new_summaries_suggest_a_schedule_for_any_kind_of_action(recordings_dir)
     )
     with configured_client(recordings_dir, fake) as client:
         _, draft, found = summary(client, MONDAY)
-    assert draft["prompt_version"] == "v0.14.0"
+    assert draft["prompt_version"] == "v0.15.0"
     assert found["C1"]["suggested_schedule"] == {
         "date": "2026-12-28",
         "time": "21:00",

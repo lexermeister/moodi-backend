@@ -146,7 +146,8 @@ word things differently.
 | Left to the patient | Nothing | Nothing | Choose a time and a reminder |
 
 There is no fourth action. Maya mentions the gym and drops it, the lunch outside is a memory, and the
-two-minute exercise happens in the room. The next session's date is spoken but is not an action.
+two-minute exercise happens in the room. The next session is not an action either. The summary offers
+its day and time for Maya to confirm, and Journey then shows it. See [next session](next-session.md).
 
 **The breathing guide says Hold because Maya agreed to box breathing.** It shows Breathe in, Hold, Breathe
 out, Hold. For any practice whose approved step, technique or limits rule holds out, such as “no

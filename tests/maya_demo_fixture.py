@@ -17,6 +17,7 @@ from app.schemas.session_insights import (
     InsightBullet,
     InsightFact,
     InsightSection,
+    NextSession,
     PracticeCandidate,
     RecordMoodCandidate,
     SessionInsightsResult,
@@ -26,7 +27,12 @@ from app.schemas.session_insights import (
     TodoWordingResult,
 )
 from app.services import demo_week
-from app.services.demo_transcripts import BREATHING_DAYS, maya_todo_day
+from app.services.demo_transcripts import (
+    BREATHING_DAYS,
+    NEXT_SESSION_DAYS,
+    NEXT_SESSION_TIME,
+    maya_todo_day,
+)
 from app.services.session_insights import _default_mood_configuration
 from tests.test_agent import PlannerFixture, mock_check_in_models
 from tests.test_wave_agent import answer, mock_wave
@@ -49,6 +55,8 @@ AGREED = (
     "Email your manager to ask which deadline comes first, so you can focus on the right thing.",
 )
 NEXT_TIME = ("Your mood through the week, the tension ratings, and how it went with your manager.",)
+MEET_AGAIN = "We'll meet again on"
+AGREED_TO_MEET = "It does. At least this time we won't be starting from nothing."
 REMINDERS = {
     "so I can settle before I go to bed": "A little quiet before you turn in.",
     "so I can focus on the right thing": "One question could make the first step clearer.",
@@ -57,6 +65,10 @@ MOOD_CARD = "A minute for today, so the okay parts count too."
 NUMBERS = ("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten")
 MOOD_INTRODUCTION = "You wanted a record of the ordinary days as well as the hard ones."
 MOOD_LATER = "Picking up from your last check-in."
+
+
+def meeting_point(day: date) -> str:
+    return f"Meet {day:%A}, {day:%B} {day.day}, {day.year}, at 4 p.m."
 
 
 def session_summary(data: dict) -> SessionInsightsResult:
@@ -70,6 +82,7 @@ def session_summary(data: dict) -> SessionInsightsResult:
             for quote in quotes
         ]
 
+    meeting = day + timedelta(days=NEXT_SESSION_DAYS)
     breathing_days = [day + timedelta(days=days) for days in BREATHING_DAYS]
     common = {"state": "review_ready", "actor": "client"}
     facts = [
@@ -90,6 +103,12 @@ def session_summary(data: dict) -> SessionInsightsResult:
             kind="decision",
             text=NEXT_TIME[0],
             source_ids=said("Next time, let's look at your mood through the week"),
+        ),
+        InsightFact(
+            id="F4",
+            kind="decision",
+            text=meeting_point(meeting),
+            source_ids=said(MEET_AGAIN),
         ),
     ]
     candidates = [
@@ -182,11 +201,18 @@ def session_summary(data: dict) -> SessionInsightsResult:
                 key="next_time",
                 heading="For next time",
                 bullets=[
-                    InsightBullet(text=NEXT_TIME[0], fact_ids=["F3"], candidate_ids=[], module=None)
+                    InsightBullet(text=text, fact_ids=[fact], candidate_ids=[], module=None)
+                    for text, fact in ((NEXT_TIME[0], "F3"), (meeting_point(meeting), "F4"))
                 ],
             ),
         ],
         review_flags=[],
+        next_session=NextSession(
+            date=meeting,
+            time=NEXT_SESSION_TIME,
+            source_excerpt=MEET_AGAIN,
+            source_ids=said(MEET_AGAIN, AGREED_TO_MEET),
+        ),
     )
 
 

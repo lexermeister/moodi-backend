@@ -389,6 +389,8 @@ GET /recordings/{recording_id}/insights/summary
 GET /recordings/{recording_id}/insights/summary.pdf?draft_id={draft_id}&revision={revision}
 GET /recordings/{recording_id}/insights/review
 PUT /recordings/{recording_id}/insights/review
+GET /recordings/{recording_id}/next-session
+PUT /recordings/{recording_id}/next-session
 Content-Type: application/json
 
 {
