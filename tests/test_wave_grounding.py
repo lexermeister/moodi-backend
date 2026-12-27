@@ -497,7 +497,11 @@ def test_a_question_about_the_plan_is_answered_from_the_plan(world):
             [READ, say("No, not yet.") | {"on": "activity"}],
             reply=f"You last logged {walk} today, as complete.",
         ),
-        Turn("What’s still open?", [READ, show()], has=("Still open:", "Done today:")),
+        Turn(
+            "What’s still open?",
+            [READ, show()],
+            has=("for today: your mood check-in", f"already logged {walk}."),
+        ),
         saved={"activity": [world_walk()]},
     )
 
@@ -605,17 +609,19 @@ def test_a_reminder_question_is_answered_from_the_stored_reminder(world):
             asked,
             [reminders, show("activity")],
             before=remind("enabled"),
-            has=(f"{WALK_REMINDER} is set for weekdays at 14:00.",),
+            has=(f"{WALK_REMINDER} is set for weekdays at 2:00 PM.",),
         ),
-        Turn(asked, [reminders, made_up], has=("weekdays at 14:00",), lacks=("nine",)),
+        Turn(asked, [reminders, made_up], has=("weekdays at 2:00 PM",), lacks=("nine",)),
         Turn(asked, [reminders, show("activity")], before=remind("paused"), has=("is paused.",)),
         Turn(
             asked,
             [reminders, show("activity")],
             before=remind("enabled", available=False),
-            has=("weekdays at 14:00, but reminders are turned off right now.",),
+            has=("weekdays at 2:00 PM, but reminders are turned off right now.",),
         ),
-        Turn("Which reminders do I have?", [{"choice": "open_wave_reminders"}]),
+        Turn(
+            "Which reminders do I have?", [{"choice": "open_wave_reminders", "intent": "request"}]
+        ),
     )
     assert world.chat.reply["destination"] == "reminders"
 
@@ -626,31 +632,31 @@ def test_a_reminder_question_is_answered_from_the_stored_reminder(world):
         ({"alert": "off"}, f"{WALK_REMINDER} is off."),
         (
             {"alert": "at"},
-            f"{WALK_REMINDER} is set for 18:30 (Weekdays).",
+            f"{WALK_REMINDER} is set for 6:30 PM (Weekdays).",
         ),
         (
             {"alert": "before_15"},
-            f"{WALK_REMINDER} is set for 15 minutes before 18:30 (Weekdays).",
+            f"{WALK_REMINDER} is set for 15 minutes before 6:30 PM (Weekdays).",
         ),
         (
             {"alert": "before_day"},
-            f"{WALK_REMINDER} is set for the day before at 18:30 (Weekdays).",
+            f"{WALK_REMINDER} is set for the day before at 6:30 PM (Weekdays).",
         ),
         (
             {"alert": "legacy"},
-            f"{WALK_REMINDER} is set for every day at 09:00.",
+            f"{WALK_REMINDER} is set for every day at 9:00 AM.",
         ),
         (
             {"alert": "before_day", "repeat": None},
-            f"{WALK_REMINDER} was set for January 4, 2024 at 18:30.",
+            f"{WALK_REMINDER} was set for January 4, 2024 at 6:30 PM.",
         ),
         (
             {"alert": "at", "repeat": None},
-            f"{WALK_REMINDER} was set for January 5, 2024 at 18:30.",
+            f"{WALK_REMINDER} was set for January 5, 2024 at 6:30 PM.",
         ),
         (
             {"alert": "at", "end_date": "2024-02-02"},
-            f"{WALK_REMINDER} was set for 18:30 (Weekdays), until February 2, 2024.",
+            f"{WALK_REMINDER} was set for 6:30 PM (Weekdays), until February 2, 2024.",
         ),
     ],
 )
@@ -741,7 +747,7 @@ def test_a_skipped_action_is_never_listed_as_done(world):
             draft={"Outcome": "Skipped"},
         ),
         Turn(tap="save", saves="activity"),
-        Turn("What’s done today?", [READ, show()], has=("Still open:", "walk"), lacks=("Done",)),
+        Turn("What’s done today?", [READ, show()], has=("walk” (skipped).",), lacks=("done",)),
         Turn(
             "Did I do my walk?",
             [READ, show("activity")],

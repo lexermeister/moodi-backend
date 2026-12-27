@@ -91,7 +91,7 @@ def make_review_site(
                 assert any(item["text"] == "Four out of ten" for item in facts["history"])
                 return answer("reply_wave", question="You said four out of ten.")
             if facts["message"] == "Prepare my next session":
-                return answer("open_wave_brief")
+                return answer("open_wave_brief", intent="request")
             if facts["pending_mood"]:
                 if text == "Yes please":
                     return answer("continue_wave_mood", mood_consent="yes")

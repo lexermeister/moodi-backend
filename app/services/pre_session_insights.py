@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -25,12 +25,14 @@ from app.schemas.pre_session_insights import (
     PreSessionBrief,
     PreSessionRequest,
     PreSessionReviewRequest,
+    SavedPreSessionBrief,
 )
 from app.services.actions import ActionConflictError, ActionNotFoundError, ActionService
 from app.services.activity_attempts import ActivityAttemptService
 from app.services.practice_attempts import PracticeAttemptService
-from app.services.pre_session_facts import action_outcome, metric_series
+from app.services.pre_session_facts import action_outcome, metric_series, shown_title
 from app.services.recording_storage import RecordingStorage
+from app.services.session_insights import InsightsProviderError
 from app.services.session_insights_review import (
     InsightsReviewConflictError,
     InsightsReviewDraftNotFoundError,
@@ -43,6 +45,20 @@ if TYPE_CHECKING:
 
 logger = get_logger("services.pre_session_insights")
 
+LOOK_FOR_TOPICS = (
+    "The patient told you about more than one thing. Look again for separate discussion points, "
+    "each from its own records. Keep fewer if there is nothing else to ask."
+)
+# Where a record holds something the person wrote about how it went.
+PATIENT_WORDS = (
+    "context",
+    "actions_taken",
+    "session_note",
+    "reflections",
+    "how_it_went",
+    "feelings_after",
+    "notes",
+)
 MOOD_FIELDS = {
     "mood_value",
     "mood_label",
@@ -65,6 +81,16 @@ class IntervalEvidence:
     period: dict[str, str | None]
     evidence: list[dict[str, object]]
     facts: IntervalFacts
+    # What each action in the facts is called on screen, in the same order.
+    titles: list[str]
+
+    @property
+    def shown_facts(self) -> IntervalFacts:
+        actions = [
+            action.model_copy(update={"title": title})
+            for action, title in zip(self.facts.actions, self.titles, strict=True)
+        ]
+        return self.facts.model_copy(update={"actions": actions})
 
 
 class BriefChangedError(Exception):
@@ -112,7 +138,11 @@ class PreSessionInsightsService:
         # A fixed number of locks also bounds memory for requests with different recordings.
         self.locks = [Lock() for _ in range(16)]
         prompts = Path(__file__).resolve().parents[1] / "prompts"
-        self.prompt = (prompts / "pre_session_insights_v4.txt").read_text(encoding="utf-8")
+        self.prompt = (prompts / "pre_session_insights_v5.txt").read_text(encoding="utf-8")
+        # The only difference in v4 is that it wrote one topic to discuss.
+        self.one_topic_prompt = (prompts / "pre_session_insights_v4.txt").read_text(
+            encoding="utf-8"
+        )
         self.prior_prompt = (prompts / "pre_session_insights_v3.txt").read_text(encoding="utf-8")
         # Earlier prompts identify the saved briefs that can be carried forward.
         self.previous_prompt = (prompts / "pre_session_insights_v2.txt").read_text(encoding="utf-8")
@@ -186,6 +216,8 @@ class PreSessionInsightsService:
             return None
         if cached.fingerprint == fingerprint:
             return cached
+        if cached.fingerprint == self._fingerprint(interval, self.one_topic_prompt):
+            return self._migrate_cache(path, cached, fingerprint)
         if not any(item["kind"] == "todo_outcome" for item in interval.evidence) and (
             cached.fingerprint == self._fingerprint(interval, self.prior_prompt)
         ):
@@ -235,26 +267,64 @@ class PreSessionInsightsService:
         request: PreSessionRequest,
         at: datetime,
         focus: str = "",
-    ) -> GeneratedPreSessionBrief:
+    ) -> SavedPreSessionBrief:
         evidence = interval.evidence
         if not evidence:
-            return GeneratedPreSessionBrief(sections=[])
+            return SavedPreSessionBrief(sections=[])
         input_data = {"period": interval.period, "evidence": evidence}
-        try:
-            generated = self.generator.generate(recording_id, self.prompt + focus, input_data)
-            self._validate(generated, evidence)
-        except BriefValidationError as error:
-            if self._evidence(request, at) != interval:
-                raise BriefChangedError from error
-            logger.info(
-                "event=pre_session_validation_retry recording_id=%s reason=%s",
-                recording_id,
-                error.reason,
+        prompt, correction, sound = self.prompt + focus, None, None
+        for attempt in range(2):
+            retry = f"\nRegenerate the full brief. {correction}" if correction else ""
+            try:
+                generated = self.generator.generate(recording_id, prompt + retry, input_data)
+                self._validate(generated, evidence)
+            except (BriefValidationError, InsightsProviderError) as error:
+                if sound:
+                    generated = sound
+                    break
+                if attempt or not isinstance(error, BriefValidationError):
+                    raise
+                if self._evidence(request, at) != interval:
+                    raise BriefChangedError from error
+                logger.info(
+                    "event=pre_session_validation_retry recording_id=%s reason=%s",
+                    recording_id,
+                    error.reason,
+                )
+                correction = error.correction
+                continue
+            if attempt or not self._hides_topics(generated, evidence):
+                break
+            # One broad topic can hide several. Ask once, and keep this brief if that fails.
+            sound, correction = generated, LOOK_FOR_TOPICS
+        return self._saved(generated)
+
+    @staticmethod
+    def _saved(generated: GeneratedPreSessionBrief) -> SavedPreSessionBrief:
+        """The points become a section like the others, for edits and links alike."""
+        sections = [section.model_dump() for section in generated.sections]
+        if points := generated.discussion:
+            cited = dict.fromkeys(item for point in points for item in point.evidence_ids)
+            sections.append(
+                {
+                    "key": "carry_forward",
+                    "text": None,
+                    "bullets": [point.text for point in points],
+                    "evidence_ids": list(cited),
+                }
             )
-            retry_prompt = f"{self.prompt}{focus}\nRegenerate the full brief. {error.correction}"
-            generated = self.generator.generate(recording_id, retry_prompt, input_data)
-            self._validate(generated, evidence)
-        return generated
+        return SavedPreSessionBrief.model_validate({"sections": sections})
+
+    @staticmethod
+    def _hides_topics(result: GeneratedPreSessionBrief, evidence: list[dict]) -> bool:
+        """The patient told about several things, and there is at most one point to discuss."""
+        told = {
+            (item["kind"], *item.get("agreement_ids", []))
+            for item in evidence
+            if any(item.get(field) for field in PATIENT_WORDS)
+            or item.get("outcome") not in (None, "completed")
+        }
+        return len(told) > 1 and len(result.discussion) < 2
 
     def _fingerprint(self, interval: IntervalEvidence, prompt: str | None = None) -> str:
         return self._digest(
@@ -358,7 +428,7 @@ class PreSessionInsightsService:
             )
 
         mood_entries: list[MoodEntry] = []
-        outcomes = []
+        outcomes, titles = [], []
         for action in reversed(self.actions.list_actions()):
             current_candidate = (
                 draft
@@ -373,6 +443,7 @@ class PreSessionInsightsService:
             )
             if outcome is not None:
                 outcomes.append(outcome)
+                titles.append(shown_title(action))
             candidate_id = confirmed_candidates.get(action.id)
             if candidate_id is None and current_candidate:
                 candidate_id = action.candidate_id
@@ -503,6 +574,7 @@ class PreSessionInsightsService:
                     if outcome is None:
                         outcome = action_outcome(action)
                         outcomes.append(outcome)
+                        titles.append(shown_title(action))
                     outcome.records.append(
                         RecordedOutcome(
                             day=entry.relevant_date, outcome=entry.outcome, note=entry.note
@@ -568,6 +640,7 @@ class PreSessionInsightsService:
                 ),
                 actions=outcomes,
             ),
+            titles=titles,
         )
 
     @staticmethod
@@ -592,6 +665,20 @@ class PreSessionInsightsService:
             }
             for scale, days in by_scale.items()
         ]
+
+    @staticmethod
+    def _check_prose(parts: list[str], evidence_ids: Iterable[str]) -> None:
+        if len({part.strip().casefold() for part in parts}) != len(parts) or any(
+            not part.strip()
+            or any(char.isdigit() for char in part)
+            or any(identifier in part for identifier in evidence_ids)
+            for part in parts
+        ):
+            raise BriefValidationError(
+                "invalid_prose",
+                "Write non-empty prose, distinct recap bullets and distinct discussion points. "
+                "Omit digits and evidence IDs from all visible prose.",
+            )
 
     @staticmethod
     def _validate(result: GeneratedPreSessionBrief, evidence: list[dict[str, object]]) -> None:
@@ -622,17 +709,7 @@ class PreSessionInsightsService:
                         "Outside last_session, use text and empty bullets.",
                     )
                 parts = [section.text]
-            if len({part.strip().casefold() for part in parts}) != len(parts) or any(
-                not part.strip()
-                or any(char.isdigit() for char in part)
-                or any(identifier in part for identifier in section.evidence_ids)
-                for part in parts
-            ):
-                raise BriefValidationError(
-                    "invalid_prose",
-                    "Write non-empty prose and distinct recap bullets. "
-                    "Omit digits and evidence IDs from all visible prose.",
-                )
+            PreSessionInsightsService._check_prose(parts, section.evidence_ids)
             if section.key == "since_last_session" and not cited & {
                 "check_in",
                 "activity",
@@ -658,6 +735,22 @@ class PreSessionInsightsService:
                     "or omit that section.",
                 )
             seen.add(section.key)
+        used: set[str] = set()
+        for point in result.discussion:
+            cited = set(point.evidence_ids)
+            if not cited <= kinds.keys() or len(cited) != len(point.evidence_ids):
+                raise BriefValidationError(
+                    "invalid_evidence_ids",
+                    "Use only supplied evidence IDs, once each per discussion point.",
+                )
+            if cited <= used:
+                raise BriefValidationError(
+                    "repeated_discussion",
+                    "Base every discussion point on a record that no earlier point cites. "
+                    "Merge or drop points about the same thing.",
+                )
+            used |= cited
+        PreSessionInsightsService._check_prose([point.text for point in result.discussion], used)
         if "reviewed_recap" in kinds.values() and "last_session" not in seen:
             raise BriefValidationError(
                 "missing_recap", "Include last_session when reviewed recap evidence is supplied."
@@ -698,7 +791,7 @@ class PreSessionInsightsService:
                 **period,
                 "sections": sections,
                 "has_interval_records": has_interval_records,
-                "facts": interval.facts,
+                "facts": interval.shown_facts,
                 "brief_id": cached.fingerprint,
                 "revision": cached.revision,
                 "reviewed_sections": cached.reviewed_sections,

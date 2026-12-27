@@ -216,7 +216,7 @@ def test_each_kind_of_confirmed_record_is_a_dated_fact_with_its_own_source(recor
     assert (kept.kind, kept.day, kept.text) == ("note", ago(10), f"{OMAR}. You felt: Shaky")
     mood = facts[f"mood:{entry['id']}"]
     assert (mood.kind, mood.day) == ("check_in", ago(3))
-    assert mood.text == "Mood 6/10, energy 3/10 at 21:14. “A long day”"
+    assert mood.text == "Mood 6/10, energy 3/10 at 9:14 PM. “A long day”"
     assert facts[f"activity:{walk.id}"].text == (
         "Take a five-minute walk: partly done, 3 minutes. “Only made it to the lobby”. "
         "Felt after: “Calmer”"
@@ -337,7 +337,7 @@ def test_upcoming_commitments_are_the_next_session_and_dated_actions(records):
     facts = records.find(kinds=["upcoming"])
     assert [fact.day for fact in facts] == [ago(-4), ago(-6)]
     assert facts[0].text == "Book the dentist"
-    assert facts[1].text == "Your next session at 15:00"
+    assert facts[1].text == "Your next session at 3:00 PM"
 
 
 # --- Which facts a search returns --------------------------------------------------------------
@@ -658,7 +658,7 @@ def test_text_inside_a_record_is_data_and_cannot_change_anything(records):
         records,
         question,
         answer("read_wave_reminders"),
-        answer("update_wave_reminder", matches=[0], time="03:00"),
+        answer("update_wave_reminder", intent="request", matches=[0], time="03:00"),
     )
     assert "update_wave_reminder" not in calls[1]["allowed"] and reply["failed"]
     assert calls[0]["message"] == question  # The record sits in tool data, not in the request.
@@ -689,7 +689,7 @@ def test_reading_a_record_after_the_reminders_also_rules_out_a_reminder_change(r
         "Sort out my walk",
         answer("read_wave_reminders"),
         answer("read_wave_memory", memory={"words": ["walk"], "kinds": ["note"]}),
-        answer("update_wave_reminder", matches=[0], time="03:00"),
+        answer("update_wave_reminder", intent="request", matches=[0], time="03:00"),
     )
     assert "update_wave_reminder" in calls[1]["allowed"]
     assert "update_wave_reminder" not in calls[2]["allowed"] and reply["failed"]
@@ -704,7 +704,7 @@ def test_a_later_empty_search_does_not_bring_back_the_reminder_change(records):
         "What did I say about the walk?",
         answer("read_wave_memory", memory={"words": ["wedding"]}),
         answer("read_wave_reminders"),
-        answer("update_wave_reminder", matches=[0], time="03:00"),
+        answer("update_wave_reminder", intent="request", matches=[0], time="03:00"),
     )
     assert found(calls[0]) and not found(calls[1])
     assert "update_wave_reminder" not in calls[2]["allowed"]
@@ -717,7 +717,7 @@ def test_a_reminder_can_still_change_when_no_saved_text_was_read(records):
         records,
         "What did I say about Omar? Also set a reminder",
         answer("read_wave_reminders"),
-        answer("open_wave_reminders"),
+        answer("open_wave_reminders", intent="request"),
     )
     assert found(calls[1]) == [] and "update_wave_reminder" in calls[1]["allowed"]
 
@@ -765,6 +765,9 @@ def test_the_trace_counts_records_without_their_text(records):
     ] == [
         ("tool_call", "read_wave_memory", None, None),
         ("observation", None, "wave_memory_found", 1),
+        # The plan is read beside the records, so the planner can tell which one answers.
+        ("tool_call", "read_wave_actions", None, None),
+        ("observation", None, "wave_actions_found", 0),
         ("decision", "show_wave_memory", None, None),
         ("tool_call", "show_wave_memory", None, None),
         ("observation", None, "wave_memory_found", 1),

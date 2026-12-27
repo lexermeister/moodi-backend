@@ -184,7 +184,7 @@ def wave_provider():
         if "long story" in text:
             return answer("reply_wave", question="That sounds like a lot.")
         if "record a session" in text:
-            return answer("open_wave_recording")
+            return answer("open_wave_recording", intent="request")
         if "hello" in text or "tell you" in text:
             return answer("reply_wave", question="Thanks for telling me. I’m here to listen.")
         if not facts["observations"]:

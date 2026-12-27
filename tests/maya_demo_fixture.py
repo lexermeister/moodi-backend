@@ -9,7 +9,7 @@ import re
 from datetime import date, timedelta
 from types import SimpleNamespace
 
-from app.schemas.mood_preparation import MoodOpening
+from app.schemas.mood_preparation import MoodOpening, MoodReason
 from app.schemas.mood_reminders import MoodReminderDecision
 from app.schemas.pre_session_insights import GeneratedPreSessionBrief
 from app.schemas.reminder_context import ReminderContextCheck, ReminderContextReply
@@ -56,6 +56,7 @@ REMINDERS = {
 MOOD_CARD = "A minute for today, so the okay parts count too."
 NUMBERS = ("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten")
 MOOD_INTRODUCTION = "You wanted a record of the ordinary days as well as the hard ones."
+MOOD_LATER = "Picking up from your last check-in."
 
 
 def session_summary(data: dict) -> SessionInsightsResult:
@@ -245,35 +246,53 @@ def brief(data: dict) -> GeneratedPreSessionBrief:
             and item["context"] not in inspect.getsource(demo_week)
         ]
         varied = "Your days varied. You noticed more okay days than you would have guessed."
-        sections += [
+        sections.append(
             {
                 "key": "mood",
                 "text": " ".join([*own, varied]),
                 "bullets": [],
                 "evidence_ids": ids["check_in"],
-            },
-            {
-                "key": "carry_forward",
-                "text": "What was different about the easier days?",
-                "bullets": [],
-                "evidence_ids": ids["check_in"][:3],
-            },
-        ]
-    return GeneratedPreSessionBrief.model_validate({"sections": sections})
+            }
+        )
+    points = [
+        ("You asked your manager your question. What was it like to ask?", "todo_outcome"),
+        ("One breathing practice stopped early. What was going on that evening?", "practice"),
+        ("What was different about the easier days?", "check_in"),
+    ]
+    return GeneratedPreSessionBrief.model_validate(
+        {
+            "sections": sections,
+            "discussion": [
+                {"text": text, "evidence_ids": ids[kind][:3]}
+                for text, kind in points
+                if kind in ids
+            ],
+        }
+    )
 
 
 def reminder(kind: type, data: dict):
     if kind is MoodReminderDecision:
         source = data["sources"][0]["id"]
+        # The reason is a takeaway she reviewed. No action links to it.
+        why = None
+        if not data["brief_source_ids"]:
+            why = next(
+                MoodReason(source_id=item["id"], quote=item["data"]["text"])
+                for item in data["sources"]
+                if item["id"] in data["reason_source_ids"]
+                and item["data"].get("section") == "key_takeaways"
+            )
         opening = MoodOpening(
-            introduction=MOOD_INTRODUCTION,
+            introduction=MOOD_INTRODUCTION if why else MOOD_LATER,
             reflection_prompt="How did today feel overall?",
-            source_ids=[source],
+            source_ids=[why.source_id] if why else data["required_brief_source_ids"] or [source],
         )
         return MoodReminderDecision(
             decision="send",
             card_text=MOOD_CARD,
             source_ids=[source],
+            reason=None if data["opening_already_saved"] else why,
             opening=None if data["opening_already_saved"] else opening,
         )
     if kind is ReminderContextCheck:
@@ -286,7 +305,15 @@ def reminder(kind: type, data: dict):
 
 
 def choose(facts: dict):
-    """The planner's side of the one check-in the presenter logs through Wave."""
+    """The planner's side of the check-in the presenter logs through Wave, and of two questions."""
+    said = facts["message"].casefold()
+    if "focus on today" in said:
+        # What the live model did in the rehearsal: a question, with the screen it sounds like.
+        return answer("open_wave_brief", intent="question", plan_question="day")
+    if "remind me what" in said:
+        return answer("show_wave_memory", intent="question", plan_question="day")
+    if "get me ready" in said:
+        return answer("open_wave_brief", intent="request")
     if facts["pending_mood"]:
         return answer("continue_wave_mood", mood_context=facts["message"])
     if not facts["observations"]:

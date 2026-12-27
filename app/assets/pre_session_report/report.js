@@ -175,8 +175,16 @@ function moodEvidence(data) {
     const message = other.length ? 'No whole-day mood ratings in this period.' : 'No numeric check-ins in this period.';
     evidence.append(node('p', message, 'muted'));
   }
-  if (data.facts.metrics.some(series => series.rated_days < data.facts.eligible_days)) {
+  // Keep these words the same as coverageNotes in the app.
+  const ratedLastDay = data.facts.metrics.some(series => series.ratings.some(rating => rating.day === data.period_end));
+  const daysBefore = data.facts.eligible_days - (ratedLastDay ? 0 : 1);
+  if (data.facts.metrics.some(series => series.rated_days < daysBefore)) {
     evidence.append(node('p', 'Gaps show days without a saved rating.', 'muted'));
+  }
+  if (data.facts.metrics.length && !ratedLastDay) {
+    const note = node('p', null, 'muted');
+    note.append(dateNode(data.period_end), ' is the day of this report. It has no rating.');
+    evidence.append(note);
   }
   const ratedFirstDay = data.facts.metrics.some(series => series.ratings.some(rating => rating.day === data.period_start));
   if (ratedFirstDay && data.facts.partial_first_day) {

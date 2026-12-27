@@ -109,6 +109,13 @@ def collect_report(
     current = report_details(action, pending.details)
     updates = report_details(action, decision.report) if decision.report else {}
     details = spoken_details(updates, current, said, replace=editing, remove=decision.remove)
+    if decision.report and not activity and "notes" not in updates:
+        # A practice has one place for words. What they said about it is not lost because the
+        # planner put it where an activity keeps it.
+        for text in (decision.report.how_it_went, decision.report.feelings_after):
+            if words := own_words(text, said):
+                notes = details.get("notes")
+                details["notes"] = add_words(notes, words, LIMITS["notes"], replace=editing)
     pending = pending.model_copy(
         update={
             "outcome": decision.outcome or pending.outcome,

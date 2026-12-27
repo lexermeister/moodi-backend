@@ -8,7 +8,12 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from app.schemas.mood_preparation import GeneratedMoodOpening, MoodOpening, MoodQuestion
+from app.schemas.mood_preparation import (
+    GeneratedMoodOpening,
+    MoodOpening,
+    MoodQuestion,
+    MoodReason,
+)
 from app.services import actions as actions_module
 from app.services.mood_preparation import SUPPORT_MESSAGES
 from tests.test_actions import generate_candidate
@@ -29,6 +34,21 @@ class Clock(datetime):
 def fixed_clock(monkeypatch):
     Clock.instant = datetime(2026, 11, 29, 22, 30, tzinfo=UTC)
     monkeypatch.setattr(actions_module, "datetime", Clock)
+
+
+def named_reason(context, source_id=None):
+    """The first approved line that could say why, the way a model names it. Or none."""
+    if context["brief_source_ids"]:
+        return None
+    for source in context["sources"]:
+        text = source["data"].get("text") or source["data"].get("agreed_words")
+        if (
+            text
+            and source["id"] in context["reason_source_ids"]
+            and source_id in (None, source["id"])
+        ):
+            return MoodReason(source_id=source["id"], quote=text)
+    return None
 
 
 class MoodClient(FakeOpenAIClient):
@@ -66,6 +86,12 @@ class MoodClient(FakeOpenAIClient):
                 ],
             )
             generated = GeneratedMoodOpening(**opening.model_dump(), support=self.support)
+            if not context["question_targets"] and (reason := named_reason(context)):
+                # An adaptive opening starts from a reason when nothing newer leads it.
+                generated.reason = reason
+                generated.source_ids = list(
+                    {**dict.fromkeys(generated.source_ids), reason.source_id: None}
+                )
             return SimpleNamespace(output_parsed=generated, _request_id="mood-request-id")
 
         self.responses.parse = parse

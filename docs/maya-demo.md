@@ -123,7 +123,8 @@ saves through the same service a person's tap would use. A day that already has 
 left alone, so pressing the button twice adds nothing. It starts the day after the session. The day of
 the session belongs to the presenter: their check-in stays as they wrote it, and nothing is filled in
 for them if they skip it. A check-in they started and did not finish is left alone too. It makes no AI call. The ID of
-every record it makes is kept, and the app shows **Simulated** beside those records.
+every record it makes is kept. The demo controls say once that the week is simulated. The rows in Journey
+look the same as any other, and screen readers hear “simulated” on them.
 
 The report's numbers, chart and outcomes are calculated from those records. Its words come from the
 normal report prompt when someone opens it.
@@ -175,6 +176,8 @@ scheduled time”, and add it. Without a time it is saved for the day and has no
 That is ten simulated records and the presenter's own. The report then shows 7 of 8 days recorded,
 breathing “Completed · 2” and “Stopped early · 1”, and the email as completed. Under the chart it says
 that first-day ratings were entered after the previous session began, which is true of the presenter's.
+The eighth day is the day of the next session. The report is made that morning, before the evening
+check-in, and it says so under the chart. The count is days with a rating, not a score for keeping to the plan.
 Without a check-in on the day of the session it shows 6 of 8 days. When the first reminder is
 tomorrow's, the presenter's check-in takes the place of that simulated day, so nine are simulated.
 The breathing comes after that evening's check-in, so a mood note only looks back on last night's.
@@ -196,7 +199,7 @@ have one more tab ready for the therapist.
 | **Do** 1:05 | Back in the app, **Done** | “The plan is already waiting for her.” | Record mood, Practice breathing, and the email marked Later |
 | 1:08 | **Next reminder** | “It's nine this evening.” | The amber “Demo notification” and the date in the header |
 | 1:10 | **Open check-in**, type `Please log my mood: five out of ten. Lunch outside helped.`, **Save** | “She answers in her own words, and nothing is saved until she says so.” | “Mood logged 5/10” |
-| **Reflect** 1:25 | **Simulate the week** | “This fills in the rest of a fictional week. Everything it adds is marked Simulated. Her own check-in isn't.” | Journey, with the presenter's 5/10 unmarked |
+| **Reflect** 1:25 | **Simulate the week** | “This fills in the rest of a fictional week. Her own check-in stays as she wrote it.” | Journey, with the presenter's 5/10. The controls say the rest is simulated |
 | 1:40 | **Prepare for the session** | “Memory said the whole week was bad. The record says something more useful.” | 7 of 8 days, the mood line, three outcomes |
 | 1:55 | **Share with therapist → Confirm and create link** | “She walks in with this, and her therapist can read it first.” | The report opens in the other tab with no edit controls |
 
@@ -303,6 +306,7 @@ MOODI_REVIEW_MAYA=1 MOODI_REVIEW_SCREENSHOTS=/tmp/maya uv run --locked python -m
 | Flow | Proves |
 | --- | --- |
 | `story` | The script above from start to finish at 1,280 pixels, with Home and Moodi right after the approval, and the report's numbers compared to the saved records |
+| `today` | Two questions about today’s plan are answered in the chat with the agreed times, asking for the report opens it, and the check-in starts from the reason Maya approved |
 | `review` | The summary review on a phone: one way to the transcript, an approved check-in that can still be edited, and Back that returns to the review |
 | `late` | An action whose save finishes after the person is back on Home appears there by itself |
 | `samples` | Only Maya's sample is labelled “Full demo flow”, and it loads the same session as the top button |

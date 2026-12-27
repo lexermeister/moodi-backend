@@ -562,7 +562,7 @@ def test_a_follow_up_that_reads_saved_text_rules_out_a_reminder_change(records):
         chat,
         "What else?",
         answer("read_wave_reminders"),
-        answer("update_wave_reminder", matches=[0], time="03:00"),
+        answer("update_wave_reminder", intent="request", matches=[0], time="03:00"),
     )
     assert found(calls[0]) and "update_wave_reminder" not in calls[1]["allowed"]
     assert reply["failed"] and records.actions.load_action(plan["activity"].id) == before

@@ -20,6 +20,7 @@ from app.schemas.mood_preparation import (
     MoodContextReference,
     MoodOpening,
     MoodPreparationFailure,
+    MoodReason,
     MoodReflectionAnswer,
     MoodReflectionReply,
     MoodValidationReason,
@@ -28,6 +29,7 @@ from app.schemas.session_insights_review import SessionInsightsReviewResponse
 from app.services.actions import ActionService
 from app.services.activity_attempts import ActivityAttemptService
 from app.services.practice_attempts import PracticeAttemptService
+from app.services.reminder_grounding import is_quote, is_sensitive
 from app.services.session_insights import SessionInsightsService
 from app.services.session_insights_review import InsightsReviewError, SessionInsightsReviewService
 from app.services.transcription import MoodPreparationProviderError, OpenAIMoodPreparationGenerator
@@ -36,7 +38,27 @@ if TYPE_CHECKING:
     from app.services.agent_goals import GoalTrace
 
 logger = get_logger("services.mood_preparation")
+# Where a reviewed summary can say why someone keeps a check-in. The rest is about other things.
+REASON_SECTIONS = {"today_focus", "key_takeaways", "explored_practised", "agreements"}
 DATE_TOKEN = re.compile(r"\{\{[dD]ate:(\d{4}-\d{2}-\d{2})\}\}")
+
+REASON_UNPROVEN = "The reason is not one they approved"
+# What is stored for it, and for a source that does not exist. An older version can read this.
+UNPROVEN: MoodValidationReason = "invalid_opening_evidence"
+# What the model is told, without anything the person wrote.
+LOOK_FOR_REASON = (
+    "Read the reason_source_ids lines again. If one says why noticing or keeping track of how a "
+    "day went helps this person, fill reason and open with it in fresh words. If none does, keep "
+    "reason null."
+)
+REASON_FEEDBACK = {
+    REASON_UNPROVEN: "Copy reason.quote word for word from a reason_source_ids line and cite that "
+    "line in source_ids. If no line says why, set reason to null and leave a reason out.",
+}
+
+# The app's own words, for when the model twice gives a reason that nobody approved.
+NEUTRAL_OPENING = "Let’s take a moment to check in."
+NEUTRAL_CARD = "Take a moment to reflect on how your day has been."
 
 # People see these words after a disclosure in an opening, a reflection or a recap. The model only
 # decides which one applies, so it never writes crisis or medication guidance itself.
@@ -128,6 +150,10 @@ class ReflectionValidationError(ValueError):
         self.correction = correction
 
 
+class OverlookedReasonError(ValueError):
+    """The opening is sound, but it passed over reasons they approved."""
+
+
 class MoodPreparationService:
     def __init__(
         self,
@@ -146,7 +172,7 @@ class MoodPreparationService:
         self.generator = generator
         prompts = Path(__file__).resolve().parents[1] / "prompts"
         self.prompt = (prompts / "mood_preparation_v2.txt").read_text(encoding="utf-8")
-        self.adaptive_prompt = (prompts / "mood_preparation_v5.txt").read_text(encoding="utf-8")
+        self.adaptive_prompt = (prompts / "mood_preparation_v6.txt").read_text(encoding="utf-8")
         self.reflection_prompt = (prompts / "mood_reflection_v4.txt").read_text(encoding="utf-8")
         self.summary_prompt = (prompts / "mood_summary_v1.txt").read_text(encoding="utf-8")
 
@@ -171,13 +197,22 @@ class MoodPreparationService:
         try:
             focus = trace.opening(entry) if trace else ""
             context, references = self.context(action, entry)
+            kept = None
             for attempt in range(2):
                 stage = "provider"
                 preparation = preparation.model_copy(
                     update={"provider_attempts": preparation.provider_attempts + 1}
                 )
                 prompt = self.adaptive_prompt if entry.adaptive else self.prompt
-                generated = self.generator.generate(action.recording_id, prompt + focus, context)
+                try:
+                    generated = self.generator.generate(
+                        action.recording_id, prompt + focus, context
+                    )
+                except MoodPreparationProviderError:
+                    if kept is None:
+                        raise
+                    generated, opening = kept
+                    break
                 stage = "validation"
                 if generated.support is not None:
                     # The app has neutral wording for the rating and any question left out here.
@@ -190,7 +225,9 @@ class MoodPreparationService:
                 try:
                     if generated.introduction is None:
                         raise ValueError("Empty opening")
-                    opening = MoodOpening.model_validate(generated.model_dump(exclude={"support"}))
+                    opening = MoodOpening.model_validate(
+                        generated.model_dump(exclude={"support", "reason"})
+                    )
                     opening = self.normalize_dates(opening, context["current_local_date"])
                     self.validate(
                         opening,
@@ -199,6 +236,12 @@ class MoodPreparationService:
                         context["question_targets"],
                         context["required_brief_source_ids"],
                     )
+                    if entry.adaptive:
+                        self.validate_reason(generated.reason, opening, context, insist=not attempt)
+                except OverlookedReasonError:
+                    # Asked once more. This one still stands if the next is no better.
+                    kept = generated, opening
+                    context = {**context, "validation_feedback": LOOK_FOR_REASON}
                 except ValueError as error:
                     validation_reason = self.validation_reason(error)
                     preparation = preparation.model_copy(
@@ -207,15 +250,22 @@ class MoodPreparationService:
                             "last_validation_reason": validation_reason,
                         }
                     )
+                    if kept:
+                        generated, opening = kept
+                        break
                     if attempt:
-                        raise
+                        if validation_reason != UNPROVEN or generated.reason is None:
+                            raise
+                        opening = self.neutral_opening()
+                        break
                     logger.warning(
                         "Correcting mood preparation formatting. | "
                         "event=mood_preparation_correction recording_id=%s validation_reason=%s",
                         action.recording_id,
                         validation_reason,
                     )
-                    context = {**context, "validation_feedback": validation_reason}
+                    feedback = REASON_FEEDBACK.get(str(error), validation_reason)
+                    context = {**context, "validation_feedback": feedback}
                 else:
                     break
             cited = set(opening.source_ids)
@@ -587,7 +637,8 @@ class MoodPreparationService:
     @staticmethod
     def validation_reason(error: Exception) -> MoodValidationReason:
         return {
-            "Invalid opening evidence": "invalid_opening_evidence",
+            "Invalid opening evidence": UNPROVEN,
+            REASON_UNPROVEN: UNPROVEN,
             "Opening questions do not match the check-in": "invalid_question_targets",
             "Invalid question evidence": "invalid_question_evidence",
             "Empty opening": "empty_opening",
@@ -631,6 +682,11 @@ class MoodPreparationService:
         # Date tokens can be longer than the calendar words they replace.
         return MoodOpening.model_validate(normalized.model_dump())
 
+    @staticmethod
+    def neutral_opening() -> MoodOpening:
+        # The app has its own question for the rating when none is given here.
+        return MoodOpening(introduction=NEUTRAL_OPENING, reflection_prompt=None, source_ids=[])
+
     @classmethod
     def validate(
         cls,
@@ -671,6 +727,30 @@ class MoodPreparationService:
         cls.validate_dates(text, allowed_dates)
 
     @staticmethod
+    def validate_reason(
+        reason: MoodReason | None, opening: MoodOpening, context: dict, *, insist: bool
+    ) -> None:
+        """An opening may only use a reason they approved, and should not pass over one."""
+        offered = context["reason_source_ids"]
+        if reason is None:
+            # Nothing newer leads this opening, and no line was named. That can be right, so it is
+            # asked once and then accepted.
+            if insist and offered and not context["brief_source_ids"]:
+                raise OverlookedReasonError
+            return
+        data = {source["id"]: source["data"] for source in context["sources"]}
+        if (
+            reason.source_id not in offered
+            or reason.source_id not in opening.source_ids
+            or not any(
+                is_quote(reason.quote, text)
+                for text in data[reason.source_id].values()
+                if isinstance(text, str)
+            )
+        ):
+            raise ValueError(REASON_UNPROVEN)
+
+    @staticmethod
     def validate_dates(text: str, allowed_dates: list[str]) -> None:
         if any(value not in allowed_dates for value in DATE_TOKEN.findall(text)):
             raise ValueError("Invalid opening dates")
@@ -700,6 +780,15 @@ class MoodPreparationService:
             references.append(reference)
             sources.append({**reference.model_dump(mode="json"), "data": data})
 
+        def says_why(line: str) -> bool:
+            # A line that is too short to quote could never be proven.
+            return is_quote(line, line) and not is_sensitive(line)
+
+        reasons: list[str] = []
+        agreed = action.source_excerpt
+        said = {} if is_sensitive(agreed) else {"agreed_words": agreed[:1200]}
+        if says_why(agreed):
+            reasons.append(f"agreement:{action.id}")
         add(
             f"agreement:{action.id}",
             "agreement",
@@ -708,6 +797,7 @@ class MoodPreparationService:
             {
                 "task": action.settings.exact_task,
                 "reference_period": action.settings.reference_period,
+                **said,
             },
         )
         cutoff = entry.values.relevant_date - timedelta(days=14)
@@ -722,8 +812,11 @@ class MoodPreparationService:
                         version = hashlib.sha256(
                             (review.source_version + item.displayed_text).encode()
                         ).hexdigest()
+                        source_id = f"insight:{recording_id}:{item.item_id}"
+                        if section.key in REASON_SECTIONS and says_why(item.displayed_text):
+                            reasons.append(source_id)
                         add(
-                            f"insight:{recording_id}:{item.item_id}",
+                            source_id,
                             "reviewed_insight",
                             version,
                             session_day,
@@ -864,6 +957,7 @@ class MoodPreparationService:
             ],
             "brief_source_ids": [item[2] for item in priority],
             "required_brief_source_ids": required,
+            "reason_source_ids": reasons,
             "sources": sources,
             "allowed_dates": sorted(
                 {

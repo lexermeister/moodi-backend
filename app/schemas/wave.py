@@ -29,6 +29,10 @@ type WaveOperation = Literal[
     "offer_wave_note",
     "continue_wave_note",
 ]
+# What someone wants from a message. A topic such as “my session” can come up in any of these.
+type WaveIntent = Literal["question", "request", "report", "conversation", "unclear"]
+# What a question about the plan is after. The app writes the answer from the plan itself.
+type WavePlanQuestion = Literal["day", "when", "how", "why", "status"]
 type WaveClarification = Literal[
     "action",
     "completed_action",
@@ -200,6 +204,9 @@ class WaveRecall(StrictModel):
 class WaveDecision(StrictModel):
     """What the planner read in a message. It has no way to say that something was confirmed."""
 
+    # Structured output is written in order. What they want is settled before the operation.
+    intent: WaveIntent | None = None
+    plan_question: WavePlanQuestion | None = None
     choice: WaveOperation
     matches: list[int] = Field(default_factory=list, max_length=8)
     outcome: ReportOutcome | None = None
@@ -236,6 +243,7 @@ class WaveDecision(StrictModel):
 
 type WaveActionKind = Literal["mood", "activity", "practice", "todo"]
 type WaveDraftKind = WaveActionKind | Literal["note"]
+type WaveDestination = WaveActionKind | Literal["recording", "review", "brief", "reminders"]
 
 
 class WaveChoice(StrictModel):
@@ -243,8 +251,8 @@ class WaveChoice(StrictModel):
     label: str = Field(min_length=1, max_length=1200)
     role: Literal["accept", "option", "decline"] = "option"
     kind: WaveActionKind | None = None
-    # A destination opens the existing guided screen on the device. It is never sent back.
-    destination: Literal["mood", "activity", "practice", "todo", "brief"] | None = None
+    # A destination opens the existing screen on the device. It is never sent back.
+    destination: WaveDestination | None = None
     action_id: UUID | None = None
 
 
@@ -262,6 +270,7 @@ class WaveOffer(StrictModel):
         "reminder",
         "confirm",
         "note_consent",
+        "open",
     ]
     choices: list[WaveChoice] = Field(min_length=1, max_length=5)
 
@@ -306,10 +315,7 @@ class WaveReply(StrictModel):
     waiting: bool = False
     changed: bool = False
     can_skip: bool = False
-    destination: (
-        Literal["recording", "review", "brief", "reminders", "mood", "activity", "practice", "todo"]
-        | None
-    ) = None
+    destination: WaveDestination | None = None
     action_id: UUID | None = None
     offer: WaveOffer | None = None
     draft: WaveDraft | None = None

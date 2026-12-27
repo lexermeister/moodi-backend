@@ -99,6 +99,11 @@ def is_usable(source: str) -> bool:
     return not (is_sensitive(text) or UNCLEAR.search(text) or mixed)
 
 
+def is_quote(words: str, source: str) -> bool:
+    """Whether the source says this as written, in more than a word or two."""
+    return len(_words(words)) > 2 and _tidy(words).lower().rstrip(" .!?;") in _tidy(source).lower()
+
+
 def grounded_text(
     reply: ReminderContextReply, sources: Sequence[str], *, step: str = ""
 ) -> str | None:

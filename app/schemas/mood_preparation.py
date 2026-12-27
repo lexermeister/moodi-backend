@@ -135,7 +135,19 @@ class MoodSafetyCheck(StrictModel):
     support: MoodSupport | None = None
 
 
-class GeneratedMoodOpening(MoodOpening, MoodSafetyCheck):
+class MoodReason(StrictModel):
+    """The approved words that say why someone keeps this check-in. Only the app reads them."""
+
+    source_id: str
+    quote: str = Field(min_length=1, max_length=600)
+
+
+class MoodReasonCheck(StrictModel):
+    reason: MoodReason | None = None
+
+
+# Safety is settled first, then the reason, then the words that use it.
+class GeneratedMoodOpening(MoodOpening, MoodReasonCheck, MoodSafetyCheck):
     introduction: str | None = Field(max_length=700)
 
 

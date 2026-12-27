@@ -33,7 +33,7 @@ from app.services.session_insights_review import (
     InsightsReviewNotFoundError,
 )
 from app.services.wave_recall import search_words
-from app.services.wave_response import REPORT_OUTCOMES, listed
+from app.services.wave_response import REPORT_OUTCOMES, clock_label, listed
 from app.services.wave_ui import label, sentence
 
 MOST_FACTS = 8
@@ -227,7 +227,7 @@ class WaveMemory:
                 InsightsReviewNotFoundError,
             ):
                 continue
-            day = self._session_day(recording_id)
+            day = self.session_day(recording_id)
             sessions[recording_id] = (
                 day,
                 [
@@ -240,7 +240,7 @@ class WaveMemory:
             )
         return sessions
 
-    def _session_day(self, recording_id: UUID) -> date | None:
+    def session_day(self, recording_id: UUID) -> date | None:
         draft = self.services.session_insights_service.load_completed(recording_id)
         return draft.session_date if draft else None
 
@@ -287,7 +287,7 @@ class WaveMemory:
         at = values.entry_time.astimezone(UTC) + timedelta(minutes=values.timezone_offset_minutes)
         feelings = [*values.feelings, *filter(None, [values.custom_feeling])]
         return _sentences(
-            sentence(", ".join(ratings) or "checked in") + f" at {at:%H:%M}",
+            sentence(", ".join(ratings) or "checked in") + f" at {clock_label(f'{at:%H:%M}')}",
             f"You felt: {', '.join(feelings)}" if feelings else None,
             *(_quote(text) for text in (values.context, values.thoughts, values.actions_taken)),
             *(_quote(answer.answer) for answer in values.reflection_answers),
@@ -297,7 +297,7 @@ class WaveMemory:
         for action in self.saved_actions:
             if not self.actions.action_is_confirmed(action):
                 continue
-            session_day = self._session_day(action.recording_id)
+            session_day = self.session_day(action.recording_id)
             day = session_day or action.created_at.astimezone(self.zone).date()
             status, finished, due = action.state, None, None
             if isinstance(action, TodoAction):
@@ -419,7 +419,7 @@ class WaveMemory:
                 "session:next",
                 "upcoming",
                 appointment.date,
-                f"Your next session at {appointment.time}",
+                f"Your next session at {clock_label(appointment.time)}",
             )
         for action in self.saved_actions:
             if action.state != "active" or not self.actions.action_is_confirmed(action):
@@ -431,7 +431,7 @@ class WaveMemory:
             if schedule and (dates := occurrence_schedule(schedule, schedule.time or "00:00")):
                 day = next(dates.dates_from(self.today), None)
             if day and day >= self.today:
-                at = f" at {schedule.time}" if schedule and schedule.time else ""
+                at = f" at {clock_label(schedule.time)}" if schedule and schedule.time else ""
                 yield Fact(
                     f"due:{action.id}",
                     "upcoming",
@@ -485,6 +485,16 @@ class WaveMemory:
             more=len(exact or close) - len(named if exact else kept),
             best=[fact for count, fact in named if count == most],
         )
+
+    def reviewed_lines(self, recording_ids: Collection[UUID]) -> Found:
+        """What the reviewed summaries of these sessions say, for a question about their reasons."""
+        facts = [
+            replace(fact, text=_short(fact))
+            for recording_id, (_, lines) in self.sessions.items()
+            if recording_id in recording_ids
+            for fact in lines
+        ]
+        return Found(facts=facts[:MOST_FACTS], more=max(0, len(facts) - MOST_FACTS))
 
     def again(self, sources: Collection[str]) -> Found:
         """The records an answer showed, as they are now."""

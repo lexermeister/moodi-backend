@@ -5,7 +5,7 @@ from uuid import UUID
 from pydantic import AwareDatetime, Field, RootModel, model_validator
 
 from app.schemas.actions import MoodAction
-from app.schemas.mood_preparation import MoodOpening
+from app.schemas.mood_preparation import MoodOpening, MoodReason
 from app.schemas.reminders import reminder_id_for_day as mood_reminder_id
 from app.schemas.session_insights import StrictModel
 
@@ -32,6 +32,8 @@ class MoodReminderDecision(StrictModel):
     decision: Literal["send", "skip"]
     card_text: str | None = Field(max_length=160)
     source_ids: list[str] = Field(max_length=3)
+    # Named after the card and before the opening, which is the only place that may use it.
+    reason: MoodReason | None = None
     opening: MoodOpening | None
 
 
