@@ -7,11 +7,12 @@ from datetime import UTC, date, datetime, timedelta
 from itertools import pairwise
 from pathlib import Path
 from typing import TYPE_CHECKING
-from uuid import UUID
+from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
 from app.core.logging import get_logger
 from app.schemas.actions import MoodAction, MoodEntry
+from app.schemas.crisis import LEGACY_CRISIS_MESSAGES, CrisisKind, legacy_crisis_kind
 from app.schemas.mood_preparation import (
     MAX_QUESTION_LENGTH,
     MAX_REFLECTION_QUESTIONS,
@@ -24,16 +25,18 @@ from app.schemas.mood_preparation import (
     MoodReason,
     MoodReflectionAnswer,
     MoodReflectionReply,
+    MoodSummary,
     MoodValidationReason,
 )
 from app.schemas.session_insights_review import SessionInsightsReviewResponse
-from app.services.actions import ActionService
+from app.services.actions import ActionConflictError, ActionService
 from app.services.activity_attempts import ActivityAttemptService
 from app.services.practice_attempts import PracticeAttemptService
 from app.services.reminder_grounding import is_quote, is_sensitive
 from app.services.session_insights import SessionInsightsService
 from app.services.session_insights_review import InsightsReviewError, SessionInsightsReviewService
 from app.services.transcription import MoodPreparationProviderError, OpenAIMoodPreparationGenerator
+from app.services.wave_crisis import crisis_support, direct_crisis_intent
 
 if TYPE_CHECKING:
     from app.services.agent_goals import GoalTrace
@@ -64,20 +67,31 @@ NEUTRAL_CARD = "Take a moment to reflect on how your day has been."
 # People see these words after a disclosure in an opening, a reflection or a recap. The model only
 # decides which one applies, so it never writes crisis or medication guidance itself.
 SUPPORT_MESSAGES = {
-    "self_harm": (
-        "I'm glad you told me. Please contact a trusted friend or family member. "
-        "If nobody is available, seek urgent mental health care. If you might hurt yourself, "
-        "call emergency services now (UAE ambulance: 998)."
-    ),
-    "urgent_self_harm": (
-        "I'm glad you told me. Call emergency services now (UAE ambulance: 998). "
-        "Please also ask a trusted friend or family member to stay with you."
-    ),
+    **LEGACY_CRISIS_MESSAGES,
     "medication_change": (
         "Please speak with your prescriber or a pharmacist before making any changes to "
         "your medication."
     ),
 }
+
+
+def direct_mood_crisis(entry: MoodEntry) -> CrisisKind | None:
+    """Check the current disclosure, using the same narrow shortcut as typed Wave."""
+    values = entry.values
+    if values.reflection_answers:
+        words = (values.reflection_answers[-1].answer,)
+    else:
+        words = (
+            values.mood_label,
+            values.context,
+            values.custom_feeling,
+            values.thoughts,
+            values.actions_taken,
+            values.reflection_draft,
+        )
+    return (
+        "urgent_self_harm" if any(text and direct_crisis_intent(text) for text in words) else None
+    )
 
 
 # Match whole replies so a brief opening like "Fine, but I barely slept" is still heard.
@@ -204,6 +218,24 @@ class MoodPreparationService:
             return entry
         preparation = entry.ai_preparation
         assert preparation is not None
+        if kind := direct_mood_crisis(entry):
+            opening = MoodOpening(
+                introduction=LEGACY_CRISIS_MESSAGES[kind], reflection_prompt=None, source_ids=[]
+            )
+            return self.actions.finish_preparation(
+                action_id,
+                entry_id,
+                preparation.model_copy(
+                    update={
+                        "status": "ready",
+                        "opening": opening,
+                        "support": crisis_support(kind),
+                        "sources": [],
+                        "failure_reason": None,
+                        "generated_at": self.now(),
+                    }
+                ),
+            )
         action = self.actions.load_action(action_id)
         assert isinstance(action, MoodAction)
         stage = "context"
@@ -302,6 +334,11 @@ class MoodPreparationService:
                     "sources": used,
                     "generated_at": preparation.generated_at or self.now(),
                     "failure_reason": None,
+                    "support": crisis_support(generated.support)
+                    if generated.support in ("self_harm", "urgent_self_harm")
+                    else preparation.support
+                    if generated.support is None
+                    else None,
                 }
             )
         except Exception as error:
@@ -361,6 +398,19 @@ class MoodPreparationService:
         answers = entry.values.reflection_answers
         if trace:
             trace.begin(received="reply_received" if answers else "rating_received")
+        if kind := direct_mood_crisis(entry):
+            immediate = MoodReflectionReply(
+                kind="question", text=LEGACY_CRISIS_MESSAGES[kind], source_ids=[]
+            )
+            repeated = bool(answers and self.repeated_support(answers))
+            supported = reflection.model_copy(
+                update={
+                    "status": "ready",
+                    "reply": immediate,
+                    "support": crisis_support(kind, repeated=repeated),
+                }
+            )
+            return self._save_reply(action_id, entry_id, supported, trace, rule=True)
         if answers:
             immediate = None
             if support := self.repeated_support(answers):
@@ -368,7 +418,14 @@ class MoodPreparationService:
             elif reflection_words(answers[-1].answer) in CLOSING_REPLIES:
                 immediate = MoodReflectionReply(kind="finish", text=None, source_ids=[])
             if immediate is not None:
-                closed = reflection.model_copy(update={"status": "ready", "reply": immediate})
+                kind = legacy_crisis_kind(immediate.text)
+                closed = reflection.model_copy(
+                    update={
+                        "status": "ready",
+                        "reply": immediate,
+                        "support": crisis_support(kind, repeated=True) if kind else None,
+                    }
+                )
                 return self._save_reply(action_id, entry_id, closed, trace, rule=True)
         action = self.actions.load_action(action_id)
         assert isinstance(action, MoodAction)
@@ -466,6 +523,9 @@ class MoodPreparationService:
                 update={
                     "status": "ready",
                     "reply": reply,
+                    "support": crisis_support(generated.support)
+                    if generated.support in ("self_harm", "urgent_self_harm")
+                    else None,
                     "sources": [
                         reference for reference in references if reference.id in reply.source_ids
                     ],
@@ -484,6 +544,10 @@ class MoodPreparationService:
         return self._save_reply(action_id, entry_id, reflection, trace)
 
     def _save_reply(self, action_id, entry_id, reflection, trace, *, rule=False):
+        if reflection.support:
+            if trace:
+                trace.stop()
+            return self.actions.finish_reflection(action_id, entry_id, reflection)
         # The existing reflection model chooses the next conversational turn. Only
         # publish the validated action and the result of its revision-checked save.
         if trace and reflection.reply:
@@ -509,8 +573,23 @@ class MoodPreparationService:
         expected_revision: int,
         *,
         retry: bool,
+        check_support_only: bool = False,
         trace: GoalTrace | None = None,
     ) -> MoodEntry:
+        if check_support_only:
+            entry = self.actions.load_entry(action_id, entry_id)
+            if entry.revision != expected_revision:
+                raise ActionConflictError("The check-in changed. Reopen it to continue.")
+            if kind := direct_mood_crisis(entry):
+                summary = MoodSummary(
+                    status="ready",
+                    generation_id=uuid4(),
+                    started_at=self.now(),
+                    text=LEGACY_CRISIS_MESSAGES[kind],
+                    support=crisis_support(kind),
+                )
+                return entry.model_copy(update={"ai_summary": summary})
+            return entry
         entry, claimed = self.actions.claim_summary(
             action_id, entry_id, expected_revision, retry=retry
         )
@@ -518,6 +597,15 @@ class MoodPreparationService:
             return entry
         summary = entry.ai_summary
         assert summary is not None
+        if kind := direct_mood_crisis(entry):
+            summary = summary.model_copy(
+                update={
+                    "status": "ready",
+                    "text": LEGACY_CRISIS_MESSAGES[kind],
+                    "support": crisis_support(kind),
+                }
+            )
+            return self.actions.finish_summary(action_id, entry_id, summary)
         if trace and trace.begin():
             trace.call("summarize_entry", system=True)
         recording_id = self.actions.load_action(action_id).recording_id
@@ -530,7 +618,13 @@ class MoodPreparationService:
                 recording_id, self.summary_prompt, content
             )
             summary = summary.model_copy(
-                update={"status": "ready", "text": self.summary_text(generated)}
+                update={
+                    "status": "ready",
+                    "text": self.summary_text(generated),
+                    "support": crisis_support(generated.support)
+                    if generated.support in ("self_harm", "urgent_self_harm")
+                    else None,
+                }
             )
         except MoodPreparationProviderError as error:
             logger.warning(

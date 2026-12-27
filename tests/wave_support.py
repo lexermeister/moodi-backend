@@ -1,4 +1,4 @@
-"""Expected Wave copy; the separate guided mood workflow keeps its own wording."""
+"""Expected live Wave wording for crisis and medication support."""
 
 from app.services.mood_preparation import SUPPORT_MESSAGES as GUIDED_SUPPORT
 

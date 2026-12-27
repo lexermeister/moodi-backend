@@ -1,6 +1,7 @@
 """Route Wave requests through the same workspace services as the guided screens."""
 
 import re
+from collections.abc import Callable
 from copy import deepcopy
 from datetime import UTC, date, datetime, timedelta
 from time import monotonic
@@ -21,6 +22,7 @@ from app.schemas.actions import (
 )
 from app.schemas.activity_attempts import ActivityAttempt
 from app.schemas.agent import AgentSnapshot, DecisionBasis, Outcome, WaveTarget
+from app.schemas.mood_preparation import MoodSummary
 from app.schemas.practice_attempts import PracticeAttempt
 from app.schemas.reminders import (
     RecurringReminderRule,
@@ -50,6 +52,7 @@ from app.services.agent_runner import StoredRun
 from app.services.mood_preparation import SUPPORT_MESSAGES
 from app.services.wave_crisis import (
     NEARBY_QUESTION,
+    crisis_message,
     crisis_reply,
     direct_crisis_intent,
     human_help_answer,
@@ -1366,9 +1369,16 @@ class WaveAgent:
                         mood_summary = self.after_save(
                             run, self.summarize_mood, turn, self.mood_to_summarize
                         )
-                    reply.message = saved_message(
-                        reply.receipt, reply.message, mood_summary=mood_summary
-                    )
+                    if mood_summary and mood_summary.support:
+                        reply.support = mood_summary.support
+                        confirmation = saved_message(reply.receipt, reply.message)
+                        reply.message = f"{crisis_message(reply.support)}\n\n{confirmation}"
+                    else:
+                        reply.message = saved_message(
+                            reply.receipt,
+                            reply.message,
+                            mood_summary=mood_summary.text if mood_summary else None,
+                        )
                     run.event("verification", turn, outcome="wave_saved")
                 return self.finish_reply(run, reply)
         except TimeoutError:
@@ -2603,7 +2613,9 @@ class WaveAgent:
         )
 
     @staticmethod
-    def after_save(run: StoredRun, summarize, turn: int, entry) -> str | None:
+    def after_save[T, R](
+        run: StoredRun, summarize: Callable[[StoredRun, int, T], R], turn: int, entry: T
+    ) -> R | None:
         """The entry is already saved, so a failed summary must never read as a failed save."""
         try:
             return summarize(run, turn, entry)
@@ -2613,7 +2625,7 @@ class WaveAgent:
                 call.state = "failed"
             return None
 
-    def summarize_mood(self, run: StoredRun, turn: int, entry: MoodEntry) -> str | None:
+    def summarize_mood(self, run: StoredRun, turn: int, entry: MoodEntry) -> MoodSummary | None:
         call = run.event(
             "tool_call",
             turn,
@@ -2623,7 +2635,7 @@ class WaveAgent:
         )
         self.runner._publish(run)
         started = monotonic()
-        text = None
+        summary = None
         try:
             saved = self.services.mood_preparation_service.summarize(
                 entry.action_id,
@@ -2632,7 +2644,7 @@ class WaveAgent:
                 retry=False,
             )
             if saved.ai_summary and saved.ai_summary.status == "ready":
-                text = saved.ai_summary.text
+                summary = saved.ai_summary
         except ActionError:
             pass
         call.state = "succeeded"
@@ -2641,9 +2653,9 @@ class WaveAgent:
             "observation",
             turn,
             based_on=call.id,
-            outcome="summary_ready" if text else "entry_saved",
+            outcome="summary_ready" if summary else "entry_saved",
         )
-        return text
+        return summary
 
     def update_reminder(self, action, decision):
         if isinstance(action, TodoAction):

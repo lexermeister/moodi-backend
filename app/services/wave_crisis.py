@@ -2,7 +2,8 @@
 
 import re
 
-from app.schemas.wave import WaveCrisisAcknowledgment, WaveCrisisKind, WaveCrisisSupport, WaveReply
+from app.schemas.crisis import CrisisKind, CrisisSupport
+from app.schemas.wave import WaveCrisisAcknowledgment, WaveReply
 
 ACKNOWLEDGMENTS: dict[WaveCrisisAcknowledgment, str] = {
     "heard": (
@@ -44,15 +45,14 @@ def direct_crisis_intent(message: str) -> bool:
     return bool(DIRECT_INTENT.search(message.strip()))
 
 
-def crisis_reply(
-    kind: WaveCrisisKind,
+def crisis_support(
+    kind: CrisisKind,
     acknowledgment: WaveCrisisAcknowledgment | None = None,
     *,
     repeated: bool = False,
     previous_acknowledgment: str | None = None,
     nearby_person: bool | None = None,
-    waiting: bool = False,
-) -> WaveReply:
+) -> CrisisSupport:
     # Repeated direct disclosures never need another model call to be acknowledged differently.
     key = "still_here" if repeated else acknowledgment or "heard"
     if repeated and previous_acknowledgment == ACKNOWLEDGMENTS["still_here"]:
@@ -62,6 +62,30 @@ def crisis_reply(
         text = "Please ask that person to stay with you while you get help."
     elif nearby_person is False:
         text = "If no one is nearby, you can still reach out to someone you trust by phone."
+    question = NEARBY_QUESTION if repeated and kind == "urgent_self_harm" else None
+    return CrisisSupport(kind=kind, acknowledgment=text, question=question)
+
+
+def crisis_reply(
+    kind: CrisisKind,
+    acknowledgment: WaveCrisisAcknowledgment | None = None,
+    *,
+    repeated: bool = False,
+    previous_acknowledgment: str | None = None,
+    nearby_person: bool | None = None,
+    waiting: bool = False,
+) -> WaveReply:
+    support = crisis_support(
+        kind,
+        acknowledgment,
+        repeated=repeated,
+        previous_acknowledgment=previous_acknowledgment,
+        nearby_person=nearby_person,
+    )
+    return WaveReply(message=crisis_message(support), support=support, waiting=waiting)
+
+
+def crisis_message(support: CrisisSupport) -> str:
     emergency = (
         "Please call emergency services now. If you’re in the UAE, call 998 for an ambulance; "
         "elsewhere, call your local emergency number."
@@ -69,7 +93,7 @@ def crisis_reply(
     friend = "Please also reach out to someone you trust who can stay with you."
     guidance = (
         f"{emergency} {friend}"
-        if kind == "urgent_self_harm"
+        if support.kind == "urgent_self_harm"
         else (
             "Please reach out to someone you trust for support. If you might hurt yourself, "
             "call emergency services now. If you’re in the UAE, call 998 for an ambulance; "
@@ -77,9 +101,4 @@ def crisis_reply(
             "If no one is available, seek urgent mental health care."
         )
     )
-    question = NEARBY_QUESTION if repeated and kind == "urgent_self_harm" else None
-    return WaveReply(
-        message=" ".join(filter(None, [text, guidance, question])),
-        support=WaveCrisisSupport(kind=kind, acknowledgment=text, question=question),
-        waiting=waiting,
-    )
+    return " ".join(filter(None, [support.acknowledgment, guidance, support.question]))

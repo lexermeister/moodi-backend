@@ -816,10 +816,15 @@ def test_support_displays_before_the_first_reflection_question(
         path, entry = open_adaptive(client, action := setup(client))
         entry = ratings(client, path, entry, action)
         entry = save(client, path, entry, context=disclosure)
-        reply = reflect(client, path, entry)["ai_reflection"]["reply"]
+        reflection = reflect(client, path, entry)["ai_reflection"]
+        reply = reflection["reply"]
 
     assert fake.context[-1]["current_entry"]["data"]["context"] == disclosure
     assert reply["kind"] == "question"  # The existing client displays this reply.
+    if support == "self_harm":
+        assert reflection["support"]["kind"] == support
+    else:
+        assert "support" not in reflection
     assert all(expected in reply["text"] for expected in guidance)
     assert disclosure not in reply["text"]
 
@@ -835,9 +840,11 @@ def test_urgent_support_still_displays_at_the_reflection_question_limit(recordin
         last_question = reflect(client, path, entry)
         entry = answer(client, path, last_question, "I think I might hurt myself soon.")
         fake.support = "urgent_self_harm"
-        reply = reflect(client, path, entry)["ai_reflection"]["reply"]
+        reflection = reflect(client, path, entry)["ai_reflection"]
+        reply = reflection["reply"]
 
     assert fake.context[-1]["remaining_questions"] == 0
+    assert reflection["support"]["kind"] == "urgent_self_harm"
     assert reply["kind"] == "question"
     assert "Call emergency services now (UAE ambulance: 998)" in reply["text"]
     assert "trusted friend or family member" in reply["text"]
@@ -848,14 +855,19 @@ def test_repeated_disclosure_shows_the_same_support_again(recordings_dir):
     with configured_client(recordings_dir, fake) as client:
         path, entry = open_adaptive(client, action := setup(client))
         first = reflect(client, path, ratings(client, path, entry, action))
-        fake.support = "self_harm"
+        calls = len(fake.reflection_calls)
+        fake.fail_once = True
         disclosed = answer(client, path, first, "I want to hurt myself.")
         supported = reflect(client, path, disclosed)
         # The provider being down must not cost someone the support they were just shown.
         fake.fail_once = True
         repeated = answer(client, path, supported, "I want to hurt myself")
-        reply = reflect(client, path, repeated)["ai_reflection"]["reply"]
+        response = reflect(client, path, repeated)
+        reply = response["ai_reflection"]["reply"]
 
+    assert response["status"] == "draft"
+    assert response["ai_reflection"]["support"]["kind"] == "urgent_self_harm"
+    assert len(fake.reflection_calls) == calls
     assert reply["kind"] == "question"
     assert reply["text"] == supported["ai_reflection"]["reply"]["text"]
     assert "998" in reply["text"]
@@ -863,17 +875,98 @@ def test_repeated_disclosure_shows_the_same_support_again(recordings_dir):
 
 def test_repeat_after_a_missed_disclosure_is_still_checked_for_safety(recordings_dir):
     fake = ReflectionClient()
+    disclosure = "I have been having thoughts of hurting myself."
     with configured_client(recordings_dir, fake) as client:
         path, entry = open_adaptive(client, action := setup(client))
         first = reflect(client, path, ratings(client, path, entry, action))
-        missed = reflect(client, path, answer(client, path, first, "I want to hurt myself."))
+        missed = reflect(client, path, answer(client, path, first, disclosure))
         assert "998" not in missed["ai_reflection"]["reply"]["text"]
         fake.support = "self_harm"
-        repeated = answer(client, path, missed, "I want to hurt myself.")
+        repeated = answer(client, path, missed, disclosure)
         reply = reflect(client, path, repeated)["ai_reflection"]["reply"]
 
     assert reply["kind"] == "question"
     assert "998" in reply["text"]
+
+
+def test_manual_review_checks_imminent_words_without_a_provider_or_an_extra_write(recordings_dir):
+    fake = ReflectionClient()
+    with configured_client(recordings_dir, fake) as client:
+        action = setup(client)
+        path, entry = open_adaptive(client, action)
+        review = save(
+            client,
+            path,
+            ratings(client, path, entry, action),
+            current_step="review",
+            reflection_answers=[{"answer": "I want to hurt myself right now."}],
+        )
+        result = client.post(
+            f"{path}/summary",
+            json={
+                "expected_revision": review["revision"],
+                "check_support_only": True,
+            },
+        )
+        assert result.status_code == 200
+        checked = result.json()
+        assert checked["ai_summary"]["support"]["kind"] == "urgent_self_harm"
+        assert checked["status"] == "draft"
+        assert checked["revision"] == review["revision"]
+        assert open_adaptive(client, action)[1] == review
+        assert not fake.summary_inputs
+
+
+def test_explicit_confirmation_preserves_answers_without_storing_crisis_response(recordings_dir):
+    fake = ReflectionClient()
+    with configured_client(recordings_dir, fake) as client:
+        action = setup(client)
+        path, entry = open_adaptive(client, action)
+        rated = ratings(client, path, entry, action)
+        question = reflect(client, path, rated)
+        told = answer(client, path, question, "I want to hurt myself right now.")
+        crisis = reflect(client, path, told)
+        assert crisis["ai_reflection"]["support"]["kind"] == "urgent_self_harm"
+        review = save(client, path, crisis, current_step="review")
+        summary = client.post(
+            f"{path}/summary", json={"expected_revision": review["revision"]}
+        ).json()
+        assert summary["ai_summary"]["support"]["kind"] == "urgent_self_harm"
+        confirmed = client.post(
+            f"{path}/confirm",
+            json={
+                "expected_revision": summary["revision"],
+                "values": summary["values"],
+                "idempotency_key": "confirmed-after-deliberate-review",
+            },
+        )
+        assert confirmed.status_code == 200, confirmed.text
+        saved = open_adaptive(client, action)[1]
+        assert saved["status"] == "confirmed"
+        assert saved["values"]["reflection_answers"] == told["values"]["reflection_answers"]
+        assert saved["ai_reflection"] is None
+        assert saved["ai_summary"]["text"] is None
+        assert "support" not in saved["ai_summary"]
+        assert not fake.summary_inputs
+
+
+@pytest.mark.parametrize(
+    "context",
+    [
+        "Last year I wanted to hurt myself. I am safe now.",
+        "My character says, ‘I want to kill myself.’",
+        "It was a bleak day and I wanted some quiet.",
+    ],
+)
+def test_past_quoted_and_low_mood_words_keep_the_normal_reflection_path(recordings_dir, context):
+    fake = ReflectionClient()
+    with configured_client(recordings_dir, fake) as client:
+        path, entry = open_adaptive(client, action := setup(client))
+        rated = ratings(client, path, entry, action)
+        response = reflect(client, path, save(client, path, rated, context=context))
+    assert len(fake.reflection_calls) == 1
+    assert response["ai_reflection"]["reply"]["kind"] == "question"
+    assert "support" not in response["ai_reflection"]
 
 
 @pytest.mark.parametrize(
@@ -903,6 +996,7 @@ def test_recap_of_a_disclosure_is_the_fixed_support_message(recordings_dir, supp
 
     assert summary["status"] == "ready"
     assert summary["text"] == SUPPORT_MESSAGES[support]
+    assert summary["support"]["kind"] == support
 
 
 @pytest.mark.parametrize(
@@ -1168,7 +1262,11 @@ def test_the_model_is_told_the_rules_that_would_otherwise_end_the_conversation()
 def test_a_repeated_disclosure_gets_its_support_even_after_the_last_question(
     recordings_dir, support
 ):
-    disclosure = "I want to hurt myself." if support == "self_harm" else "Can I stop my tablets?"
+    disclosure = (
+        "I have been having thoughts of hurting myself."
+        if support == "self_harm"
+        else "Can I stop my tablets?"
+    )
     fake = ReflectionClient()
     fake.reply_kind = "question"
     with configured_client(recordings_dir, fake) as client:
