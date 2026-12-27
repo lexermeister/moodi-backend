@@ -196,20 +196,26 @@ After saving ratings or a reflection reply, call
 accepts `retry: true` for an unavailable reply. The server discards a pending
 result if the ratings, relevant date, or submitted answers change, or if the
 entry is confirmed. The opening and reflection use the configured Moodi model,
-which defaults to GPT-6 Luna.
+which defaults to GPT-6 Luna. Reflection questions use low reasoning with a 1,200-token
+output ceiling and the existing 15-second timeout; opening, reminder and summary calls keep
+none reasoning. The extra budget is for reasoning, not longer visible replies.
 
 An entry can be confirmed with ratings alone. Submitted reflection answers keep
 the question each answer addressed. The app displays the opening, rating question, ratings, and all
 submitted questions and answers in order. The model receives the conversation after
 each substantive reply. `mood_reflection_v5.txt` has it work out what the person has already said (what happened,
 how it felt, what helped or got in the way, how it changed, what was different) and ask about the one missing point
-that would add most, or stop. An effect they have stated is never asked about again. Clear stop requests, refusals and
+that would add most, or stop. The prompt says not to ask about an effect they have already stated
+or reword an earlier question that they chose not to answer. Clear stop requests, refusals and
 common vague replies close without a model request. An exact repeat is still checked for safety, then closes. If the same
 words already received a support message, Moodi shows that message again.
 
 There is no target number of questions. Five is the ceiling, with the rating question outside that limit, and the
 person can go to review, save or put the draft away at any time. A follow-up is dropped, and the conversation closes,
-unless it quotes a phrase that is new in the latest reply and gives a reason for asking. A generation failure offers
+unless it quotes a phrase that is new in the latest reply and gives a reason for asking. If both
+evidence fields are missing from a later-turn question, one format retry is allowed. A stable
+current-entry alias is translated to the saved identifier; all returned evidence IDs still go
+through validation. A generation failure offers
 retry or review while retaining the conversation. In openings, reflections and recaps, the model only decides whether a
 self-harm or medication message applies. The words come from `SUPPORT_MESSAGES` in `app/services/mood_preparation.py`.
 
