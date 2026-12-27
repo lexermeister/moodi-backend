@@ -115,8 +115,12 @@ class WaveReportDetails(StrictModel):
     how_it_went: str | None = Field(default=None, min_length=1, max_length=2000)
     feelings_after: str | None = Field(default=None, min_length=1, max_length=1000)
     notes: str | None = Field(default=None, min_length=1, max_length=2000)
+    # Canonical stored values: higher tension means more tense. Explicit tension reports use these.
     tension_before: int | None = Field(default=None, ge=0, le=10, strict=True)
     tension_after: int | None = Field(default=None, ge=0, le=10, strict=True)
+    # The visible app scale is the opposite. These are extraction-only; the app converts once.
+    relaxed_before: int | None = Field(default=None, ge=0, le=10, strict=True)
+    relaxed_after: int | None = Field(default=None, ge=0, le=10, strict=True)
 
 
 type ReportOutcome = Literal["completed", "partly_completed", "skipped", "stopped_early"]

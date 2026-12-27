@@ -208,6 +208,9 @@ current revision; stale writes return `409`. Confirmed records retain revision h
 A log requires `status` (`draft` or `confirmed`) and `relevant_date`. Confirmation additionally
 requires an explicit outcome: `completed`, `partly_completed`, `skipped`, or `stopped_early`.
 Actual minutes, 0–10 tension ratings and notes are optional; missing ratings differ from zero.
+Tension is stored from 0 (fully relaxed) to 10 (extremely tense). The app asks for and shows the
+opposite, `10 - tension`, so a higher score is better, as with mood. `before_rating_retrospective`
+is `false` only for a rating given before the practice began.
 Timer metadata stays separate from user-reported duration, and elapsed time never confirms a
 practice. Action deletion also removes practice drafts, outcomes, and revisions.
 

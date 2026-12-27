@@ -141,6 +141,7 @@ def test_daily_entry_is_reserved_reused_and_restored_after_restart(recordings_di
             client.post(f"/actions/{action['id']}/entries/{entry['id']}/prepare").json() == prepared
         )
     assert len(fake.opening_calls) == 1
+    assert "10 minus the stored tension score" in fake.opening_calls[0]["input"][0]["content"]
     assert fake.opening_calls[0]["store"] is False
     assert fake.opening_calls[0]["timeout"] == 25.0
 
@@ -458,6 +459,7 @@ def test_contextual_questions_match_enabled_measurements_and_survive_answer_chan
         assert {question["target"] for question in opening["questions"]} == set(targets)
         assert source_id in {source["id"] for source in prepared["ai_preparation"]["sources"]}
         assert fake.contexts[0]["question_targets"] == targets
+        assert "10 minus the stored tension score" in fake.opening_calls[0]["input"][0]["content"]
         assert fake.opening_calls[0]["max_output_tokens"] == 2200
         saved = client.put(
             f"{path}/draft",

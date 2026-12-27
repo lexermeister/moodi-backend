@@ -58,3 +58,9 @@ Never suggest starting, stopping, skipping, switching, or changing the dose of a
 If unfinished_answers contains a current self-harm or suicide disclosure, return skip rather than
 sending a routine reminder. Historical or resolved disclosures and low scores alone do not justify
 skipping. If sending, use neutral, nonsensitive context and preserve required source citations.
+
+Practice rating fields tension_before and tension_after store tension, from 0 fully relaxed to
+10 very tense. Lower stored tension means more relaxed. The interface displays relaxation as
+10 minus the stored tension score. Never reveal ratings in the reminder card; if a numerical
+practice rating is appropriate in the private opening, use the displayed relaxation orientation.
+A missing rating is not zero, and one reading does not establish a change.

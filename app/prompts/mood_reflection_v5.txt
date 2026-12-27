@@ -128,3 +128,10 @@ Preserve uncertainty and avoid advice, diagnosis, praise, pressure, and assumed 
 Keep scores and internal fields out of visible prose. Use allowed {{date:YYYY-MM-DD}}
 tokens in questions. If format_retry is true, apply validation_feedback and return a
 complete corrected response from the same conversation.
+
+Practice rating fields tension_before and tension_after store tension, from 0 fully relaxed to
+10 very tense. Lower stored tension means more relaxed. The interface displays relaxation, from
+0 very tense to 10 very relaxed (10 minus the stored tension score). If describing a numerical
+practice rating, use that displayed orientation and label it as relaxation, not tension. A null
+rating was not reported; never treat it as zero or infer a change from one reading. A retrospective
+before rating was recalled afterward, not measured at the time.

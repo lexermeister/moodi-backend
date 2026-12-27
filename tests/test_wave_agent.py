@@ -236,7 +236,7 @@ def test_wave_practice_mood_and_navigation(guest):  # noqa: F811
     result = wave(
         client,
         path,
-        "Two and a half minutes, 6 before and 3 after. I reset my posture.",
+        "Two and a half minutes, tension 6 before and 3 after. I reset my posture.",
         "I practiced slow breathing",
     )
     assert result["draft"] and not client.get(attempts).json()["attempts"]

@@ -565,7 +565,7 @@ SCENARIOS = [
     ),
     Scenario(
         "practice_asks_only_what_is_missing",
-        "The tension before is already given, so only the tension after is asked.",
+        "The tension before is already given; ask only the relaxation rating after.",
         [
             Turn(
                 "I did the box breathing for 2 minutes, tension was 7 before.",
@@ -579,9 +579,13 @@ SCENARIOS = [
                         "report": {"actual_minutes": 2, "tension_before": 7},
                     },
                 ],
-                reply="Want to add how tense you felt after (0–10)? "
+                reply="Want to add how relaxed you felt after (0 very tense, 10 very relaxed)? "
                 "You can also save this as it is.",
-                draft={"Outcome": "Completed", "Time": "2 min", "Tension before": "7/10"},
+                draft={
+                    "Outcome": "Completed",
+                    "Time": "2 min",
+                    "Relaxed before": "3/10",
+                },
             ),
             Turn(
                 "4. But I stopped halfway, I didn’t finish.",
@@ -589,21 +593,21 @@ SCENARIOS = [
                     {
                         "choice": "continue_wave_report",
                         "outcome": "partly_completed",
-                        "report": {"tension_after": 4},
+                        "report": {"relaxed_after": 4},
                     }
                 ],
                 reply="Does this look right?",
                 draft={
                     "Outcome": "Partly completed",
                     "Time": "2 min",
-                    "Tension before": "7/10",
-                    "Tension after": "4/10",
+                    "Relaxed before": "3/10",
+                    "Relaxed after": "4/10",
                 },
             ),
             Turn("yes", saves="practice", calls=0),
         ],
         saved={
-            "practice": [{"tension_before": 7, "tension_after": 4, "outcome": "partly_completed"}]
+            "practice": [{"tension_before": 7, "tension_after": 6, "outcome": "partly_completed"}]
         },
     ),
     Scenario(

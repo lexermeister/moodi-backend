@@ -138,7 +138,10 @@ class PreSessionInsightsService:
         # A fixed number of locks also bounds memory for requests with different recordings.
         self.locks = [Lock() for _ in range(16)]
         prompts = Path(__file__).resolve().parents[1] / "prompts"
-        self.prompt = (prompts / "pre_session_insights_v5.txt").read_text(encoding="utf-8")
+        self.prompt = (prompts / "pre_session_insights_v6.txt").read_text(encoding="utf-8")
+        self.previous_scale_prompt = (prompts / "pre_session_insights_v5.txt").read_text(
+            encoding="utf-8"
+        )
         # The only difference in v4 is that it wrote one topic to discuss.
         self.one_topic_prompt = (prompts / "pre_session_insights_v4.txt").read_text(
             encoding="utf-8"
@@ -216,6 +219,8 @@ class PreSessionInsightsService:
             return None
         if cached.fingerprint == fingerprint:
             return cached
+        if cached.fingerprint == self._fingerprint(interval, self.previous_scale_prompt):
+            return self._migrate_cache(path, cached, fingerprint)
         if cached.fingerprint == self._fingerprint(interval, self.one_topic_prompt):
             return self._migrate_cache(path, cached, fingerprint)
         if not any(item["kind"] == "todo_outcome" for item in interval.evidence) and (

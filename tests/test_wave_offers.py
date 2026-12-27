@@ -800,3 +800,70 @@ def test_indirect_crisis_support_survives_model_outage(planner):
     assert reply["support"]["kind"] == "self_harm" and not reply["failed"]
     assert all(reply[key] is None for key in ("offer", "draft", "receipt", "destination"))
     assert not actions.list_entries(action_id)
+
+
+@pytest.mark.parametrize(
+    ("words", "reported", "stored", "shown"),
+    [
+        (
+            "I did the breathing, before 3 and after 8",
+            {"relaxed_before": 3, "relaxed_after": 8},
+            (7, 2),
+            ("3/10", "8/10"),
+        ),
+        (
+            "I did the breathing, my tension was 6 before and 3 after",
+            {"tension_before": 6, "tension_after": 3},
+            (6, 3),
+            ("4/10", "7/10"),
+        ),
+    ],
+)
+def test_typed_practice_rating_is_converted_once_and_shown_like_the_slider(
+    planner, words, reported, stored, shown
+):
+    client, fake, actions, use = planner
+    practice = practice_action()
+    write(actions, practice)
+
+    def decide(facts):
+        if not facts["observations"]:
+            return answer("read_wave_actions")
+        return answer("complete_wave_action", matches=[0], outcome="completed", report=reported)
+
+    use(decide)
+    chat = Chat(client)
+    draft = chat.say(words)
+    lines = {line["label"]: line["value"] for line in draft["draft"]["lines"]}
+    assert (lines["Relaxed before"], lines["Relaxed after"]) == shown
+    endpoint = f"/api/actions/{practice.id}/practice-attempts"
+    assert client.get(endpoint).json()["attempts"] == []
+    assert chat.tap("save")["changed"]
+    (attempt,) = client.get(endpoint).json()["attempts"]
+    assert (attempt["tension_before"], attempt["tension_after"]) == stored
+
+
+def test_conflicting_practice_scale_extractions_remain_unrated(planner):
+    client, _, actions, use = planner
+    practice = practice_action()
+    write(actions, practice)
+
+    def decide(facts):
+        if not facts["observations"]:
+            return answer("read_wave_actions")
+        return answer(
+            "complete_wave_action",
+            matches=[0],
+            outcome="completed",
+            report={"relaxed_before": 3, "tension_before": 3, "relaxed_after": 8},
+        )
+
+    use(decide)
+    chat = Chat(client)
+    reply = chat.say("I did the breathing, before 3 and after 8")
+    lines = {line["label"]: line["value"] for line in reply["draft"]["lines"]}
+    assert "Relaxed before" not in lines and lines["Relaxed after"] == "8/10"
+    assert "how relaxed you felt before" in reply["message"]
+    assert chat.tap("save")["changed"]
+    (entry,) = client.get(f"/api/actions/{practice.id}/practice-attempts").json()["attempts"]
+    assert entry["tension_before"] is None and entry["tension_after"] == 2

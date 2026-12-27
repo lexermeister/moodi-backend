@@ -173,11 +173,14 @@ scheduled time”, and add it. Without a time it is saved for the day and has no
 | --- | --- | --- |
 | Mon, Jan 4 | The presenter's own, 5 | |
 | Tue, Jan 5 | 4 | |
-| Wed, Jan 6 | 3 | Breathing, tension 7 → 4 |
+| Wed, Jan 6 | 3 | Breathing, felt 3 → 6 |
 | Thu, Jan 7 | 7 | Email sent |
-| Fri, Jan 8 | 5 | Breathing stopped early, tension 6 → 6 |
+| Fri, Jan 8 | 5 | Breathing stopped early, felt 4 → 4 |
 | Sat, Jan 9 | 6 | |
-| Sun, Jan 10 | 6 | Breathing, tension 6 → 3 |
+| Sun, Jan 10 | 6 | Breathing, felt 4 → 7 |
+
+The breathing scores are as the app shows them, from 0 very tense to 10 very relaxed. The records store the
+tension behind them: 7 → 4, 6 → 6 and 6 → 3.
 
 That is ten simulated records and the presenter's own. The report then shows 7 of 8 days recorded,
 breathing “Completed · 2” and “Stopped early · 1”, and the email as completed. Under the chart it says

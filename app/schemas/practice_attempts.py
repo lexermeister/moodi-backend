@@ -7,11 +7,17 @@ from pydantic import Field, model_validator
 from app.schemas.session_insights import StrictModel
 
 
+def relaxed_score(tension: int) -> int:
+    """How someone reads a stored tension: 0 is very tense and 10 very relaxed, like mood."""
+    return 10 - tension
+
+
 class PracticeAttemptData(StrictModel):
     status: Literal["draft", "confirmed"]
     relevant_date: date
     outcome: Literal["completed", "partly_completed", "skipped", "stopped_early"] | None = None
     actual_minutes: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    # 0 is fully relaxed and 10 extremely tense. People see and give `relaxed_score` instead.
     tension_before: int | None = Field(default=None, ge=0, le=10, strict=True)
     tension_after: int | None = Field(default=None, ge=0, le=10, strict=True)
     before_rating_retrospective: bool = True
