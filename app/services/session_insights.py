@@ -34,11 +34,13 @@ from app.schemas.session_insights import (
     TodoWording,
     TodoWordingResult,
 )
+from app.services.next_session import verified_next_session
 from app.services.transcript_store import TranscriptStore
 
-SESSION_INSIGHTS_PROMPT_VERSION = "v0.14.0"
+SESSION_INSIGHTS_PROMPT_VERSION = "v0.15.0"
 CACHE_COMPATIBLE_PROMPT_VERSIONS = {
     SESSION_INSIGHTS_PROMPT_VERSION,
+    "v0.14.0",
     "v0.13.0",
     "v0.12.0",
     "v0.11.0",
@@ -246,6 +248,24 @@ def schedule_calendar(session_date: date | None) -> dict[str, str]:
         return {}
     days = (session_date + timedelta(days=offset) for offset in range(CALENDAR_DAYS))
     return {day.isoformat(): WEEKDAYS[day.weekday()] for day in days}
+
+
+def _with_agreed_next_session(
+    result: SessionInsightsResult, segments: list[dict[str, str]], session_date: date | None
+) -> SessionInsightsResult:
+    """Keep the proposed appointment only as far as the transcript and the summary prove it."""
+    if result.next_session is None:
+        return result
+    points = [
+        bullet.text
+        for section in result.sections
+        if section.key == "next_time"
+        for bullet in section.bullets
+    ]
+    agreed = verified_next_session(result.next_session, segments, session_date, points)
+    if result.status != "draft":
+        agreed = None
+    return result.model_copy(update={"next_session": agreed})
 
 
 def _with_possible_dates(
@@ -498,6 +518,7 @@ class SessionInsightsService:
             )
         result = self._refine_todo_wording(recording_id, result, segments)
         result = _with_possible_dates(result, session_date)
+        result = _with_agreed_next_session(result, segments, session_date)
         result = _with_summary_layout(_with_mood_suggestion(result))
 
         completed = CompletedSessionInsights(

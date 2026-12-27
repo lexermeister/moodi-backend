@@ -127,6 +127,12 @@ class SessionAppointment(Schedule):
         return ReminderTiming.valid_zone(value)
 
 
+class SessionAppointmentUpdate(SessionAppointment):
+    """`expected` is the appointment this replaces, or null. Left out, nothing is compared."""
+
+    expected: SessionAppointment | None = None
+
+
 class SessionReminderUpdate(StrictModel):
     enabled: bool
     lead_hours: Literal[1, 24, 48]
