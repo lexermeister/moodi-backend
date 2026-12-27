@@ -58,18 +58,20 @@ function recordDetail(record) {
 
 function actionRow(action) {
   const item = node('li', null, 'action');
-  const heading = node('div');
+  const heading = node('div', null, 'action-heading');
   heading.append(node('h3', action.title));
   if (scheduleNames[action.schedule]) {
     heading.append(node('p', scheduleNames[action.schedule], 'muted'));
   }
-  item.append(heading);
   const outcomes = node('span', null, 'outcomes');
   for (const [outcome, label] of Object.entries(outcomeNames)) {
     const count = action.records.filter(record => record.outcome === outcome).length;
     if (count) outcomes.append(node('span', label + (action.records.length > 1 ? ' · ' + count : ''), 'pill ' + outcome));
   }
   if (action.in_progress) outcomes.append(node('span', 'In progress', 'pill'));
+  if (!action.records.length && !action.in_progress) outcomes.append(node('span', 'No outcome recorded', 'muted'));
+  const row = node('div', null, 'action-row');
+  row.append(heading, outcomes);
   if (action.records.length) {
     const records = node('ul', null, 'record-list');
     records.setAttribute('role', 'list');
@@ -78,9 +80,10 @@ function actionRow(action) {
       row.append(recordDetail(record));
       records.append(row);
     }
-    item.append(disclosure(outcomes, records, 'Recorded outcomes for ' + action.title));
-  } else if (action.in_progress) item.append(outcomes);
-  else item.append(node('p', 'No outcome recorded', 'muted'));
+    const details = disclosure(row, records, 'Recorded outcomes for ' + action.title);
+    details.querySelector('summary').setAttribute('aria-description', Array.from(outcomes.children).map(item => item.textContent).join('; '));
+    item.append(details);
+  } else item.append(row);
   return item;
 }
 
@@ -167,21 +170,6 @@ function moodEvidence(data) {
     const message = other.length ? 'No whole-day mood ratings in this period.' : 'No numeric check-ins in this period.';
     evidence.append(node('p', message, 'muted'));
   }
-  // Keep these words the same as coverageNotes in the app.
-  const ratedLastDay = data.facts.metrics.some(series => series.ratings.some(rating => rating.day === data.period_end));
-  const daysBefore = data.facts.eligible_days - (ratedLastDay ? 0 : 1);
-  if (data.facts.metrics.some(series => series.rated_days < daysBefore)) {
-    evidence.append(node('p', 'Gaps show days without a saved rating.', 'muted'));
-  }
-  if (data.facts.metrics.length && !ratedLastDay) {
-    const note = node('p', null, 'muted');
-    note.append(dateNode(data.period_end), ' is the day of this report. It has no rating.');
-    evidence.append(note);
-  }
-  const ratedFirstDay = data.facts.metrics.some(series => series.ratings.some(rating => rating.day === data.period_start));
-  if (ratedFirstDay && data.facts.partial_first_day) {
-    evidence.append(node('p', 'First-day ratings were entered after the previous session began.', 'muted'));
-  }
   if (other.length) {
     const metrics = node('div', null, 'other-metrics');
     metrics.append(...other.map(series => metricCard(series, data)));
@@ -242,9 +230,7 @@ function render(data) {
     note.append(node('p', data.note, 'copy'));
     sections.push(note);
   }
-  if (data.simulated) {
-    context.textContent = 'Demo report from a fictional session. “You” refers to the patient.';
-  }
+  context.textContent = '“You” refers to the patient.';
   report.replaceChildren(...sections);
   for (const item of [period, context, report]) item.hidden = false;
   status.hidden = true;
