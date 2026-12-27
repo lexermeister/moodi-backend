@@ -15,7 +15,7 @@ from tests.test_session_insights import FakeOpenAIClient
 @pytest.mark.parametrize(
     ("case", "speaker", "turn_count", "marker"),
     [
-        ("low-mood", "Maya", 84, "so I can focus on the right thing"),
+        ("low-mood", "Maya", 86, "so I can focus on the right thing"),
         ("social-anxiety", "Ravi", 140, "I was avoiding a task about avoidance"),
         ("perfectionism", "Leila", 136, "I'll do that experiment once if the right email arrives"),
         ("mood-check-in", "Maya", 6, "whole day felt"),
