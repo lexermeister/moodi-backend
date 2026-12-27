@@ -53,7 +53,24 @@ class GeneratedBriefSection(StrictModel):
     evidence_ids: list[str] = Field(min_length=1, max_length=24)
 
 
+class WrittenBriefSection(GeneratedBriefSection):
+    key: Literal["last_session", "since_last_session", "mood"]
+
+
+class DiscussionPoint(StrictModel):
+    # Structured output is written in order, so a point starts from its records.
+    evidence_ids: list[str] = Field(min_length=1, max_length=8)
+    text: RecapBullet
+
+
 class GeneratedPreSessionBrief(StrictModel):
+    """What the model writes. Each point to discuss names its own records."""
+
+    sections: list[WrittenBriefSection] = Field(max_length=3)
+    discussion: list[DiscussionPoint] = Field(default_factory=list, max_length=3)
+
+
+class SavedPreSessionBrief(StrictModel):
     sections: list[GeneratedBriefSection] = Field(max_length=4)
 
 
@@ -77,6 +94,6 @@ class PreSessionReviewRequest(PreSessionRequest):
 
 class CachedPreSessionBrief(StrictModel):
     fingerprint: str
-    brief: GeneratedPreSessionBrief
+    brief: SavedPreSessionBrief
     revision: int = Field(default=1, ge=1)
     reviewed_sections: ReviewedSections = Field(default_factory=dict)

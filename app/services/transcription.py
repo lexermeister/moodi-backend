@@ -681,10 +681,10 @@ class OpenAIPreSessionGenerator(_OpenAIInsightsClient):
             request_id,
             round((monotonic() - started_at) * 1000),
         )
-        for section in result.sections:
-            section.evidence_ids = [
+        for part in [*result.sections, *result.discussion]:
+            part.evidence_ids = [
                 aliases.get(identifier, "invalid-provider-label:" + identifier)
-                for identifier in section.evidence_ids
+                for identifier in part.evidence_ids
             ]
         return result
 

@@ -383,7 +383,7 @@ def test_check_in_and_brief_share_only_verified_results(guest):
     replan = next(e for e in brief["events"] if e["kind"] == "replan")
     assert brief["events"][replan["based_on"] - 1]["outcome"] == "limited_ratings"
     assert "brief_patterns" not in fake.facts[-1]["allowed"]
-    assert "priority in carry_forward" in fake.prompts[-1]
+    assert "priority in discussion" in fake.prompts[-1]
     assert note not in json.dumps([fake.facts, brief])
     assert client.post("/api/pre-session-insights", json=request).json() == response.json()
     assert client.get(url).json() == brief

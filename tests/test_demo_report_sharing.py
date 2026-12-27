@@ -66,8 +66,10 @@ def echo(site):  # noqa: F811
         ]
         given.sort(key=lambda text: OWN not in text)
         for section in reply.output_parsed.sections:
-            if section.key in ("mood", "carry_forward"):
+            if section.key == "mood":
                 section.text = " ".join(dict.fromkeys(given))[:600]
+        for point, text in zip(reply.output_parsed.discussion, given, strict=False):
+            point.text = text[:200]
         return reply
 
     site.provider.responses.parse = repeat

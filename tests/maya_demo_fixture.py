@@ -246,21 +246,29 @@ def brief(data: dict) -> GeneratedPreSessionBrief:
             and item["context"] not in inspect.getsource(demo_week)
         ]
         varied = "Your days varied. You noticed more okay days than you would have guessed."
-        sections += [
+        sections.append(
             {
                 "key": "mood",
                 "text": " ".join([*own, varied]),
                 "bullets": [],
                 "evidence_ids": ids["check_in"],
-            },
-            {
-                "key": "carry_forward",
-                "text": "What was different about the easier days?",
-                "bullets": [],
-                "evidence_ids": ids["check_in"][:3],
-            },
-        ]
-    return GeneratedPreSessionBrief.model_validate({"sections": sections})
+            }
+        )
+    points = [
+        ("You asked your manager your question. What was it like to ask?", "todo_outcome"),
+        ("One breathing practice stopped early. What was going on that evening?", "practice"),
+        ("What was different about the easier days?", "check_in"),
+    ]
+    return GeneratedPreSessionBrief.model_validate(
+        {
+            "sections": sections,
+            "discussion": [
+                {"text": text, "evidence_ids": ids[kind][:3]}
+                for text, kind in points
+                if kind in ids
+            ],
+        }
+    )
 
 
 def reminder(kind: type, data: dict):

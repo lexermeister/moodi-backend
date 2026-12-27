@@ -222,7 +222,7 @@ def test_interval_action_states_and_counting(tmp_path):
         provider_input = []
 
         def generate(_, prompt, data):
-            provider_input.extend(data["evidence"])
+            provider_input[:] = data["evidence"]
             todo_item = next(item for item in data["evidence"] if item["kind"] == "todo_completion")
             return GeneratedPreSessionBrief.model_validate(
                 {

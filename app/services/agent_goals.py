@@ -17,7 +17,7 @@ FOCUS = {
     "open_with_history": "Use a recent confirmed observation if it helps frame today's check-in. "
     "Respect all source, date and required-brief rules above.",
     "brief_experiences": "Focus on individual experiences. Do not infer a mood trend.",
-    "brief_topics": "Give confirmed patient-selected session notes priority in carry_forward. "
+    "brief_topics": "Give confirmed patient-selected session notes priority in discussion. "
     "Do not infer a trend from sparse data.",
     "brief_patterns": "Compare only supported observations on the same scale. "
     "Do not infer a cause or assume a trend.",
