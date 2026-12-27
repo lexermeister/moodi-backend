@@ -184,13 +184,14 @@ def test_a_save_before_the_person_agreed_is_an_issue():
 def test_cost_counts_each_kind_of_input_once_at_its_own_price():
     million = {"input_tokens": 1_000_000, "cached_tokens": 0, "cache_write_tokens": 0}
     million |= {"output_tokens": 0}
-    assert cost(**million) == pytest.approx(0.10)
-    assert cost(**million | {"cached_tokens": 1_000_000}) == pytest.approx(0.01)
-    assert cost(**million | {"cache_write_tokens": 1_000_000}) == pytest.approx(0.125)
+    assert cost("gpt-6-luna", **million) == pytest.approx(0.10)
+    assert cost("gpt-6-luna", **million | {"cached_tokens": 1_000_000}) == pytest.approx(0.01)
+    assert cost("gpt-6-luna", **million | {"cache_write_tokens": 1_000_000}) == pytest.approx(0.125)
     # Cached and written tokens are already part of the input count.
     mixed = million | {"cached_tokens": 200_000, "cache_write_tokens": 300_000}
-    assert cost(**mixed) == pytest.approx(0.5 * 0.10 + 0.2 * 0.01 + 0.3 * 0.125)
-    assert cost(**million | {"output_tokens": 1_000_000}) == pytest.approx(0.60)
+    assert cost("gpt-6-luna", **mixed) == pytest.approx(0.5 * 0.10 + 0.2 * 0.01 + 0.3 * 0.125)
+    assert cost("gpt-6-luna", **million | {"output_tokens": 1_000_000}) == pytest.approx(0.60)
+    assert cost("gpt-6.2-sol", **million | {"output_tokens": 1_000_000}) == pytest.approx(12.0)
 
 
 def test_a_report_from_before_cache_writes_were_counted_can_still_be_compared(tmp_path):

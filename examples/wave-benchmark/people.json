@@ -1,0 +1,39 @@
+{
+  "about": "Two fictional people for the intent questions. Days count from the day of the run.",
+  "evening": {
+    "record_mood": { "time": "21:00" },
+    "practise_relaxation_breathing": {
+      "in_days": 0,
+      "time": "21:30",
+      "settings": {
+        "exact_task": "Practise slow breathing for five minutes before bed.",
+        "technique": "Slow breathing with a slightly longer breath out, without holding the breath",
+        "duration_minutes": 5,
+        "frequency": "four evenings a week",
+        "timing": "before bed"
+      }
+    },
+    "todo": {
+      "in_days": 3,
+      "time": "10:30",
+      "title": "Email your manager about deadlines",
+      "settings": { "exact_task": "Email your manager to ask which deadline comes first." }
+    }
+  },
+  "morning": {
+    "do_enjoyable_or_meaningful_activity": {
+      "in_days": 0,
+      "time": "07:30",
+      "settings": {
+        "exact_task": "Water the balcony plants before work, even if it is only one of them.",
+        "agreed_activity": "Water the balcony plants",
+        "timing": "before work"
+      }
+    },
+    "todo": {
+      "in_days": 2,
+      "title": "Return the library books",
+      "settings": { "exact_task": "Return the library books you have been avoiding." }
+    }
+  }
+}
