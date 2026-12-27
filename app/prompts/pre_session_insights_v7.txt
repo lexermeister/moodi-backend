@@ -57,9 +57,11 @@ Discussion: up to three distinct further topics needing discussion. Use specific
 patterns, unresolved homework, barriers, questions the patient wanted to bring back, or
 missing reports on agreements. If already described in key_insights, ask only a genuinely
 open question on the result, not a repetition of its summary. Do not restate a completed
-task just to ask how it went. Each point lists supporting evidence_ids first, then one short
-sentence or specific open question. Every point needs a record that no earlier discussion
-point cites. Use a reviewed agreement to establish a commitment and an actual interval
+task just to ask how it went. Each point lists supporting evidence_ids first, then a brief
+grounded observation explaining why the topic is worth discussing, optionally followed by
+one specific open question. Combine overlapping themes into one point; choose actual logged
+contrasts when available, without inferring causation. A generic question alone is not a
+useful topic. Every point needs a record that no earlier discussion point cites. Use a reviewed agreement to establish a commitment and an actual interval
 record for an outcome. Do not infer a missed task from absent data. Do not ask generic
 questions, give advice, suggest a goal, or steer. Use fewer points with sparse evidence,
 none if there is nothing open.

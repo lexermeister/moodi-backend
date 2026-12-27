@@ -37,6 +37,7 @@ from tests.test_workspaces import open_workspace
 LINK = f"{CYCLE}/report-link"
 # Fictional, and easy to find wherever it ends up.
 OWN = "Rode my bike along the canal and called Aunt Iris"
+PARAPHRASED = "You went cycling along the canal and called a relative."
 
 
 def strings(value):
@@ -216,15 +217,15 @@ def test_a_report_that_repeats_the_presenters_words_is_shared_as_it_is(echo, nam
 
 @own_words
 def test_words_the_report_does_not_show_stay_out_of_the_link(site, name):  # noqa: F811
-    """This model quotes a check-in's note. The app itself shows the note of a finished to-do."""
+    """This model paraphrases selected check-ins. The app shows the exact finished to-do note."""
     maya, actions = started(site.first)
     OWN_WORDS[name](site.first, actions)
     read(site.first.post(f"{CYCLE}/simulate"))
     report = write_report(site.first, maya)
-    shown = name in ("check-in note", "to-do note", "edited simulated entry")
-    assert (OWN in json.dumps(report)) == shown
-    shared, _ = share(site, site.first, maya, report)
-    assert (OWN in json.dumps(shared)) == shown
+    for container in (report, share(site, site.first, maya, report)[0]):
+        body = json.dumps(container)
+        assert (OWN in body) == (name == "to-do note")
+        assert (PARAPHRASED in body) == (name in ("check-in note", "edited simulated entry"))
 
 
 @pytest.mark.parametrize("score", [0, 7, 10])
@@ -235,7 +236,8 @@ def test_the_presenters_own_score_reaches_the_therapist(site, score):  # noqa: F
     shared, _ = share(site, site.first, maya, write_report(site.first, maya))
     [mood] = shared["facts"]["metrics"]
     assert mood["ratings"][0] == {"day": "2027-01-04", "value": score}
-    assert OWN in json.dumps(shared["sections"])
+    assert PARAPHRASED in json.dumps(shared["sections"])
+    assert OWN not in json.dumps(shared["sections"])
     # Their own time zone is real, and the report never shows it.
     assert ZONE not in json.dumps(shared)
 

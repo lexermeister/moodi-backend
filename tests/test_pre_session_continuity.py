@@ -179,6 +179,16 @@ def test_maya_manager_insight_is_linked_to_approved_agreement_and_actual_result(
     assert agreement["kind"] == "reviewed_recap"
     assert "manager" in agreement["text"]
     assert agreement["id"] in cited.evidence_ids
+    discussion = next(
+        section for section in report["sections"] if section["key"] == "carry_forward"
+    )
+    assert len(discussion["bullets"]) == 2
+    assert sum("email" in point for point in discussion["bullets"]) == 1
+    assert any(
+        "lunch" in point.lower() or "coffee" in point.lower() or "more okay days" in point
+        for point in discussion["bullets"]
+    )
+    assert "What was different about the easier days?" not in discussion["bullets"]
 
 
 def test_prior_prompt_cache_preserves_patient_review_but_refreshes_untouched_narrative(site):  # noqa: F811

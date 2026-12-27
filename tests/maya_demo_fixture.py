@@ -286,35 +286,85 @@ def brief(data: dict) -> GeneratedPreSessionBrief:
             "including easier and harder moments."
         )
         if own:
-            text = f"You used the agreed mood check-in. You wrote “{own[0]['context']}”."
+            text = "You used the agreed mood check-in to reflect on your day."
+            if any("lunch outside helped" in (item.get("context") or "").lower() for item in own):
+                text += " You noted that having lunch outside helped."
+            elif any(
+                item.get("context") == "Rode my bike along the canal and called Aunt Iris"
+                for item in own
+            ):
+                text += " You went cycling along the canal and called a relative."
         add_homework(own or check_ins, text)
-    # New topics rather than restating a resolved homework outcome. Each question is
-    # based on a different report, and the fixture never adds a topic without that record.
+    # New, evidence-grounded observations rather than restating finished homework.
     discussion = []
     used = set()
 
-    def ask(records, question):
-        if item := next((item for item in records if item["id"] not in used), None):
-            used.add(item["id"])
-            discussion.append({"text": question, "evidence_ids": [item["id"]]})
+    def topic(records, text):
+        supporting = [item["id"] for item in records if item["id"] not in used]
+        if supporting:
+            used.update(supporting)
+            discussion.append({"text": text, "evidence_ids": supporting})
 
-    work = [
+    after_hours = [
         item
         for item in check_ins
         if any(
             word in (item.get("context") or "")
-            for word in ("laptop again after dinner", "late request", "skipped lunch")
+            for word in ("laptop again after dinner", "late request")
         )
     ]
-    if work:
-        ask(work, "What made work difficult to leave behind at the end of the day?")
     bedtime = [item for item in practice if "without my email" in (item.get("notes") or "")]
-    if bedtime:
-        ask(bedtime, "What was different on the evening you were able to leave your email behind?")
+    if after_hours and bedtime:
+        topic(
+            [after_hours[0], bedtime[0]],
+            "You recorded difficulty switching off from work on a harder day, but also "
+            "an evening when you went to bed without checking email. What helped you switch off?",
+        )
+    elif after_hours:
+        topic(
+            [after_hours[0]],
+            "You recorded difficulty switching off from work on a harder day. "
+            "What made it difficult to disengage from work that day?",
+        )
+    elif bedtime:
+        topic(
+            [bedtime[0]],
+            "You recorded an evening when you went to bed without checking email. "
+            "What helped you switch off that evening?",
+        )
+    skipped_lunch = [item for item in check_ins if "skipped lunch" in (item.get("context") or "")]
+    outside_lunch = [
+        item
+        for item in check_ins
+        if any(
+            word in (item.get("context") or "").lower()
+            for word in ("lunch outside helped", "ate lunch outside")
+        )
+    ]
+    coffee = [
+        item
+        for item in check_ins
+        if "met a friend for coffee" in (item.get("context") or "").lower()
+    ]
     easier = [item for item in check_ins if "more okay days" in (item.get("context") or "")]
-    if easier:
-        ask(easier, "What was different about the easier days?")
-    # If a shorter fictional interval has no last-day reflection, use just its actual new topics.
+    if skipped_lunch and outside_lunch:
+        topic(
+            [skipped_lunch[0], outside_lunch[0]],
+            "You felt flat on a day when you skipped lunch, and noted feeling better "
+            "after lunch outside on another day. Is taking a break easier on some workdays?",
+        )
+    elif coffee and easier:
+        topic(
+            [coffee[0], easier[0]],
+            "You were glad you met a friend for coffee despite almost cancelling, and "
+            "your notes showed more okay days than you expected. What made that visit possible?",
+        )
+    elif easier:
+        topic(
+            [easier[0]],
+            "Looking back at your notes, you noticed more okay days than you had expected. "
+            "It may be worth revisiting how you remember the harder and easier moments.",
+        )
     return GeneratedPreSessionBrief.model_validate(
         {
             "sections": sections,
