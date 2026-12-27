@@ -178,7 +178,8 @@ async def exercise(dist: Path):
         port = sock.getsockname()[1]
         therapist_review = os.environ.get("MOODI_REVIEW_THERAPIST") == "1"
         agent = os.environ.get("MOODI_REVIEW_AGENT") == "1"
-        wave_chat = os.environ.get("MOODI_REVIEW_WAVE") == "1"
+        inline = os.environ.get("MOODI_REVIEW_INLINE") == "1"
+        wave_chat = inline or os.environ.get("MOODI_REVIEW_WAVE") == "1"
         maya = os.environ.get("MOODI_REVIEW_MAYA") == "1"
         mood_wizard = os.environ.get("MOODI_REVIEW_MOOD_WIZARD") == "1"
         if not maya:
@@ -209,7 +210,7 @@ async def exercise(dist: Path):
             if agent:
                 script = "check_agent.cjs"
             if wave_chat:
-                script = "check_wave_chat.cjs"
+                script = "check_wave_inline.cjs" if inline else "check_wave_chat.cjs"
             if maya:
                 script = "check_maya_demo.cjs"
             if mood_wizard:
