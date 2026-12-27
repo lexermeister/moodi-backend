@@ -41,11 +41,26 @@ def make_review_site(
     agent: bool = False,
     wave_chat: bool = False,
     maya: bool = False,
+    mood_wizard: bool = False,
 ):
     if maya:
         provider = maya_provider()
     elif wave_chat:
         provider = wave_provider()
+    elif mood_wizard:
+        from app.schemas.mood_preparation import MoodOpening
+        from tests.test_agent import mock_check_in_models
+
+        provider = FakeOpenAIClient()
+        mood = mock_check_in_models(provider)
+        mood.opening = MoodOpening(
+            introduction="Take a moment to think back over your day.",
+            reflection_prompt="How do you feel today?",
+            source_ids=[],
+        )
+        mood.first_question = (
+            "Your ratings sound mixed. Is there anything about that you’d like to share?"
+        )
     elif agent:
         from tests.test_agent import PlannerFixture, mock_check_in_models
         from tests.test_wave_agent import answer, mock_wave
@@ -134,7 +149,7 @@ def make_review_site(
     async def dispatch(scope, receive, send):
         if scope["type"] == "lifespan":
             return await server(scope, receive, send)
-        if wave_chat and scope["path"] == SEED_PATH:
+        if (wave_chat or mood_wizard) and scope["path"] == SEED_PATH:
             return await seed_workspace(demo, scope, receive, send)
         target = private if scope["path"].startswith("/private-api/") else demo
         await target(scope, receive, send)
@@ -165,6 +180,7 @@ async def exercise(dist: Path):
         agent = os.environ.get("MOODI_REVIEW_AGENT") == "1"
         wave_chat = os.environ.get("MOODI_REVIEW_WAVE") == "1"
         maya = os.environ.get("MOODI_REVIEW_MAYA") == "1"
+        mood_wizard = os.environ.get("MOODI_REVIEW_MOOD_WIZARD") == "1"
         if not maya:
             # The other checks use the older sample, with its walk and its note.
             load_walk_session()
@@ -176,6 +192,7 @@ async def exercise(dist: Path):
             agent=agent,
             wave_chat=wave_chat,
             maya=maya,
+            mood_wizard=mood_wizard,
         )
         server = uvicorn.Server(uvicorn.Config(site, access_log=False))
         task = asyncio.create_task(server.serve(sockets=[sock]))
@@ -195,6 +212,8 @@ async def exercise(dist: Path):
                 script = "check_wave_chat.cjs"
             if maya:
                 script = "check_maya_demo.cjs"
+            if mood_wizard:
+                script = "check_mood_wizard.cjs"
             runner = dist.parent / "scripts" / script
             process = await asyncio.create_subprocess_exec("node", str(runner), str(port))
             return await process.wait()

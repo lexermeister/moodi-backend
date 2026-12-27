@@ -331,6 +331,14 @@ def maya_actions():
         "mood_energy": items["mood"].model_copy(
             update={"settings": RecordMoodActionSettings(**mood)}
         ),
+        "mood_full": items["mood"].model_copy(
+            update={
+                "id": uuid4(),
+                "settings": RecordMoodActionSettings(
+                    **(mood | {"what_to_record": ["mood", "energy", "sleep_quality", "motivation"]})
+                ),
+            }
+        ),
         "request": items["todo"].model_copy(
             update={"title": "Write a work-request example", "settings": request}
         ),

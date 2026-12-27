@@ -1887,7 +1887,7 @@ class ActionService:
                 generation_id=generation_id or uuid4(),
                 started_at=now,
                 model=model,
-                prompt_version="v4" if entry.adaptive else "v2",
+                prompt_version="v5" if entry.adaptive else "v2",
                 opening=preparation.opening if preparation is not None else None,
                 sources=preparation.sources if preparation is not None else [],
                 generated_at=preparation.generated_at if preparation is not None else None,
