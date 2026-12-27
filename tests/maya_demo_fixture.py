@@ -17,6 +17,7 @@ from app.schemas.session_insights import (
     InsightBullet,
     InsightFact,
     InsightSection,
+    NextSession,
     PracticeCandidate,
     RecordMoodCandidate,
     SessionInsightsResult,
@@ -26,7 +27,12 @@ from app.schemas.session_insights import (
     TodoWordingResult,
 )
 from app.services import demo_week
-from app.services.demo_transcripts import BREATHING_DAYS, maya_todo_day
+from app.services.demo_transcripts import (
+    BREATHING_DAYS,
+    NEXT_SESSION_DAYS,
+    NEXT_SESSION_TIME,
+    maya_todo_day,
+)
 from app.services.session_insights import _default_mood_configuration
 from tests.test_agent import PlannerFixture, mock_check_in_models
 from tests.test_wave_agent import answer, mock_wave
@@ -49,6 +55,8 @@ AGREED = (
     "Email your manager to ask which deadline comes first, so you can focus on the right thing.",
 )
 NEXT_TIME = ("Your mood through the week, the tension ratings, and how it went with your manager.",)
+MEET_AGAIN = "We'll meet again on"
+AGREED_TO_MEET = "It does. At least this time we won't be starting from nothing."
 REMINDERS = {
     "so I can settle before I go to bed": "A little quiet before you turn in.",
     "so I can focus on the right thing": "One question could make the first step clearer.",
@@ -57,6 +65,10 @@ MOOD_CARD = "A minute for today, so the okay parts count too."
 NUMBERS = ("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten")
 MOOD_INTRODUCTION = "You wanted a record of the ordinary days as well as the hard ones."
 MOOD_LATER = "Picking up from your last check-in."
+
+
+def meeting_point(day: date) -> str:
+    return f"Meet {day:%A}, {day:%B} {day.day}, {day.year}, at 4 p.m."
 
 
 def session_summary(data: dict) -> SessionInsightsResult:
@@ -70,6 +82,7 @@ def session_summary(data: dict) -> SessionInsightsResult:
             for quote in quotes
         ]
 
+    meeting = day + timedelta(days=NEXT_SESSION_DAYS)
     breathing_days = [day + timedelta(days=days) for days in BREATHING_DAYS]
     common = {"state": "review_ready", "actor": "client"}
     facts = [
@@ -90,6 +103,12 @@ def session_summary(data: dict) -> SessionInsightsResult:
             kind="decision",
             text=NEXT_TIME[0],
             source_ids=said("Next time, let's look at your mood through the week"),
+        ),
+        InsightFact(
+            id="F4",
+            kind="decision",
+            text=meeting_point(meeting),
+            source_ids=said(MEET_AGAIN),
         ),
     ]
     candidates = [
@@ -182,11 +201,18 @@ def session_summary(data: dict) -> SessionInsightsResult:
                 key="next_time",
                 heading="For next time",
                 bullets=[
-                    InsightBullet(text=NEXT_TIME[0], fact_ids=["F3"], candidate_ids=[], module=None)
+                    InsightBullet(text=text, fact_ids=[fact], candidate_ids=[], module=None)
+                    for text, fact in ((NEXT_TIME[0], "F3"), (meeting_point(meeting), "F4"))
                 ],
             ),
         ],
         review_flags=[],
+        next_session=NextSession(
+            date=meeting,
+            time=NEXT_SESSION_TIME,
+            source_excerpt=MEET_AGAIN,
+            source_ids=said(MEET_AGAIN, AGREED_TO_MEET),
+        ),
     )
 
 
@@ -225,48 +251,151 @@ def brief(data: dict) -> GeneratedPreSessionBrief:
             "evidence_ids": ids["reviewed_recap"],
         }
     ]
-    done = [*ids.get("todo_outcome", []), *ids.get("practice", [])]
-    if done:
-        sections.append(
-            {
-                "key": "since_last_session",
-                "text": "You asked your manager which deadline comes first. Breathing before "
-                "bed eased your tension on most evenings, and one was cut short by a call.",
-                "bullets": [],
-                "evidence_ids": done,
-            }
-        )
-    if ids.get("check_in"):
-        # A real model may repeat what someone wrote, so this one does.
-        own = [
-            f"You wrote “{item['context']}”."
-            for item in data["evidence"]
-            if item["kind"] == "check_in"
-            and item.get("context")
-            and item["context"] not in inspect.getsource(demo_week)
+    evidence = data["evidence"]
+    insights = []
+
+    def linked(kind):
+        return [item for item in evidence if item["kind"] == kind and item.get("agreement_ids")]
+
+    def add_homework(records, text):
+        if records:
+            agreement = records[0]["agreement_ids"][0]
+            related = [item["id"] for item in records if agreement in item["agreement_ids"]][:5]
+            insights.append(
+                {
+                    "kind": "homework",
+                    "agreement_id": agreement,
+                    "evidence_ids": [agreement, *related],
+                    "text": text,
+                }
+            )
+
+    # The fictional provider follows the real action linkage and outcome fields. The manager
+    # result is only stated when the patient actually logged it in their demo week.
+    todo = linked("todo_outcome")
+    if todo:
+        latest = max(todo, key=lambda item: item["recorded_at"])
+        text = "You recorded the outcome of asking your manager which deadline comes first."
+        if latest.get("outcome") == "completed" and latest.get("notes") == demo_week.TODO_NOTE:
+            text = (
+                "You asked your manager which deadline comes first. "
+                "You reported that the report comes first and the slides can wait."
+            )
+        add_homework([latest], text)
+    practice = linked("practice")
+    if practice:
+        stopped = [item for item in practice if item.get("outcome") == "stopped_early"]
+        completed = [item for item in practice if item.get("outcome") == "completed"]
+        text = "You recorded how your planned breathing practice went."
+        eased = [
+            item
+            for item in completed
+            if item.get("tension_before") is not None
+            and item.get("tension_after") is not None
+            and item["tension_after"] < item["tension_before"]
         ]
-        varied = "Your days varied. You noticed more okay days than you would have guessed."
-        sections.append(
-            {
-                "key": "mood",
-                "text": " ".join([*own, varied]),
-                "bullets": [],
-                "evidence_ids": ids["check_in"],
-            }
-        )
-    points = [
-        ("You asked your manager your question. What was it like to ask?", "todo_outcome"),
-        ("One breathing practice stopped early. What was going on that evening?", "practice"),
-        ("What was different about the easier days?", "check_in"),
+        if eased and stopped and any("phone rang" in (item.get("notes") or "") for item in stopped):
+            text = (
+                "You recorded lower tension after completed breathing practices, "
+                "while a phone call interrupted one practice."
+            )
+        add_homework([*eased, *stopped] or practice, text)
+    check_ins = linked("check_in")
+    own = [
+        item
+        for item in check_ins
+        if item.get("context") and item["context"] not in inspect.getsource(demo_week)
     ]
+    if check_ins:
+        text = (
+            "You used the agreed evening check-ins to record how the day felt, "
+            "including easier and harder moments."
+        )
+        if own:
+            text = "You used the agreed mood check-in to reflect on your day."
+            if any("lunch outside helped" in (item.get("context") or "").lower() for item in own):
+                text += " You noted that having lunch outside helped."
+            elif any(
+                item.get("context") == "Rode my bike along the canal and called Aunt Iris"
+                for item in own
+            ):
+                text += " You went cycling along the canal and called a relative."
+        add_homework(own or check_ins, text)
+    # New, evidence-grounded observations rather than restating finished homework.
+    discussion = []
+    used = set()
+
+    def topic(records, text):
+        supporting = [item["id"] for item in records if item["id"] not in used]
+        if supporting:
+            used.update(supporting)
+            discussion.append({"text": text, "evidence_ids": supporting})
+
+    after_hours = [
+        item
+        for item in check_ins
+        if any(
+            word in (item.get("context") or "")
+            for word in ("laptop again after dinner", "late request")
+        )
+    ]
+    bedtime = [item for item in practice if "without my email" in (item.get("notes") or "")]
+    if after_hours and bedtime:
+        topic(
+            [after_hours[0], bedtime[0]],
+            "You recorded difficulty switching off from work on a harder day, but also "
+            "an evening when you went to bed without checking email. What helped you switch off?",
+        )
+    elif after_hours:
+        topic(
+            [after_hours[0]],
+            "You recorded difficulty switching off from work on a harder day. "
+            "What made it difficult to disengage from work that day?",
+        )
+    elif bedtime:
+        topic(
+            [bedtime[0]],
+            "You recorded an evening when you went to bed without checking email. "
+            "What helped you switch off that evening?",
+        )
+    skipped_lunch = [item for item in check_ins if "skipped lunch" in (item.get("context") or "")]
+    outside_lunch = [
+        item
+        for item in check_ins
+        if any(
+            word in (item.get("context") or "").lower()
+            for word in ("lunch outside helped", "ate lunch outside")
+        )
+    ]
+    coffee = [
+        item
+        for item in check_ins
+        if "met a friend for coffee" in (item.get("context") or "").lower()
+    ]
+    easier = [item for item in check_ins if "more okay days" in (item.get("context") or "")]
+    if skipped_lunch and outside_lunch:
+        topic(
+            [skipped_lunch[0], outside_lunch[0]],
+            "You felt flat on a day when you skipped lunch, and noted feeling better "
+            "after lunch outside on another day. Is taking a break easier on some workdays?",
+        )
+    elif coffee and easier:
+        topic(
+            [coffee[0], easier[0]],
+            "You were glad you met a friend for coffee despite almost cancelling, and "
+            "your notes showed more okay days than you expected. What made that visit possible?",
+        )
+    elif easier:
+        topic(
+            [easier[0]],
+            "Looking back at your notes, you noticed more okay days than you had expected. "
+            "It may be worth revisiting how you remember the harder and easier moments.",
+        )
     return GeneratedPreSessionBrief.model_validate(
         {
             "sections": sections,
-            "discussion": [
-                {"text": text, "evidence_ids": ids[kind][:3]}
-                for text, kind in points
-                if kind in ids
-            ],
+            "key_insights": insights,
+            "discussion": discussion,
         }
     )
 

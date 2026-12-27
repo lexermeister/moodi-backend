@@ -146,7 +146,8 @@ word things differently.
 | Left to the patient | Nothing | Nothing | Choose a time and a reminder |
 
 There is no fourth action. Maya mentions the gym and drops it, the lunch outside is a memory, and the
-two-minute exercise happens in the room. The next session's date is spoken but is not an action.
+two-minute exercise happens in the room. The next session is not an action either. The summary offers
+its day and time for Maya to confirm, and Journey then shows it. See [next session](next-session.md).
 
 **The breathing guide says Hold because Maya agreed to box breathing.** It shows Breathe in, Hold, Breathe
 out, Hold. For any practice whose approved step, technique or limits rule holds out, such as “no
@@ -320,6 +321,7 @@ MOODI_REVIEW_MAYA=1 MOODI_REVIEW_SCREENSHOTS=/tmp/maya uv run --locked python -m
 | `review` | The summary review on a phone: one way to the transcript, an approved check-in that can still be edited, and Back that returns to the review |
 | `late` | An action whose save finishes after the person is back on Home appears there by itself |
 | `samples` | Only Maya's sample is labelled “Full demo flow”, and it loads the same session as the top button |
+| `appointment` | The next session at the end of the summary, at 320 and 390 pixels: confirm, replace, change, dismiss, a missing time, a changed summary, an appointment changed in another tab at each step, and an older server. Journey shows the saved value, and nothing is saved without a tap |
 | `reminders` | Each reminder opens its own kind of action, and time can't move under an open one |
 | `phone`, `small` | The same at 390 and 320 pixels |
 | `hiding` | Hidden controls stay hidden after a reload, and starting over asks first |

@@ -21,6 +21,7 @@ from app.api import (
     health,
     journey_notes,
     mood_reminders,
+    next_session,
     practice_attempts,
     pre_session_insights,
     pre_session_shares,
@@ -47,6 +48,7 @@ from app.services.expo_push import ExpoPush
 from app.services.journey_notes import JourneyNoteService
 from app.services.mood_preparation import MoodPreparationService
 from app.services.mood_reminders import MoodReminderService
+from app.services.next_session_offers import NextSessionOffers
 from app.services.practice_attempts import PracticeAttemptService
 from app.services.pre_session_insights import PreSessionInsightsService
 from app.services.pre_session_shares import PreSessionShares
@@ -136,6 +138,7 @@ def configure_workspace_services(
         insights_service=state.session_insights_service,
         content_lock=content_lock,
     )
+    state.next_session_offers = NextSessionOffers(directory, state.session_insights_review_service)
     action_service = ActionService(
         directory=directory,
         insights_service=state.session_insights_service,
@@ -376,6 +379,7 @@ def create_app(
         transcriptions.router,
         session_insights.router,
         session_insights_review.router,
+        next_session.router,
         actions.router,
         mood_reminders.router,
         reminders.router,

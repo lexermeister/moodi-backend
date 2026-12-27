@@ -1,6 +1,7 @@
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from threading import Lock
+from types import EllipsisType
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
@@ -39,8 +40,12 @@ class SessionReminderService:
         )
 
     def save_appointment(
-        self, appointment: SessionAppointment | Schedule
+        self,
+        appointment: SessionAppointment | Schedule,
+        *,
+        expected: SessionAppointment | None | EllipsisType = ...,
     ) -> SessionReminderSettings:
+        """Save the appointment. With `expected`, only while that is still the one it replaces."""
         with self.lock:
             current = self.load()
             previous = current.appointment
@@ -54,6 +59,8 @@ class SessionReminderService:
                 )
             if appointment == previous:
                 return current
+            if expected is not ... and expected != previous:
+                raise ActionConflictError("The next session changed. Check it and try again.")
             updated = current.model_copy(
                 update={
                     "appointment": appointment,

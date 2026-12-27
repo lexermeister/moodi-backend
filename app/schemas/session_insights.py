@@ -318,6 +318,15 @@ class InsightReviewFlag(StrictModel):
     candidate_ids: list[str]
 
 
+class NextSession(StrictModel):
+    """The next appointment as agreed in the session. It is only a proposal for the client."""
+
+    date: CalendarDate
+    time: str | None = Field(pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")
+    source_excerpt: str
+    source_ids: list[str]
+
+
 class SessionInsightsResult(StrictModel):
     session_id: str
     source_version: str
@@ -331,6 +340,8 @@ class SessionInsightsResult(StrictModel):
     action_candidates: list[ActionCandidate]
     sections: list[InsightSection]
     review_flags: list[InsightReviewFlag]
+    # Summaries saved before prompt v0.15.0 do not have this.
+    next_session: NextSession | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class InsightDraftBullet(InsightBullet):
@@ -356,6 +367,7 @@ class SessionInsightsDraftResult(StrictModel):
     action_candidates: list[ActionCandidate]
     sections: list[InsightDraftSection]
     review_flags: list[InsightReviewFlag]
+    next_session: NextSession | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class SessionInsightsResponse(StrictModel):

@@ -26,6 +26,7 @@ from app.schemas.reminders import (
     ReminderPreferences,
     ReminderPreferenceUpdate,
     SessionAppointment,
+    SessionAppointmentUpdate,
     SessionReminderCard,
     SessionReminderSettings,
     SessionReminderUpdate,
@@ -323,10 +324,13 @@ def update_session_reminder_settings(
 
 @router.put("/reminders/session/appointment")
 def save_session_appointment(
-    payload: SessionAppointment, request: Request
+    payload: SessionAppointmentUpdate, request: Request
 ) -> SessionReminderSettings:
+    service = workspace_services(request).session_reminder_service
+    appointment = SessionAppointment(**payload.model_dump(exclude={"expected"}))
+    guard = {"expected": payload.expected} if "expected" in payload.model_fields_set else {}
     try:
-        return workspace_services(request).session_reminder_service.save_appointment(payload)
+        return service.save_appointment(appointment, **guard)
     except ActionError as error:
         _raise_action_error(error, event="session_reminder_failed")
 

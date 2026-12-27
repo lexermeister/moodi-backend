@@ -634,6 +634,8 @@ class OpenAIPreSessionGenerator(_OpenAIInsightsClient):
                 return {
                     key: id_to_alias.get(item, item)
                     if key in {"id", "evidence_id"} and isinstance(item, str)
+                    else [id_to_alias.get(identifier, identifier) for identifier in item]
+                    if key == "agreement_ids" and isinstance(item, list)
                     else compact(item)
                     for key, item in value.items()
                 }
@@ -653,7 +655,8 @@ class OpenAIPreSessionGenerator(_OpenAIInsightsClient):
                         "role": "system",
                         "content": prompt
                         + "\nEvidence identifiers are short labels (E1, E2, etc.). "
-                        "Copy them exactly into evidence_ids only; never put them in visible text.",
+                        "Copy them exactly into evidence_ids or agreement_id only; "
+                        "never put them in visible text.",
                     },
                     {"role": "user", "content": json.dumps(provider_input, ensure_ascii=False)},
                 ],
@@ -688,11 +691,16 @@ class OpenAIPreSessionGenerator(_OpenAIInsightsClient):
             request_id,
             round((monotonic() - started_at) * 1000),
         )
-        for part in [*result.sections, *result.discussion]:
+        for part in [*result.sections, *result.key_insights, *result.discussion]:
             part.evidence_ids = [
                 aliases.get(identifier, "invalid-provider-label:" + identifier)
                 for identifier in part.evidence_ids
             ]
+        for insight in result.key_insights:
+            if insight.agreement_id is not None:
+                insight.agreement_id = aliases.get(
+                    insight.agreement_id, "invalid-provider-label:" + insight.agreement_id
+                )
         return result
 
 

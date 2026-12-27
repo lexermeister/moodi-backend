@@ -43,13 +43,19 @@ class PreSessionRequest(StrictModel):
 class BriefSection(StrictModel):
     key: BriefSectionKey
     text: str = Field(min_length=1, max_length=650)
-    bullets: list[RecapBullet] = Field(default_factory=list, max_length=3)
+    bullets: list[RecapBullet] = Field(default_factory=list, max_length=4)
+    priority_count: int = Field(default=0, ge=0, le=4, exclude_if=lambda count: count == 0)
+
+    def retained_priority_points(self, points: list[str]) -> list[str]:
+        # The patient may remove or edit their generated safety statement. Never restore
+        # original words through the share metadata or classify an edited statement anew.
+        return [point for point in self.bullets[: self.priority_count] if point in points]
 
 
 class GeneratedBriefSection(StrictModel):
     key: BriefSectionKey
     text: str | None = Field(min_length=1, max_length=650)
-    bullets: list[RecapBullet] = Field(default_factory=list, max_length=3)
+    bullets: list[RecapBullet] = Field(default_factory=list, max_length=4)
     evidence_ids: list[str] = Field(min_length=1, max_length=24)
 
 
@@ -63,15 +69,29 @@ class DiscussionPoint(StrictModel):
     text: RecapBullet
 
 
+class KeyInsight(StrictModel):
+    # A homework point names the reviewed agreement it follows through. Safety concerns
+    # stand on the patient's report, not on an invented commitment.
+    kind: Literal["homework", "safety"]
+    agreement_id: str | None
+    evidence_ids: list[str] = Field(min_length=1, max_length=6)
+    text: RecapBullet
+
+
 class GeneratedPreSessionBrief(StrictModel):
     """What the model writes. Each point to discuss names its own records."""
 
     sections: list[WrittenBriefSection] = Field(max_length=3)
+    key_insights: list[KeyInsight] = Field(default_factory=list, max_length=4)
     discussion: list[DiscussionPoint] = Field(default_factory=list, max_length=3)
 
 
+class SavedBriefSection(GeneratedBriefSection):
+    priority_count: int = Field(default=0, ge=0, le=4, exclude_if=lambda count: count == 0)
+
+
 class SavedPreSessionBrief(StrictModel):
-    sections: list[GeneratedBriefSection] = Field(max_length=4)
+    sections: list[SavedBriefSection] = Field(max_length=4)
 
 
 class PreSessionBrief(StrictModel):

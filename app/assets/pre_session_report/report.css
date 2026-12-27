@@ -44,7 +44,14 @@ li::marker { color: var(--accent); }
 .action-list, .record-list { list-style: none; padding: 0; }
 .action-list > li + li, .record-list > li + li { margin-block-start: 0; }
 .action { display: grid; gap: .5rem; }
-.action + .action { border-block-start: 1px solid var(--line); margin-block-start: .75rem; padding-block-start: .75rem; }
+.action + .action { border-block-start: 1px solid var(--line); margin-block-start: .375rem; padding-block-start: .375rem; }
+.action-row { display: flex; flex: 1; align-items: center; justify-content: space-between; gap: .5rem; min-width: 0; min-height: 44px; }
+.action-heading { flex: 1; min-width: 0; color: #232129; }
+.action-heading h3 { font-size: .9375rem; }
+.action .pill { font-size: .75rem; padding-inline: .375rem; }
+.action summary { padding: .25rem 0; }
+.action summary .disclosure-mark { flex-shrink: 0; }
+.action .outcomes { max-width: 50%; justify-content: flex-end; }
 .outcomes { display: flex; gap: .25rem; flex-wrap: wrap; list-style: none; padding: 0; }
 .outcomes > li + li { margin-block-start: 0; }
 .record { display: grid; gap: .375rem; }
@@ -85,3 +92,5 @@ details[open] > summary .disclosure-mark::before { content: "−"; }
 .trace { stroke: var(--accent); stroke-width: 2; }
 .date-axis { grid-column: 2; display: flex; flex-wrap: wrap; justify-content: space-between; gap: .125rem .5rem; }
 .date-axis > :only-child { margin-inline: auto; }
+
+.priority { background: #fff3f5; }
