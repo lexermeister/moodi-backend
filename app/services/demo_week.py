@@ -1,12 +1,12 @@
 """What happens in Maya's simulated week. Everything here is fictional.
 
 The notes name nothing that might not have happened: a line about the breathing or the email is only
-used on a day when that approved action is simulated too.
+used when that approved action was simulated on that day or the evening before.
 """
 
 from collections.abc import Collection, Iterable
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 
 
 @dataclass(frozen=True)
@@ -31,14 +31,15 @@ _TODO_DAY = MoodDay(
 _LAST_DAY = MoodDay(
     6, "Looking back at my notes, there were more okay days than I would have guessed."
 )
+# The breathing comes after that evening's check-in, so it is only mentioned the day after.
 _BREATHING_WORKDAYS = (
-    MoodDay(5, "Breathing before my phone. The morning felt less rushed, the afternoon didn't."),
     MoodDay(
-        4, "The breathing helped for an hour. Then a late request, and I was back at the laptop."
+        5, "Tried the breathing last night. The morning felt less rushed, the afternoon didn't."
     ),
+    MoodDay(4, "Breathing before bed last night. Then a late request today, and I was back at it."),
 )
 _BREATHING_WEEKENDS = (
-    MoodDay(6, "Breathing, then a slow breakfast. I still thought about work, just less."),
+    MoodDay(6, "Breathing before bed last night. Today I still thought about work, just less."),
 )
 _WORKDAYS = (
     MoodDay(4, "Long day. I skipped lunch and felt flat by the evening."),
@@ -51,36 +52,9 @@ _WEEKENDS = (
 )
 PRACTICE_DAYS = (
     PracticeDay("completed", 1, 7, 4, "Strange for the first minute. Then my shoulders came down."),
-    PracticeDay("stopped_early", 0.6, 6, 6, "My phone rang, so I stopped. No real change today."),
-    PracticeDay("completed", 1, 6, 3, "Easier to start this time. I didn't rush breakfast."),
+    PracticeDay("stopped_early", 0.6, 6, 6, "My phone rang, so I stopped. No real change tonight."),
+    PracticeDay("completed", 1, 6, 3, "Easier to start this time. I went to bed without my email."),
 )
-
-
-# The presenter's one check-in, as docs/maya-demo.md tells them to type it. Wave keeps their words,
-# so the note is either the whole line or the part that explains the score.
-_PRESENTER_SCORE = 5
-_PRESENTER_NOTES = {
-    "lunch outside helped",
-    "about a five. lunch outside helped",
-    "please log my mood: five out of ten. lunch outside helped",
-}
-_SCRIPTED_DAYS = {
-    _TODO_DAY,
-    _LAST_DAY,
-    *_BREATHING_WORKDAYS,
-    *_BREATHING_WEEKENDS,
-    *_WORKDAYS,
-    *_WEEKENDS,
-}
-
-
-def is_scripted_mood(score: object, note: object) -> bool:
-    """Whether this whole check-in was written for the demo. Nothing else is close enough."""
-    if not isinstance(score, int) or not isinstance(note, str):
-        return False
-    if score == _PRESENTER_SCORE and note.removesuffix(".").lower() in _PRESENTER_NOTES:
-        return True
-    return MoodDay(score, note) in _SCRIPTED_DAYS
 
 
 def mood_days(
@@ -98,7 +72,7 @@ def mood_days(
             result[day] = _LAST_DAY
             continue
         weekend = day.weekday() >= 5
-        if day in breathing_days:
+        if day - timedelta(days=1) in breathing_days:
             pool = _BREATHING_WEEKENDS if weekend else _BREATHING_WORKDAYS
         else:
             pool = _WEEKENDS if weekend else _WORKDAYS

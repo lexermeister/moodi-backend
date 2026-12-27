@@ -147,18 +147,11 @@ class PreSessionInsightsService:
             return result
 
     def load(self, request: PreSessionRequest) -> PreSessionBrief | None:
-        found = self.load_with_evidence(request)
-        return found[0] if found else None
-
-    def load_with_evidence(
-        self, request: PreSessionRequest
-    ) -> tuple[PreSessionBrief, list[dict[str, object]]] | None:
-        """The saved brief, with every record the model was given to write it."""
         lock, path = self._cache_target(request.recording_id)
         with lock:
             interval = self._evidence(request, self.now())
             cached = self._read_cache(path, interval, self._fingerprint(interval))
-            return (self._public(interval, cached), interval.evidence) if cached else None
+            return self._public(interval, cached) if cached else None
 
     def save_review(self, request: PreSessionReviewRequest) -> PreSessionBrief:
         lock, path = self._cache_target(request.recording_id)

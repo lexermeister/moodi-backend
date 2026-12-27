@@ -15,6 +15,8 @@ type DemoCase = Literal["low-mood", "social-anxiety", "perfectionism", "mood-che
 
 # Maya's full week, the session the demo controls work with.
 MAYA_CASE: DemoCase = "low-mood"
+# The check-in and the breathing both start on the day of the session.
+BREATHING_DAYS = (0, 2, 4, 6)
 NEXT_SESSION_DAYS = 7
 NEXT_SESSION_TIME = "16:00"
 
@@ -40,12 +42,10 @@ def maya_todo_day(session_day: date) -> date:
 
 def maya_dates(session_day: date) -> dict[str, str]:
     """The days Maya and her therapist name, counted from the day the sample is loaded."""
-    breathing = [session_day + timedelta(days=days) for days in (2, 4, 6)]
+    breathing = [f"{session_day + timedelta(days=days):%A}" for days in BREATHING_DAYS]
     return {
         "session_day": _spoken(session_day),
-        "mood_start_day": _spoken(session_day + timedelta(days=1)),
-        "breathing_days": f"{breathing[0]:%A}, {breathing[1]:%A} and {breathing[2]:%A}",
-        "breathing_start_day": _spoken(breathing[0]),
+        "breathing_days": f"{', '.join(breathing[:-1])} and {breathing[-1]}",
         "todo_day": _spoken(maya_todo_day(session_day)),
         "next_session_day": _spoken(session_day + timedelta(days=NEXT_SESSION_DAYS)),
     }

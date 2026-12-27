@@ -30,13 +30,13 @@ Maya: I like that. I don't want to guess again.
 Therapist: When in the day would it fit?
 Maya: Nine in the evening. I've usually finished dinner by then and I'm on the sofa anyway.
 Therapist: Every evening, or only on the difficult ones?
-Maya: Every evening, weekends too. If I only do the bad ones, we'll be back where we started. I'll start tomorrow, {mood_start_day}.
-Therapist: So, from tomorrow, {mood_start_day}, every evening at nine, one number for the whole day and a short note if you want one. Would a reminder help?
+Maya: Every evening, weekends too. If I only do the bad ones, we'll be back where we started. I'll start today, {session_day}.
+Therapist: So, starting today, {session_day}, every evening at nine, one number for the whole day and a short note if you want one. Would a reminder help?
 Maya: Yes, please, at nine. I'll forget otherwise. And I'd like it to remind me why I'm doing it, not just that I haven't.
 Therapist: Good. You also said you couldn't get up from the chair that evening. What did you notice in your body?
-Maya: My shoulders were up by my ears. I actually get that in the mornings as well. I check my phone in bed, and I'm tense before I've had breakfast.
-Therapist: What are you hoping the phone will tell you?
-Maya: That nothing has gone wrong overnight. Sometimes it helps. Mostly I just start the day already rushing.
+Maya: My shoulders were up by my ears. It's like that most evenings. I check my email one last time in bed, and then I lie there tense.
+Therapist: What are you hoping the email will tell you?
+Maya: That nothing has gone wrong. Sometimes it helps. Mostly I just take the whole day to bed with me.
 Therapist: Would you like to try something here for a couple of minutes? Then you can decide whether it's any use to you.
 Maya: Okay. As long as I don't have to hold my breath. I get worried I'm doing it wrong.
 Therapist: No holding. Let your feet rest on the floor and breathe at your normal pace. If it's comfortable, let the breath out be slightly longer than the breath in. Where is your tension right now, from zero to ten?
@@ -45,16 +45,16 @@ Therapist: Take your time. You can stop whenever you like.
 Maya: Okay. My shoulders have come down a bit. I'd say five.
 Therapist: And your mind?
 Maya: Still going through my list. But it feels less like an emergency.
-Therapist: That's a good way to put it. Your mind doesn't have to go quiet for this to be useful. It gives you a small gap before the rushing starts.
+Therapist: That's a good way to put it. Your mind doesn't have to go quiet for this to be useful. It gives you a small gap between the day and going to bed.
 Maya: A gap would be nice. Usually there isn't one.
 Therapist: Is this something you'd want to try on your own during the week?
-Maya: Yes, in the mornings, before I look at my phone. Not every day, though. If I promise every day, I'll miss one and give up.
-Therapist: How many days feels realistic?
-Maya: Three. {breathing_days}. I'll start on {breathing_start_day}.
+Maya: Yes, before bed, once I've written down my mood. Not every day, though. If I promise every day, I'll miss one and give up.
+Therapist: How many evenings feels realistic?
+Maya: Four. {breathing_days}. I'll start that today as well, {session_day}.
 Therapist: What time, and for how long?
-Maya: Five minutes at eight in the morning, so I can settle before I open anything.
-Therapist: So that's five minutes of slow breathing with a longer breath out, at eight in the morning on {breathing_days}, starting on {breathing_start_day}. If it feels uncomfortable, just go back to your normal breathing.
-Maya: Yes. And remind me at eight, please, or the phone will win. I'd also like to write down the tension number before and after, like we just did.
+Maya: Five minutes at half past nine in the evening, so I can settle before I go to bed.
+Therapist: So that's five minutes of slow breathing with a longer breath out, at half past nine in the evening on {breathing_days}, starting today, {session_day}. If it feels uncomfortable, just go back to your normal breathing.
+Maya: Yes. And remind me at half past nine, please, or the email will win. I'd also like to write down the tension number before and after, like we just did.
 Therapist: That would be useful to look at together. It may drop, or it may not. Either one tells us something.
 Maya: Okay.
 Therapist: I want to go back to the work side for a moment. You said you worked on something nobody had asked for. Does that happen a lot?
@@ -75,7 +75,7 @@ Therapist: When would you like to have that done?
 Maya: By {todo_day}. I don't know when I'll get to it that day. I'll look at my calendar and pick a time later.
 Therapist: That's fine. The day is agreed and you can choose the time yourself. You're asking one question. You're not promising to change how you work.
 Maya: Good, because I'm not ready for that.
-Therapist: Let's check how this feels as a whole. There's the mood check-in every evening at nine, the breathing on three mornings, and one email to your manager. Is it too much?
+Therapist: Let's check how this feels as a whole. There's the mood check-in every evening at nine, the breathing on four evenings, and one email to your manager. Is it too much?
 Maya: No. It's three things and they're all short. I thought about adding the gym, but let's leave that out. I'd only use it to feel bad.
 Therapist: Then we'll leave it out. What do you most want to remember from today?
 Maya: That when I'm low I forget the better bits, so it's worth writing them down. And that asking a question isn't the same as failing.

@@ -16,7 +16,7 @@ from app.core.config import Settings
 from app.main import create_app
 from app.services import demo_clock
 from app.services.demo_transcripts import demo_transcript_text, maya_todo_day
-from app.services.demo_week import TODO_NOTE, is_scripted_mood, mood_days
+from app.services.demo_week import TODO_NOTE, mood_days
 from tests.maya_demo_fixture import (
     BREATHING,
     EMAIL,
@@ -183,14 +183,18 @@ def test_every_date_in_the_transcript_follows_the_day_it_is_loaded(offset):
     day = date(2026, 12, 20) + timedelta(days=offset)
     text = demo_transcript_text("low-mood", day)
     assert "{" not in text and "}" not in text
-    named = {day + timedelta(days=days) for days in (0, 1, 2, 4, 6, 7)} | {maya_todo_day(day)}
+    named = {day + timedelta(days=days) for days in (0, 2, 4, 6, 7)} | {maya_todo_day(day)}
     for word in text.replace(",", " ").replace(".", " ").split():
         if word.lower() in WEEKDAYS:
             assert word in {f"{item:%A}" for item in named}
     todo = maya_todo_day(day)
     assert todo.weekday() < 5 and timedelta(days=3) <= todo - day <= timedelta(days=5)
     assert f"By {todo:%A}, {todo:%B} {todo.day}." in text
-    assert f"I'll start tomorrow, {day + timedelta(days=1):%A}" in text
+    today = f"{day:%A}, {day:%B} {day.day}"
+    assert f"I'll start today, {today}." in text and f"starting today, {today}, every" in text
+    days = [f"{day + timedelta(days=item):%A}" for item in (0, 2, 4, 6)]
+    assert f"{days[0]}, {days[1]}, {days[2]} and {days[3]}. I'll start that today as well" in text
+    assert "tomorrow" not in text.casefold()
 
 
 def test_the_transcript_agrees_exactly_three_things_and_two_of_them_have_a_time():
@@ -235,7 +239,7 @@ def test_the_summary_prefills_two_schedules_and_leaves_one_time_open(site):
     mood, breathing, todo = maya.actions
     assert [item["type"] for item in maya.actions] == list(SETTINGS)
     assert mood["suggested_schedule"] == {
-        "date": "2027-01-05",
+        "date": "2027-01-04",
         "time_required": True,
         "time": "21:00",
         "time_zone": None,
@@ -244,11 +248,11 @@ def test_the_summary_prefills_two_schedules_and_leaves_one_time_open(site):
     }
     assert breathing["technique"] == TECHNIQUE and breathing["duration_minutes"] == 5
     assert breathing["suggested_schedule"] == {
-        "date": "2027-01-06",
+        "date": "2027-01-04",
         "time_required": True,
-        "time": "08:00",
+        "time": "21:30",
         "time_zone": None,
-        "days": ["wednesday", "friday", "sunday"],
+        "days": ["monday", "wednesday", "friday", "sunday"],
         "duration_days": None,
     }
     assert todo["title"] == TODO_TITLE
@@ -292,7 +296,7 @@ def test_the_next_reminder_is_the_real_one_and_opens_its_own_check_in(site):
     assert state["stage"] == "ready" and state["offset_seconds"] == 0
     upcoming = state["next_reminder"]
     assert upcoming["kind"] == "check_in" and upcoming["action_id"] == actions["record_mood"]["id"]
-    assert f"{local(upcoming['at']):%Y-%m-%d %H:%M}" == "2027-01-05 21:00"
+    assert f"{local(upcoming['at']):%Y-%m-%d %H:%M}" == "2027-01-04 21:00"
     assert read(site.first.get("/api/reminders"))["reminders"] == []
 
     moved = advance(site.first, state)
@@ -302,8 +306,8 @@ def test_the_next_reminder_is_the_real_one_and_opens_its_own_check_in(site):
     [item] = read(site.first.get("/api/reminders"))["reminders"]
     card = item["card"]
     assert item["kind"] == "check_in" and card["action_id"] == actions["record_mood"]["id"]
-    assert card["local_date"] == "2027-01-05" and card["text"] == MOOD_CARD.replace(
-        "today", "{{date:2027-01-05}}"
+    assert card["local_date"] == "2027-01-04" and card["text"] == MOOD_CARD.replace(
+        "today", "{{date:2027-01-04}}"
     )
     # The reminder came with the opening for the same day, which Wave continues.
     opened = read(site.first.post(f"/api/reminders/check_in/{card['action_id']}/{card['id']}/open"))
@@ -325,7 +329,7 @@ def test_each_press_reaches_the_next_agreed_action_with_its_own_reason(site):
     _, actions = started(site.first)
     breathing, email = actions["practise_relaxation_breathing"], actions["todo"]
     seen = []
-    for _ in range(4):
+    for _ in range(6):
         state = read(site.first.get(CYCLE))["next_reminder"]
         assert advance(site.first)["delivered"] is True
         seen.append((state["kind"], f"{local(state['at']):%a %H:%M}"))
@@ -340,9 +344,11 @@ def test_each_press_reaches_the_next_agreed_action_with_its_own_reason(site):
         assert state["action_id"] == expected
         assert card["context"] in REMINDERS.values()
     assert seen == [
+        ("check_in", "Mon 21:00"),
+        ("practice", "Mon 21:30"),
         ("check_in", "Tue 21:00"),
-        ("practice", "Wed 08:00"),
         ("check_in", "Wed 21:00"),
+        ("practice", "Wed 21:30"),
         ("todo", "Thu 14:30"),
     ]
 
@@ -369,17 +375,10 @@ def test_a_reminder_the_service_skips_is_reported_honestly(site):
 # The week
 
 
-def test_explicit_presenter_line_is_allowed_but_nothing_extra():
-    note = "Please log my mood: five out of ten. Lunch outside helped."
-    assert is_scripted_mood(5, note)
-    assert not is_scripted_mood(4, note)
-    assert not is_scripted_mood(5, note + " My own private detail.")
-
-
-def log_today(client, actions, score=5, note="Lunch outside helped", **extra):
+def log_today(client, actions, score=5, note="Lunch outside helped", zone=ZONE, **extra):
     """The one check-in that the presenter really makes."""
     base = f"/api/actions/{actions['record_mood']['id']}/entries"
-    entry = read(client.post(f"{base}/today", json={"time_zone": ZONE, "adaptive": True}))
+    entry = read(client.post(f"{base}/today", json={"time_zone": zone, "adaptive": True}))
     scale = actions["record_mood"]["settings"]["configuration"]["scale"]["id"]
     values = entry["values"] | {
         "mood_value": score,
@@ -421,11 +420,11 @@ def test_the_week_fills_only_what_is_open_and_repeating_it_adds_nothing(site):
     saved = records(site.first, actions)
 
     mood = {entry["values"]["relevant_date"]: entry for entry in saved["mood"]}
-    days = [f"2027-01-{day:02}" for day in range(5, 11)]
+    days = [f"2027-01-{day:02}" for day in range(4, 11)]
     assert sorted(mood) == days
-    assert mood["2027-01-05"] == own
-    assert mood["2027-01-05"]["values"]["mood_value"] == 5
-    assert mood["2027-01-05"]["values"]["context"] == "Lunch outside helped"
+    assert mood["2027-01-04"] == own
+    assert mood["2027-01-04"]["values"]["mood_value"] == 5
+    assert mood["2027-01-04"]["values"]["context"] == "Lunch outside helped"
     assert all(entry["status"] == "confirmed" for entry in mood.values())
     for day in days[1:]:
         # Each evening is saved at its own agreed time, not at the moment of the click.
@@ -480,7 +479,7 @@ def test_the_week_works_without_a_check_in_first_and_keeps_an_unfinished_one(sit
     )
     read(site.first.post(f"{CYCLE}/simulate"))
     entries = read(site.first.get(base))["entries"]
-    assert draft in entries and len(entries) == 6
+    assert draft in entries and len(entries) == 7
 
     with visitor(site.app) as second:
         _, actions = started(second)
@@ -510,28 +509,114 @@ def test_only_approved_actions_are_simulated_and_no_note_mentions_the_others(sit
     assert len(entries) == 6 and "breath" not in notes and "deadline" not in notes
 
 
+def week_counts(client, actions):
+    saved = records(client, actions)
+    return len(saved["mood"]), len(saved["practice"]), len(saved["todo"])
+
+
 @pytest.mark.parametrize("offset", range(7))
 @pytest.mark.parametrize("zone", ["Asia/Dubai", "America/Los_Angeles", "Europe/Belgrade"])
 def test_the_week_is_complete_whichever_day_it_starts(site, offset, zone):
-    # Late in the evening and across midnight, the first reminder must still be ahead.
-    freeze(site.monkeypatch, START + timedelta(days=offset, hours=13, minutes=offset * 9))
+    noon = datetime(2027, 1, 4, 12, tzinfo=ZoneInfo(zone)) + timedelta(days=offset)
+    freeze(site.monkeypatch, noon)
     maya, actions = started(site.first, zone)
     state = read(site.first.get(CYCLE))
     assert state["next_reminder"]["kind"] == "check_in"
-    first = local(state["next_reminder"]["at"], zone)
-    assert (first.date() - maya.day, first.hour) == (timedelta(days=1), 21)
+    assert f"{local(state['next_reminder']['at'], zone):%Y-%m-%d %H:%M}" == f"{maya.day} 21:00"
     assert advance(site.first, state)["delivered"] is True
     read(site.first.post(f"{CYCLE}/simulate"))
-    saved = records(site.first, actions)
-    assert (len(saved["mood"]), len(saved["practice"]), len(saved["todo"])) == (6, 3, 1)
-    assert saved["todo"][0]["relevant_date"] == maya_todo_day(maya.day).isoformat()
+    assert week_counts(site.first, actions) == (6, 3, 1)
+    [sent] = records(site.first, actions)["todo"]
+    assert sent["relevant_date"] == maya_todo_day(maya.day).isoformat()
 
 
-def test_the_same_plan_gives_the_same_week():
-    days = [date(2027, 1, 5) + timedelta(days=item) for item in range(6)]
-    first = mood_days(days, {days[1]}, days[2])
-    assert first == mood_days(reversed(days), {days[1]}, days[2])
+@pytest.mark.parametrize("zone", ["Asia/Dubai", "America/New_York", "Pacific/Auckland"])
+@pytest.mark.parametrize(
+    ("clock", "coming"),
+    [
+        ("00:05", [("check_in", 0, "21:00"), ("practice", 0, "21:30")]),
+        ("07:30", [("check_in", 0, "21:00"), ("practice", 0, "21:30")]),
+        ("20:59", [("check_in", 0, "21:00"), ("practice", 0, "21:30")]),
+        # Nine has just passed, so its reminder is still being sent.
+        ("21:05", [("check_in", 0, "21:00"), ("practice", 0, "21:30")]),
+        # Too late for tonight's check-in reminder, and the breathing is still ahead.
+        ("21:20", [("practice", 0, "21:30"), ("check_in", 1, "21:00")]),
+        ("22:30", [("check_in", 1, "21:00"), ("check_in", 2, "21:00")]),
+        ("23:58", [("check_in", 1, "21:00"), ("check_in", 2, "21:00")]),
+    ],
+)
+def test_the_demo_works_at_any_hour(site, zone, clock, coming):
+    hour, minute = map(int, clock.split(":"))
+    begins = datetime(2027, 1, 4, hour, minute, tzinfo=ZoneInfo(zone))
+    freeze(site.monkeypatch, begins)
+    maya, actions = started(site.first, zone)
+    assert maya.day == date(2027, 1, 4)
+    last = begins
+    for kind, days, at in coming:
+        state = read(site.first.get(CYCLE))
+        assert state["next_reminder"]["kind"] == kind
+        expected = f"{maya.day + timedelta(days=days)} {at}"
+        assert f"{local(state['next_reminder']['at'], zone):%Y-%m-%d %H:%M}" == expected
+        moved = advance(site.first, state)
+        assert moved["delivered"] is True, "It came from the real scheduler"
+        now = services_of(site, maya_workspace(site)).demo_clock.now()
+        assert now >= last, "Demo time never moves back"
+        last = now
+
+    done = read(site.first.post(f"{CYCLE}/simulate"))
+    assert week_counts(site.first, actions) == (6, 3, 1)
+    assert len(done["simulated_ids"]) == 10
+    ends = begins + timedelta(seconds=done["offset_seconds"])
+    assert f"{ends:%Y-%m-%d %H:%M}" == "2027-01-11 09:00"
+
+
+@pytest.mark.parametrize("clock", ["07:30", "22:30", "23:50"])
+def test_todays_check_in_can_be_logged_before_any_reminder(site, clock):
+    hour, minute = map(int, clock.split(":"))
+    begins = datetime(2027, 1, 4, hour, minute, tzinfo=ZoneInfo(ZONE))
+    freeze(site.monkeypatch, begins)
+    maya, actions = started(site.first)
+    own = log_today(site.first, actions)
+    assert own["values"]["relevant_date"] == "2027-01-04"
+    done = read(site.first.post(f"{CYCLE}/simulate"))
+    assert week_counts(site.first, actions) == (7, 3, 1)
+    assert own["id"] not in done["simulated_ids"] and len(done["simulated_ids"]) == 10
+    body = request_for(maya, session_started_at=begins.isoformat())
+    report = read(site.first.post("/api/pre-session-insights", json=body))
+    rows = {row["kind"]: len(row["records"]) for row in report["facts"]["actions"]}
+    assert rows == {"record_mood": 7, "practise_relaxation_breathing": 3, "todo": 1}
+
+
+def test_a_plan_confirmed_after_midnight_still_has_a_full_week(site):
+    freeze(site.monkeypatch, datetime(2027, 1, 4, 23, 57, tzinfo=ZoneInfo(ZONE)))
+    open_workspace(site.first)
+    maya = load_maya(site.first)
+    freeze(site.monkeypatch, datetime(2027, 1, 5, 0, 4, tzinfo=ZoneInfo(ZONE)))
+    # The app starts a repeat on its next agreed day once the first one has passed.
+    mood, breathing, _ = maya.actions
+    mood["suggested_schedule"]["date"] = "2027-01-05"
+    breathing["suggested_schedule"]["date"] = "2027-01-06"
+    actions = approve(site.first, maya)
+    upcoming = read(site.first.get(CYCLE))["next_reminder"]
+    assert (upcoming["kind"], f"{local(upcoming['at']):%a %H:%M}") == ("check_in", "Tue 21:00")
+    assert advance(site.first)["delivered"] is True
+    own = log_today(site.first, actions)
+    done = read(site.first.post(f"{CYCLE}/simulate"))
+    assert week_counts(site.first, actions) == (6, 3, 1)
+    assert own["id"] not in done["simulated_ids"] and len(done["simulated_ids"]) == 9
+
+
+@pytest.mark.parametrize("offset", range(7))
+def test_the_same_plan_gives_the_same_week(offset):
+    session = date(2027, 1, 4) + timedelta(days=offset)
+    days = [session + timedelta(days=item) for item in range(1, 7)]
+    breathing = {days[1], days[3], days[5]}
+    first = mood_days(days, breathing, maya_todo_day(session))
+    assert first == mood_days(reversed(days), breathing, maya_todo_day(session))
     assert len({item.note for item in first.values()}) == 6
+    # The breathing is after that evening's check-in, so only the next day can look back on it.
+    named = {day for day, item in first.items() if "breathing" in item.note.casefold()}
+    assert named and all(day - timedelta(days=1) in breathing for day in named)
 
 
 # Who can use the controls
@@ -694,7 +779,7 @@ def test_the_report_counts_the_real_records(site):
     assert (report["period_start"], report["period_end"]) == ("2027-01-04", "2027-01-11")
     facts = report["facts"]
     rows = {row["kind"]: row for row in facts["actions"]}
-    assert len(rows["record_mood"]["records"]) == 6
+    assert len(rows["record_mood"]["records"]) == 7
     assert [record["outcome"] for record in rows["practise_relaxation_breathing"]["records"]] == [
         "completed",
         "stopped_early",
@@ -739,12 +824,10 @@ def test_the_therapist_opens_the_same_report_and_can_change_nothing(site):
     assert 0 < made["expires_at"] - time() <= 86400
     shared = read(open_report(site, made["url"]))
     assert shared["simulated"] is True
-    assert shared["facts"] == report["facts"]
+    assert shared["facts"] == report["facts"] | {"time_zone": "UTC"}
     assert [section["points"] for section in shared["sections"]] == [
         section["bullets"] or [section["text"]] for section in report["sections"]
     ]
-    # The link shows ratings and generated wording, and never the check-in's own words.
-    assert "Lunch outside helped" not in str(shared)
     reader = visitor(site.app)
     token = made["url"].partition("#")[2]
     for method in ("PUT", "PATCH", "DELETE"):
@@ -776,46 +859,10 @@ def test_a_report_link_ends_with_time_or_the_workspace(site, tmp_path):
     assert open_report(site, made["url"]).status_code == 404
 
 
-def test_only_a_current_report_without_typed_words_is_shared(site):
-    link = f"{CYCLE}/report-link"
-    maya, _, report = finished(site, site.first)
-    stale = link_request(maya, report, brief_id="0" * 64)
-    assert site.first.post(link, json=stale).status_code == 409
-    typed = "Something the visitor typed about themself."
-    edited = read(
-        site.first.put(
-            "/api/pre-session-insights",
-            json=link_request(maya, report) | {"reviewed_sections": {"mood": [typed]}},
-        )
-    )
-    refused = site.first.post(link, json=link_request(maya, edited))
-    assert refused.status_code == 409 and typed not in refused.text
-    kept = read(
-        site.first.put(
-            "/api/pre-session-insights",
-            json=link_request(maya, edited)
-            | {"reviewed_sections": {"mood": ["Your days varied."], "carry_forward": []}},
-        )
-    )
-    made = read(site.first.post(link, json=link_request(maya, kept)), 201)
-    points = {
-        item["key"]: item["points"] for item in read(open_report(site, made["url"]))["sections"]
-    }
-    assert points["mood"] == ["Your days varied."]
-
-
-def test_a_report_is_not_shared_before_the_week_or_with_a_typed_action(site):
-    link = f"{CYCLE}/report-link"
+def test_a_report_is_not_shared_before_the_week(site):
     maya, _ = started(site.first)
+    link = f"{CYCLE}/report-link"
     report = read(site.first.post("/api/pre-session-insights", json=request_for(maya)))
-    assert site.first.post(link, json=link_request(maya, report)).status_code == 404
-
-    with visitor(site.app) as second:
-        open_workspace(second)
-        maya = load_maya(second)
-        maya.actions[2]["exact_task"] = "Call my own manager about something private"
-        approve(second, maya)
-        read(second.post(f"{CYCLE}/simulate"))
-        report = read(second.post("/api/pre-session-insights", json=request_for(maya)))
-        refused = second.post(link, json=link_request(maya, report))
-        assert refused.status_code == 409 and "private" not in refused.text
+    body = link_request(maya, report)
+    assert read(site.first.get(link, params=body)) == {"shareable": False, "link": None}
+    assert site.first.post(link, json=body).status_code == 404

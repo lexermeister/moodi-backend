@@ -19,7 +19,6 @@ from app.schemas.demo_cycle import (
 from app.services.actions import ActionError
 from app.services.demo_cycle import DemoCycle, DemoCycleBlocked
 from app.services.practice_attempts import PracticeAttemptError
-from app.services.pre_session_shares import UnverifiedSampleText
 
 router = APIRouter(prefix="/demo/cycle", tags=["demo"], include_in_schema=False)
 report_router = APIRouter(prefix="/demo/cycle/report-link", include_in_schema=False)
@@ -61,25 +60,18 @@ def simulate_week(request: Request) -> DemoCycleState:
 def report_link(
     payload: Annotated[ReportLinkRequest, Query()], request: Request
 ) -> ReportLinkState:
-    links = request.app.state.demo_report_links
     with report_errors():
-        shareable = links.shareable(workspace_services(request), payload)
-    return ReportLinkState(shareable=shareable, link=links.status(request.state.workspace_id))
+        return request.app.state.demo_report_links.state(
+            workspace_services(request), request.state.workspace_id, payload
+        )
 
 
 @report_router.post("", status_code=201)
 def create_report_link(payload: ReportLinkRequest, request: Request) -> ReportLink:
     with report_errors():
-        try:
-            link, token = request.app.state.demo_report_links.create(
-                workspace_services(request), request.state.workspace_id, payload
-            )
-        except UnverifiedSampleText as error:
-            raise HTTPException(
-                409,
-                "This report uses something you entered or changed, so it stays in Moodi. "
-                "You can share the fictional sample instead.",
-            ) from error
+        link, token = request.app.state.demo_report_links.create(
+            workspace_services(request), request.state.workspace_id, payload
+        )
     origin = str(request.app.state.settings.workspace_origin).rstrip("/")
     return ReportLink(**link.model_dump(), url=f"{origin}/pre-session-report#{token}")
 
