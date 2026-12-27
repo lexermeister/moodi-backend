@@ -2,7 +2,10 @@
 
 from app.services.mood_preparation import SUPPORT_MESSAGES as GUIDED_SUPPORT
 
-ACK = "I’m really glad you told me. You don’t have to face this alone."
+ACK = (
+    "I’m really sorry things feel this painful right now. Your safety matters, "
+    "and you don’t have to face this alone."
+)
 SUPPORT_MESSAGES = {
     "self_harm": ACK + " Please reach out to someone you trust for support. "
     "If you might hurt yourself, call emergency services now. If you’re in the UAE, "

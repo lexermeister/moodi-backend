@@ -681,6 +681,7 @@ def test_direct_immediate_crisis_has_help_now_without_waiting_for_planner(planne
         assert "call emergency services now" in result["message"]
         assert "If you’re in the UAE, call 998" in result["message"]
         assert "elsewhere, call your local emergency number" in result["message"]
+        assert "glad" not in result["support"]["acknowledgment"].casefold()
         assert not result["failed"] and not result["changed"]
         assert all(result[key] is None for key in ("offer", "draft", "receipt", "destination"))
     assert first["support"]["acknowledgment"] != second["support"]["acknowledgment"]
@@ -774,7 +775,7 @@ def test_new_direct_disclosure_after_ordinary_message_does_not_claim_repetition(
     assert "support" not in ordinary
     new = chat.say("I want to kill myself")
     assert new["support"]["acknowledgment"] == first["support"]["acknowledgment"]
-    assert "still here" not in new["message"]
+    assert "still there" not in new["message"]
 
 
 def test_indirect_crisis_support_survives_model_outage(planner):

@@ -5,10 +5,15 @@ import re
 from app.schemas.wave import WaveCrisisAcknowledgment, WaveCrisisKind, WaveCrisisSupport, WaveReply
 
 ACKNOWLEDGMENTS: dict[WaveCrisisAcknowledgment, str] = {
-    "heard": "I’m really glad you told me. You don’t have to face this alone.",
-    "pain": "I’m sorry things feel this painful right now. I’m glad you reached out.",
+    "heard": (
+        "I’m really sorry things feel this painful right now. Your safety matters, "
+        "and you don’t have to face this alone."
+    ),
+    "pain": "It sounds like you’re in a lot of pain. You deserve support right now.",
     "hard": "That sounds really hard to carry. You deserve support right now.",
-    "still_here": "I hear that these feelings are still here. I’m glad you’re telling me.",
+    "still_here": (
+        "I hear that these feelings are still there. I’m sorry you’re going through this."
+    ),
 }
 
 # A deliberately narrow first-person, present-tense safety shortcut. Indirect, historical,
