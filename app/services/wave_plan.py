@@ -41,7 +41,9 @@ class PlanItem:
     time: str | None
     # What was logged for today, such as “completed”.
     logged: str | None = None
+    # Finished for good. A to-do that repeats only closes the days in `finished`.
     done: bool = False
+    finished: frozenset[date] = frozenset()
     session_day: date | None = None
 
     @property
@@ -59,8 +61,7 @@ class PlanItem:
         return self.dates is not None and self.dates.includes(day)
 
     def next(self, after: date) -> date | None:
-        dates = self.dates
-        return next(dates.dates_from(after + timedelta(days=1)), None) if dates else None
+        return next_day(self.dates, after + timedelta(days=1), self.finished)
 
     @property
     def open_today(self) -> bool:
@@ -116,6 +117,19 @@ def planned_dates(action: Action, zone: ZoneInfo) -> ReminderSchedule | None:
     return None
 
 
+def finished_days(action: Action) -> frozenset[date]:
+    """The days of a repeating to-do that are done. Its other days stay planned, as on Home."""
+    if not isinstance(action, TodoAction) or not (action.schedule and action.schedule.repeat):
+        return frozenset()
+    return frozenset(entry.local_date for entry in action.occurrence_completions)
+
+
+def next_day(dates: ReminderSchedule | None, start: date, finished: frozenset[date]) -> date | None:
+    """The first planned day from `start` that is not done yet."""
+    days = dates.dates_from(start) if dates else ()
+    return next((day for day in days if day not in finished), None)
+
+
 def plan_time(action: Action) -> str | None:
     if action.schedule:
         return action.schedule.time
@@ -163,8 +177,10 @@ def plan_items(
     ):
         place = plan_zone(action, zone)
         today = now.astimezone(place).date()
-        logged = None
-        if not isinstance(action, TodoAction):
+        finished = finished_days(action)
+        if isinstance(action, TodoAction):
+            logged = "completed" if today in finished else None
+        else:
             logged = next(
                 (
                     entry.get("outcome") or "completed"
@@ -181,7 +197,8 @@ def plan_items(
                 dates=planned_dates(action, place),
                 time=plan_time(action),
                 logged=logged,
-                done=bool(read.get("completed")),
+                done=isinstance(action, TodoAction) and action.completed_at is not None,
+                finished=finished,
                 session_day=session_day,
             )
         )
@@ -211,7 +228,16 @@ def day_answer(items: Sequence[PlanItem], day: date | None = None) -> str:
     if not items:
         return "Nothing in your plan is active right now."
     if day is not None:
-        planned = in_order([item for item in items if item.on(day) and not item.done])
+        # Tomorrow's can be finished already, after an early reminder. A past day was still planned.
+        planned = in_order(
+            [
+                item
+                for item in items
+                if item.on(day)
+                and not item.done
+                and not (day >= item.today and day in item.finished)
+            ]
+        )
         text = day_text(day, items[0].today)
         if planned:
             return _have(planned, text, past=day < items[0].today)

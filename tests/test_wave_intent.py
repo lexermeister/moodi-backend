@@ -13,6 +13,7 @@ from uuid import UUID
 import pytest
 
 from app.schemas.action_schedule import ActionSchedule
+from app.schemas.actions import TodoOccurrenceCompletion
 from app.schemas.session_insights import WEEKDAYS
 from app.schemas.wave import WaveDecision
 from app.services.wave_agent import RECALLED
@@ -324,6 +325,156 @@ def test_a_side_question_leaves_the_draft_as_it_was(records):
     assert reply["message"].startswith("Your breathing practice is set for today at 9:30 PM")
     assert reply["draft"] == draft
     assert [item["id"] for item in reply["offer"]["choices"]] == ["save", "edit", "discard"]
+
+
+# --- A to-do that repeats -------------------------------------------------------------------------
+
+PLANTS = "Water the plants"
+EVERY_DAY = {"days": list(WEEKDAYS)}
+
+
+def chore(first=TODAY - timedelta(days=14), completions=(), **schedule):
+    """A to-do on the saved schedule given here, already finished on `completions`."""
+    item = planned(fictional_actions()["todo"], first, title=PLANTS)
+    schedule = {"time": "08:30", **schedule}
+    done = [
+        TodoOccurrenceCompletion(local_date=day, completed_at=datetime.now(UTC))
+        for day in completions
+    ]
+    return item.model_copy(
+        update={
+            "schedule": ActionSchedule(date=first, time_zone=ZONE, **schedule),
+            "occurrence_completions": done,
+        }
+    )
+
+
+def finish(records, item, day=None):
+    """Finish it the way Home does: one day of a repeating to-do, or a one-off for good."""
+    path = f"/api/actions/{item.id}/completion" + (f"/{day}" if day else "")
+    saved = records.client.put(path)
+    assert saved.status_code == 200, saved.text
+
+
+def day_and_when(records, **wanted):
+    """What Wave says about a day, and about when this to-do is."""
+    day, _, _ = asked(records, "What’s on?", READ, show(**wanted))
+    when, _, _ = asked(records, "When do I do that?", READ, on("To-do", show(about="when")))
+    return day, when["message"]
+
+
+@pytest.mark.parametrize(
+    ("schedule", "days_until_next"),
+    [
+        (EVERY_DAY, 1),
+        # Saved before days could be chosen, so only the cadence is there.
+        ({"repeat": "daily"}, 1),
+        ({"repeat": "weekly"}, 7),
+        ({"every_days": 2}, 2),
+    ],
+    ids=["chosen days", "older daily", "older weekly", "every other day"],
+)
+def test_finishing_today_closes_only_today(records, schedule, days_until_next):
+    [item] = records.plan(chore(**schedule))
+    before, when = day_and_when(records)
+    assert before["message"].startswith(f"You have one thing for today: “{PLANTS}” at 8:30 AM.")
+    assert buttons(before) == [("Open to-do", "todo")]
+    assert when.startswith(f"“{PLANTS}” is set for today at 8:30 AM. It repeats ")
+
+    finish(records, item, TODAY)
+    today, when = day_and_when(records)
+    assert today["message"] == (f"Nothing else is set for today. You’ve already logged “{PLANTS}”.")
+    assert buttons(today) == []
+    following = TODAY + timedelta(days=days_until_next)
+    text = "tomorrow" if days_until_next == 1 else day_name(following)
+    assert when == f"You’ve already logged “{PLANTS}” today. Next is {text} at 8:30 AM."
+
+    there, _ = day_and_when(records, todo_date=following)
+    assert there["message"] == f"You have one thing for {text}: “{PLANTS}” at 8:30 AM."
+    if days_until_next > 1:
+        tomorrow, _ = day_and_when(records, day_offset=1)
+        assert tomorrow["message"] == "Nothing in your plan is set for tomorrow."
+
+
+def test_a_repeating_to_do_without_a_time_keeps_its_next_day(records):
+    [item] = records.plan(chore(time=None, **EVERY_DAY))
+    finish(records, item, TODAY)
+    tomorrow, when = day_and_when(records, day_offset=1)
+    assert tomorrow["message"] == f"You have one thing for tomorrow: “{PLANTS}”."
+    assert when == f"You’ve already logged “{PLANTS}” today. Next is tomorrow."
+
+
+def test_the_last_day_of_a_repeating_to_do_has_no_next(records):
+    [item] = records.plan(chore(end_date=TODAY, **EVERY_DAY))
+    finish(records, item, TODAY)
+    tomorrow, when = day_and_when(records, day_offset=1)
+    assert tomorrow["message"] == "Nothing in your plan is set for tomorrow."
+    assert when == f"You’ve already logged “{PLANTS}” today."
+
+
+def test_a_day_that_was_finished_was_still_planned(records):
+    records.plan(chore(completions=[TODAY - timedelta(days=1), TODAY], **EVERY_DAY))
+    yesterday, _ = day_and_when(records, day_offset=-1)
+    assert yesterday["message"] == f"You had one thing for yesterday: “{PLANTS}” at 8:30 AM."
+
+
+def test_an_occurrence_finished_early_is_not_the_next_one(records):
+    """An alert the evening before lets someone finish tomorrow's already."""
+    early = TODAY + timedelta(days=1)
+    [item] = records.plan(chore(completions=[early], **EVERY_DAY))
+    today, _ = day_and_when(records)
+    assert today["message"].startswith(f"You have one thing for today: “{PLANTS}”")
+    tomorrow, _ = day_and_when(records, day_offset=1)
+    assert tomorrow["message"] == "Nothing in your plan is set for tomorrow."
+
+    finish(records, item, TODAY)
+    reply, calls, _ = asked(records, "When next?", READ, on("To-do", show(about="when")))
+    after = TODAY + timedelta(days=2)
+    assert reply["message"].endswith(f"Next is {day_name(after)} at 8:30 AM.")
+    # The planner is told the same day.
+    [facts] = calls[1]["observations"]["actions"]
+    assert facts["next_date"] == after.isoformat()
+
+
+def test_part_of_today_leaves_it_open_as_on_home(records):
+    [item] = records.plan(chore(**EVERY_DAY))
+    saved = records.client.put(
+        f"/api/actions/{item.id}/outcome",
+        json={
+            "outcome": "partly_completed",
+            "relevant_date": TODAY.isoformat(),
+            "occurrence_date": TODAY.isoformat(),
+            "time_zone": ZONE,
+            "expected_revision": item.revision,
+        },
+    )
+    assert saved.status_code == 200, saved.text
+    today, when = day_and_when(records)
+    assert today["message"].startswith(f"You have one thing for today: “{PLANTS}”")
+    assert when.startswith(f"“{PLANTS}” is set for today")
+
+
+@pytest.mark.parametrize("time", [None, "08:30"], ids=["date only", "exact time"])
+def test_a_one_off_to_do_is_done_for_good(records, time):
+    tomorrow = TODAY + timedelta(days=1)
+    [item] = records.plan(chore(tomorrow, time=time))
+    there, when = day_and_when(records, day_offset=1)
+    at = " at 8:30 AM" if time else ""
+    assert there["message"] == f"You have one thing for tomorrow: “{PLANTS}”{at}."
+    is_on = "is set for tomorrow" if time else "is due by tomorrow"
+    assert when == f"“{PLANTS}” {is_on}{at}."
+
+    finish(records, item)
+    there, when = day_and_when(records, day_offset=1)
+    assert there["message"] == "Nothing in your plan is set for tomorrow."
+    assert when == f"“{PLANTS}” is done."
+
+
+def test_days_finished_while_it_repeated_do_not_close_a_one_off(records):
+    records.plan(chore(TODAY, completions=[TODAY]))
+    today, when = day_and_when(records)
+    assert today["message"].startswith(f"You have one thing for today: “{PLANTS}”")
+    assert when == f"“{PLANTS}” is set for today at 8:30 AM."
 
 
 # --- The two questions both live models got wrong -------------------------------------------------

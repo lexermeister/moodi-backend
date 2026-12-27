@@ -94,6 +94,8 @@ Support for self-harm comes before every row.
   allow a word that could mean something else. "I can't say I want to live" is not a refusal to give a
   number. The instructions list the same sentences, and a test keeps the two together.
 - `wave_plan.py` writes every answer about the plan. It uses the same schedule rules as Home.
+  Finishing one day of a repeating to-do closes that day only, and its next one stays planned. A one-off to-do
+  is done for good.
 - `WaveAgent.unless_they_asked` and `WaveAgent.from_the_plan` hold an operation to what the person wants.
 - `WaveAgent.converse` chooses every reply in plain conversation. `wave_response.py` has the wording.
 - `WaveAgent.only_telling` and `WaveAgent.told_again` check the planner's choice in those two cases. They

@@ -78,7 +78,9 @@ from app.services.wave_plan import (
     PlanItem,
     day_answer,
     day_text,
+    finished_days,
     how_answer,
+    next_day,
     open_offer,
     plan_items,
     plan_time,
@@ -1788,7 +1790,7 @@ class WaveAgent:
             if time := plan_time(action):
                 item["time"] = time
             if planned := planned_dates(action, plan_zone(action, self.zone)):
-                following = next(planned.dates_from(self.today), None)
+                following = next_day(planned, self.today, finished_days(action))
                 item["next_date"] = following and following.isoformat()
             if isinstance(action, TodoAction):
                 item.update(todo)
