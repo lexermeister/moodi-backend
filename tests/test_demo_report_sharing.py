@@ -3,7 +3,9 @@
 import json
 import sqlite3
 from contextlib import closing
+from datetime import timedelta
 from uuid import UUID, uuid4
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -11,6 +13,7 @@ from app.schemas.pre_session_insights import PreSessionRequest
 from app.services.demo_report_links import is_scripted
 from tests.test_maya_demo import (
     CYCLE,
+    START,
     ZONE,
     advance,
     approve,
@@ -77,18 +80,23 @@ def link_state(client, maya, report):
     return read(client.get(LINK, params=link_request(maya, report)))
 
 
+def today(client):
+    seconds = read(client.get(CYCLE))["offset_seconds"]
+    return f"{START.astimezone(ZoneInfo(ZONE)) + timedelta(seconds=seconds):%Y-%m-%d}"
+
+
 def check_in(client, actions, **changes):
     advance(client)
     log_today(client, actions, **changes)
 
 
-def practise(client, actions, **changes):
+def practise(client, actions, day="2027-01-06", **changes):
     action = actions["practise_relaxation_breathing"]
-    advance(client)
-    advance(client)
+    while today(client) < day:
+        advance(client)
     attempt = {
         "status": "confirmed",
-        "relevant_date": "2027-01-06",
+        "relevant_date": day,
         "outcome": "completed",
         "actual_minutes": 5,
         "tension_before": 7,
@@ -181,6 +189,19 @@ def test_a_guests_own_words_stay_in_their_report_and_out_of_every_link(echo, tmp
     body = {"expected_revision": revision, "previous_link_id": None, "include_note": False}
     shared = read(open_report(echo, read(client.post(f"{sample}/link", json=body), 201)["url"]))
     assert PRIVATE not in json.dumps(shared) and "simulated" not in shared
+
+
+def test_breathing_on_the_day_of_the_session_reaches_neither_the_report_nor_a_link(echo):
+    """The report starts after the session, and nobody knows whether this breathing did."""
+    client = echo.first
+    maya, actions = started(client)
+    practise(client, actions, day="2027-01-04")
+    read(client.post(f"{CYCLE}/simulate"))
+    assert len(records(client, actions)["practice"]) == 4
+    report = write_report(client, maya)
+    assert PRIVATE not in json.dumps(report)
+    made = read(client.post(LINK, json=link_request(maya, report)), 201)
+    assert PRIVATE not in json.dumps(read(open_report(echo, made["url"])))
 
 
 def test_numbers_that_are_not_in_the_script_are_not_shared_either(site):  # noqa: F811

@@ -23,7 +23,7 @@ from app.schemas.session_insights import (
     TodoWording,
     TodoWordingResult,
 )
-from app.services.demo_transcripts import maya_todo_day
+from app.services.demo_transcripts import BREATHING_DAYS, maya_todo_day
 from app.services.demo_week import is_scripted_mood
 from app.services.session_insights import _default_mood_configuration
 from tests.test_agent import PlannerFixture, mock_check_in_models
@@ -31,7 +31,7 @@ from tests.test_wave_agent import answer, mock_wave
 
 WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
 MOOD = "every evening at nine"
-BREATHING = "Five minutes at eight in the morning, so I can settle before I open anything."
+BREATHING = "Five minutes at half past nine in the evening, so I can settle before I go to bed."
 EMAIL = (
     "I'll email my manager and ask which deadline comes first, so I can focus on the right thing."
 )
@@ -43,13 +43,12 @@ TAKEAWAYS = (
 )
 AGREED = (
     "Rate your whole day from 0 to 10 every evening, with a short note if something stands out.",
-    "Do five minutes of slow breathing on three mornings, so you can settle before you open "
-    "anything.",
+    "Do five minutes of slow breathing on four evenings, so you can settle before you go to bed.",
     "Email your manager to ask which deadline comes first, so you can focus on the right thing.",
 )
 NEXT_TIME = ("Your mood through the week, the tension ratings, and how it went with your manager.",)
 REMINDERS = {
-    "so I can settle before I open anything": "A little quiet before the day gets going.",
+    "so I can settle before I go to bed": "A little quiet before you turn in.",
     "so I can focus on the right thing": "One question could make the first step clearer.",
 }
 MOOD_CARD = "A minute for today, so the okay parts count too."
@@ -67,7 +66,7 @@ def session_summary(data: dict) -> SessionInsightsResult:
             for quote in quotes
         ]
 
-    breathing_days = [day + timedelta(days=days) for days in (2, 4, 6)]
+    breathing_days = [day + timedelta(days=days) for days in BREATHING_DAYS]
     common = {"state": "review_ready", "actor": "client"}
     facts = [
         InsightFact(
@@ -98,13 +97,13 @@ def session_summary(data: dict) -> SessionInsightsResult:
             frequency="Every evening",
             timing="Nine in the evening",
             reference_period="whole day",
-            start_date=day + timedelta(days=1),
+            start_date=day,
             end_date=None,
             configuration=_default_mood_configuration(),
             unknowns=[],
             source_ids=said("Every evening, weekends too.", MOOD),
             suggested_schedule=SuggestedSchedule(
-                date=day + timedelta(days=1),
+                date=day,
                 time="21:00",
                 time_zone=None,
                 time_required=True,
@@ -120,13 +119,13 @@ def session_summary(data: dict) -> SessionInsightsResult:
             technique=TECHNIQUE,
             duration_minutes=5,
             limits="Go back to normal breathing if it feels uncomfortable",
-            frequency="Three mornings",
-            timing="Eight in the morning",
+            frequency="Four evenings",
+            timing="Half past nine in the evening",
             source_excerpt=BREATHING,
             source_ids=said(BREATHING, "So that's five minutes of slow breathing"),
             suggested_schedule=SuggestedSchedule(
-                date=breathing_days[0],
-                time="08:00",
+                date=day,
+                time="21:30",
                 time_zone=None,
                 time_required=True,
                 days=[WEEKDAYS[item.weekday()] for item in breathing_days],
@@ -216,7 +215,7 @@ def brief(data: dict) -> GeneratedPreSessionBrief:
             "text": None,
             "bullets": [
                 "The harder moments were the first to come back when you looked at the week.",
-                "You agreed on an evening check-in, slow breathing on some mornings, and one "
+                "You agreed on an evening check-in, slow breathing on some evenings, and one "
                 "question for your manager.",
             ],
             "evidence_ids": ids["reviewed_recap"],
@@ -227,9 +226,8 @@ def brief(data: dict) -> GeneratedPreSessionBrief:
         sections.append(
             {
                 "key": "since_last_session",
-                "text": "You asked your manager which deadline comes first. Breathing before the "
-                "day started eased your tension on most mornings, and one was cut short by a "
-                "call.",
+                "text": "You asked your manager which deadline comes first. Breathing before "
+                "bed eased your tension on most evenings, and one was cut short by a call.",
                 "bullets": [],
                 "evidence_ids": done,
             }

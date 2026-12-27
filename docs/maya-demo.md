@@ -1,6 +1,7 @@
 # Maya flagship demo
 
-Status: independently verified release candidate, 2026-12-27, on `claude/flagship-maya-demo` in both repositories.
+Status: merged on 2026-12-27. Both routines start on the day of the session since
+`claude/maya-home-plan-today`, which has been checked offline only.
 
 One fictional therapy week, told as **Remember → Do → Reflect**, that can be repeated at any time of
 day with the real services behind every step.
@@ -25,19 +26,42 @@ real time everywhere.
 ### Dates
 
 The transcript is a template. When it is loaded, its dates are written from the visitor's own calendar
-day, so a demo on Monday, January 4 says “tomorrow, Tuesday, January 5”. The first reminder is always
-tomorrow evening, which is still ahead at any hour the demo starts. No timezone is named, so the app
+day, so a demo on Monday, January 4 says “today, Monday, January 4”. Both routines start that day, so
+Home and Moodi have something to do as soon as the plan is approved. No timezone is named, so the app
 uses the device's. The to-do lands on the third day, or the Monday after it when that is a weekend,
 because it is an email to a manager.
 
 | | Counted from the session | On Monday, January 4, 2027 |
 | --- | --- | --- |
 | Session | Day 0 | Mon, Jan 4 |
-| Mood check-in | From day 1, every day, 9:00 PM | From Tue, Jan 5 |
-| Slow breathing, 5 minutes | Days 2, 4 and 6, 8:00 AM | Wed, Fri and Sun, from Jan 6 |
+| Mood check-in | From day 0, every day, 9:00 PM | From Mon, Jan 4 |
+| Slow breathing, 5 minutes | Days 0, 2, 4 and 6, 9:30 PM | Mon, Wed, Fri and Sun, from Jan 4 |
 | Email to the manager | Day 3, no time agreed | Thu, Jan 7 |
 | End of the simulated week | Day 7, 9:00 AM | Mon, Jan 11 |
 | Next session | Day 7, 4:00 PM | Mon, Jan 11 |
+
+The times are fixed, not worked out from the clock, so the session always reads the same. **Next
+reminder** is whatever the real scheduler has next:
+
+| The plan is confirmed | First press | Second press |
+| --- | --- | --- |
+| Before 9:00 PM | Tonight's mood check-in, 9:00 PM | Tonight's breathing, 9:30 PM |
+| 9:00 to 9:15 PM | The same. Tonight's reminder can also arrive by itself | The same |
+| 9:15 to 9:30 PM | **Tonight's breathing.** The check-in reminder has passed | Tomorrow's mood check-in |
+| After 9:30 PM | Tomorrow's mood check-in | The mood check-in on day 2 |
+| After midnight, for a session loaded before it | That evening's mood check-in | The next evening's |
+
+Tonight's check-in and breathing stay open on Home until midnight, so they can be logged at any hour
+without a reminder. Time never moves back to reach one.
+
+### Home after the plan is approved
+
+The one To do list shows at most five rows, counting a session that still needs a review. What is open
+now comes first. With fewer than three rows it is topped up with the nearest planned actions, and a row
+for another day says **Tomorrow** or **Later**. Right after the approval it reads Record mood, Practice
+breathing, and Ask which deadline comes first (Later). After tonight's check-in, Record mood comes back
+as Tomorrow. That row opens the plan with its next date and saves nothing. Moodi's suggestions and
+**Waiting today** never include it.
 
 ### Demo controls
 
@@ -90,8 +114,9 @@ place. The same happens when the check can't be made.
 
 The simulation walks the approved schedule in time order. At each step it moves the clock there and
 saves through the same service a person's tap would use. A day that already has a confirmed record is
-left alone, so the judge's own first check-in stays as they wrote it and pressing the button twice adds
-nothing. A check-in they started and did not finish is left alone too. It makes no AI call. The ID of
+left alone, so pressing the button twice adds nothing. It starts the day after the session. The day of
+the session belongs to the presenter: their check-in stays as they wrote it, and nothing is filled in
+for them if they skip it. A check-in they started and did not finish is left alone too. It makes no AI call. The ID of
 every record it makes is kept, and the app shows **Simulated** beside those records.
 
 The report's numbers, chart and outcomes are calculated from those records. Its words come from the
@@ -105,10 +130,10 @@ word things differently.
 
 | | Mood check-in | Breathing | To-do |
 | --- | --- | --- | --- |
-| Maya says | “Every evening, weekends too”, at nine | “Five minutes at eight in the morning, so I can settle before I open anything” | “I'll email my manager and ask which deadline comes first”, with no time yet |
-| Date | Tomorrow | Day 2 | Day 3 |
-| Time | 9:00 PM | 8:00 AM | **Empty** |
-| Repeats | All seven days | Three days | Once |
+| Maya says | “Every evening, weekends too”, at nine | “Five minutes at half past nine in the evening, so I can settle before I go to bed” | “I'll email my manager and ask which deadline comes first”, with no time yet |
+| Date | The day of the session | The day of the session | Day 3 |
+| Time | 9:00 PM | 9:30 PM | **Empty** |
+| Repeats | All seven days | Four days | Once |
 | Reminder on the card | At scheduled time | At scheduled time | Off |
 | Left to the patient | Nothing | Nothing | Choose a time and a reminder |
 
@@ -133,15 +158,21 @@ scheduled time”, and add it. Without a time it is saved for the day and has no
 
 | Day | Mood | Also recorded |
 | --- | --- | --- |
-| Tue, Jan 5 | The presenter's own, or 4 | |
-| Wed, Jan 6 | 5 | Breathing, tension 7 → 4 |
+| Mon, Jan 4 | The presenter's own, 5 | |
+| Tue, Jan 5 | 4 | |
+| Wed, Jan 6 | 3 | Breathing, tension 7 → 4 |
 | Thu, Jan 7 | 7 | Email sent |
-| Fri, Jan 8 | 4 | Breathing stopped early, tension 6 → 6 |
+| Fri, Jan 8 | 5 | Breathing stopped early, tension 6 → 6 |
 | Sat, Jan 9 | 6 | |
 | Sun, Jan 10 | 6 | Breathing, tension 6 → 3 |
 
-The report then shows 6 of 8 days recorded, breathing “Completed · 2” and “Stopped early · 1”, and the
-email as completed. Weekends and weekdays have different notes, so another start day gives other scores.
+That is ten simulated records and the presenter's own. The report then shows 7 of 8 days recorded,
+breathing “Completed · 2” and “Stopped early · 1”, and the email as completed. Under the chart it says
+that first-day ratings were entered after the previous session began, which is true of the presenter's.
+Without a check-in on the day of the session it shows 6 of 8 days. When the first reminder is
+tomorrow's, the presenter's check-in takes the place of that simulated day, so nine are simulated.
+The breathing comes after that evening's check-in, so a mood note only looks back on last night's.
+Weekends and weekdays have different notes, so another start day gives other scores.
 The week is deliberately mixed. It has a difficult late-week evening and a practice that did nothing.
 
 ## Presenter script
@@ -153,20 +184,25 @@ have one more tab ready for the therapist.
 | --- | --- | --- | --- |
 | **Remember** 0:00 | **Load Maya's session** | “Maya just left therapy. Most of what was said will be gone by tomorrow.” | The controls say the summary is being written |
 | 0:15 | **Review summary draft**, then **Mark summary reviewed** | “Moodi writes it down in plain words. Maya decides if it's right.” | Three actions under Action plan |
-| 0:25 | Open **Record mood**, add it. Open **Practice breathing**, add it | “Two of these had a day and time in the conversation, so they're filled in.” | 9:00 PM every day. 8:00 AM on three days, 5 min |
+| 0:25 | Open **Record mood**, add it. Open **Practice breathing**, add it | “Two of these had a day and time in the conversation, so they're filled in.” | Today for both. 9:00 PM every day. 9:30 PM on four days, 5 min |
 | 0:40 | Open **Ask which deadline comes first**, choose 10:30 AM, add it | “She never said a time for this one. Moodi doesn't guess. She picks it.” | Time was empty |
 | 0:50 | **Share with therapist → Create review link → Copy**, open it in the other tab, **Approve → Confirm approve** | “Her therapist sees the same plan and approves it.” | “Approved · Decision saved” |
-| **Do** 1:05 | Back in the app, **Next reminder** | “It's tomorrow evening.” | The amber “Demo notification” and the new date in the header |
+| **Do** 1:05 | Back in the app, **Done** | “The plan is already waiting for her.” | Record mood, Practice breathing, and the email marked Later |
+| 1:08 | **Next reminder** | “It's nine this evening.” | The amber “Demo notification” and the date in the header |
 | 1:10 | **Open check-in**, type `Please log my mood: five out of ten. Lunch outside helped.`, **Save** | “She answers in her own words, and nothing is saved until she says so.” | “Mood logged 5/10” |
 | **Reflect** 1:25 | **Simulate the week** | “This fills in the rest of a fictional week. Everything it adds is marked Simulated. Her own check-in isn't.” | Journey, with the presenter's 5/10 unmarked |
-| 1:40 | **Prepare for the session** | “Memory said the whole week was bad. The record says something more useful.” | 6 of 8 days, the mood line, three outcomes |
+| 1:40 | **Prepare for the session** | “Memory said the whole week was bad. The record says something more useful.” | 7 of 8 days, the mood line, three outcomes |
 | 1:55 | **Share with therapist → Confirm and create link** | “She walks in with this, and her therapist can read it first.” | The report opens in the other tab with no edit controls |
 
 **Type the check-in exactly:** `Please log my mood: five out of ten. Lunch outside helped.` That line, scored 5, is the only typed
 text a report link accepts. Capital letters and the last full stop don't matter. With any other words
-or score, or after filling in the breathing or the to-do yourself or editing a simulated entry, the
+or score, or after filling in a later breathing or the to-do yourself or editing a simulated entry, the
 story still works, but at 1:55 the brief offers **View fictional report** to share instead. Skipping the
 check-in keeps the report shareable.
+
+**Presenting in the evening:** before 9:00 PM nothing changes. After 9:30 PM say “It's tomorrow evening”
+at 1:08, and expect 6 of 8 days. Avoid confirming the plan between 9:15 and 9:30 PM, when the breathing
+reminder comes first. If that happens, close its card and press **Next reminder** again.
 
 **Before going on stage**
 
@@ -204,6 +240,10 @@ link, so the therapist appears once.
   workspace ends, and can be revoked. It includes the time zone name, such as `America/New_York`.
 - **To record a real session after moving time, start over.** That clears the fictional week.
 - **On a phone, close Moodi's sheet before opening the controls** from the header.
+- **Breathing on the day of the session isn't in the report.** The report counts only what came after the
+  session, and a practice is saved with a day and no time of day that would show it. This is the same for
+  every workspace. It stays in Journey.
+- **Home lists five rows at most.** With more than that open today, the rest are in **All my actions**.
 - **AI latency and wording vary.** Rehearse once before recording the presentation.
 
 ## What is tested, and what isn't
@@ -213,6 +253,11 @@ The offline tests and the browser rehearsal use a scripted stand-in for the AI, 
 tools and confirmation, storage, report calculation, links and pages. They prove the flow, dates,
 numbers, permissions and labels. They don't prove that a live model extracts exactly these three
 actions, or how good its wording is.
+
+The new transcript, with both routines starting on the day of the session, **has not been read by a live
+model yet**. The rehearsal below used the earlier one, which started tomorrow. Before presenting, check
+once that a live summary gives today's date, 9:00 PM and 9:30 PM. Offline, that version passes 2,284
+backend tests, 323 mobile tests and all nine flows below, at several hours and time zones.
 
 Independent live rehearsal on December 27 used the real GPT-6 Luna model in a clean, local guest
 workspace with fictional inputs only. All ten session generations produced exactly three actions;
@@ -251,7 +296,9 @@ MOODI_REVIEW_MAYA=1 MOODI_REVIEW_SCREENSHOTS=/tmp/maya uv run --locked python -m
 
 | Flow | Proves |
 | --- | --- |
-| `story` | The script above from start to finish at 1,280 pixels, with the report's numbers compared to the saved records |
+| `story` | The script above from start to finish at 1,280 pixels, with Home and Moodi right after the approval, and the report's numbers compared to the saved records |
+| `late` | An action whose save finishes after the person is back on Home appears there by itself |
+| `samples` | Only Maya's sample is labelled “Full demo flow”, and it loads the same session as the top button |
 | `reminders` | Each reminder opens its own kind of action, and time can't move under an open one |
 | `phone`, `small` | The same at 390 and 320 pixels |
 | `hiding` | Hidden controls stay hidden after a reload, and starting over asks first |
@@ -259,4 +306,5 @@ MOODI_REVIEW_MAYA=1 MOODI_REVIEW_SCREENSHOTS=/tmp/maya uv run --locked python -m
 | `isolation` | Two guests stay apart, a second simulation adds nothing, and starting over gives the same week again |
 
 `MOODI_REVIEW_ONLY=story,phone` picks flows and `MOODI_REVIEW_ZONE=Asia/Tokyo` sets the visitor's time
-zone. To click through the offline demo yourself, add `MOODI_REVIEW_SERVE=1 MOODI_REVIEW_PORT=4191`.
+zone. A run needs a zone where it isn't between 8:55 and 9:31 PM, because tonight's reminders arrive by
+themselves then. `tests/test_maya_demo.py` covers those minutes. To click through the offline demo yourself, add `MOODI_REVIEW_SERVE=1 MOODI_REVIEW_PORT=4191`.

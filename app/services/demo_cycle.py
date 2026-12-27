@@ -316,7 +316,7 @@ class DemoCycle:
     def _due(
         occurrences: ReminderSchedule | None, record: DemoCycleRecord, ends: datetime
     ) -> dict[date, datetime]:
-        """Every agreed day after the session whose time comes before the week ends."""
+        """Every agreed day until the week ends. The day of the session is the presenter's own."""
         due = {}
         if occurrences is None:
             return due
