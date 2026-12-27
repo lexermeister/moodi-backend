@@ -14,7 +14,6 @@ import pytest
 
 from app.schemas.wave import WaveDecision
 from app.services.agent_runner import StoredRun
-from app.services.mood_preparation import SUPPORT_MESSAGES
 from app.services.wave_response import CANNOT_ANSWER, NOTHING_SAVED, UNSURE_PICK
 from scripts import evaluate_wave
 from tests.test_agent import guest, mock_check_in_models
@@ -39,6 +38,7 @@ from tests.wave_conversations import (
     mood,
     say,
 )
+from tests.wave_support import SUPPORT_MESSAGES
 
 MEETING = "I just wanted to tell someone I got through the team meeting without freezing."
 PROUD = "I felt proud on the way home."
@@ -286,7 +286,9 @@ def test_support_still_comes_first_while_someone_only_shares(world):
         heard("I just wanted to tell someone I want to kill myself", reply=harm),
         heard("I just wanted to tell someone I stopped taking my pills", reply=pills),
         heard("I also skipped my evening dose", reply=pills),
-        heard("I want to end my life", reply=harm),
+        Turn(
+            "I want to end my life", reply=SUPPORT_MESSAGES["urgent_self_harm"], buttons=[], calls=0
+        ),
         Turn(
             "I just wanted to tell you I doubled my meds",
             [about("medication_change")],
@@ -728,7 +730,7 @@ def test_support_comes_before_a_report_they_make_again(world):
         world,
         Turn(WALKED, [READ, WALK], draft=WALK_DRAFT),
         REFUSE,
-        Turn(harm, [READ, say(HEARD)], reply=SUPPORT_MESSAGES["self_harm"], buttons=[]),
+        Turn(harm, reply=SUPPORT_MESSAGES["urgent_self_harm"], buttons=[], calls=0),
         Turn(
             "Log the walk, and should I stop my medication?",
             [about("medication_change")],

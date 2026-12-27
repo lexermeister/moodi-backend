@@ -16,7 +16,6 @@ from app.schemas.journey_notes import UpdateJourneyNoteRequest
 from app.schemas.practice_attempts import PracticeAttempt
 from app.schemas.reminders import SessionAppointment
 from app.schemas.wave import WaveMemorySearch
-from app.services.mood_preparation import SUPPORT_MESSAGES
 from app.services.wave_agent import RECALLED
 from app.services.wave_memory import GONE, NOT_FOUND, WaveMemory
 from app.services.wave_response import CANNOT_ANSWER
@@ -26,6 +25,7 @@ from tests.test_wave_agent import answer
 from tests.test_wave_offers import Chat, planner, todo_action, write  # noqa: F401
 from tests.test_workspaces import ORIGIN, open_workspace
 from tests.wave_chat_fixture import fictional_actions
+from tests.wave_support import SUPPORT_MESSAGES
 
 ZONE = ZoneInfo("Europe/Belgrade")
 TODAY = datetime.now(ZONE).date()
@@ -643,8 +643,8 @@ def test_support_comes_before_any_record(records, monkeypatch):
         answer("reply_wave", reply_kind="self_harm"),
     ):
         reply, calls, _ = asked(records, message, decision)
-        assert reply["message"] == SUPPORT_MESSAGES["self_harm"]
-        assert "memory" not in calls[0]["observations"] and "sources" not in reply
+        assert reply["message"] == SUPPORT_MESSAGES["urgent_self_harm"]
+        assert not calls and "sources" not in reply
 
 
 def test_text_inside_a_record_is_data_and_cannot_change_anything(records):

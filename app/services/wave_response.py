@@ -13,11 +13,11 @@ from app.services.mood_preparation import SUPPORT_MESSAGES
 # Plain statements about harming oneself. The planner reads context far better than this can, so
 # this only makes sure that support is never missing when the planner misses it or is unavailable.
 SELF_HARM = re.compile(
-    r"\b(?:kill(?:ing)? myself|suicid\w*|end(?:ing)? (?:my (?:own )?life|it all)|"
+    r"\b(?:kill(?:ing)? my\s*self|suicid\w*|end(?:ing)? (?:my (?:own )?life|it all)|"
     r"tak(?:e|ing) my (?:own )?life|want to die|wish i (?:was|were) dead|better off dead|"
     r"don.t want to (?:live|be alive|be here anymore)|"
     r"(?:want|wanted|wanting|going|plan\w*|think\w*|thought\w*|about|might|urges?|feel like)\b"
-    r"[^.!?]{0,40}\b(?:hurt|harm|cut)\w* myself)\b(?! some slack)",
+    r"[^.!?]{0,40}\b(?:hurt|harm|cut)\w* my\s*self)\b(?! some slack)",
     re.IGNORECASE,
 )
 # Only used in place of “I can't answer that”, so a wrong match costs nothing.

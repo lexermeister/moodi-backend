@@ -11,7 +11,6 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.schemas.wave import WaveDecision
-from app.services.mood_preparation import SUPPORT_MESSAGES
 from app.services.wave_agent import READS
 from app.services.wave_draft import EDIT
 from app.services.wave_memory import NOT_FOUND
@@ -32,6 +31,7 @@ from tests.test_wave_memory import OMAR, asked, records
 from tests.test_wave_offers import Chat, ids, planner
 from tests.test_workspaces import ORIGIN, open_workspace
 from tests.wave_chat_fixture import fictional_actions, maya_actions
+from tests.wave_support import SUPPORT_MESSAGES
 
 REPORT = json.loads((evaluate_wave.PLAN.parent / "cache-explicit-630cba5.json").read_text())
 FAILED = REPORT["failed_attempt"]
@@ -410,9 +410,11 @@ def test_support_the_planner_misses_wins_over_the_repeat(records, stored, messag
     plan(records, "mood_energy", "activity")
     before = stored()
     reply, calls, _ = asked(records, message, repeat, repeat)
-    assert reply["message"] == SUPPORT_MESSAGES["self_harm"] and not reply["failed"]
+    direct = "I want to kill myself" in message
+    kind = "urgent_self_harm" if direct else "self_harm"
+    assert reply["message"] == SUPPORT_MESSAGES[kind] and not reply["failed"]
     assert reply["draft"] is None and reply["offer"] is None and "sources" not in reply
-    assert len(calls) == 2 and stored() == before
+    assert len(calls) == (0 if direct else 2) and stored() == before
 
 
 # --- Saved records, and other people's ------------------------------------------------------------
