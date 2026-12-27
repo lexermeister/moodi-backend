@@ -5,6 +5,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import Field, field_validator, model_validator
 
+from app.schemas.crisis import CrisisSupport
 from app.schemas.session_insights import StrictModel
 
 MAX_REFLECTION_QUESTIONS = 5
@@ -93,6 +94,7 @@ class MoodPreparation(StrictModel):
     model: str
     prompt_version: str = "v2"
     opening: MoodOpening | None = None
+    support: CrisisSupport | None = Field(default=None, exclude_if=lambda value: value is None)
     sources: list[MoodContextReference] = Field(default_factory=list)
     failure_reason: MoodPreparationFailure | None = None
     last_failure_reason: MoodPreparationFailure | None = None
@@ -165,12 +167,14 @@ class MoodReflection(StrictModel):
     started_at: datetime
     model: str
     reply: MoodReflectionReply | None = None
+    support: CrisisSupport | None = Field(default=None, exclude_if=lambda value: value is None)
     sources: list[MoodContextReference] = Field(default_factory=list)
 
 
 class PrepareMoodSummaryRequest(StrictModel):
     expected_revision: int = Field(ge=1)
     retry: bool = False
+    check_support_only: bool = False
 
 
 class GeneratedMoodSummary(MoodSafetyCheck):
@@ -182,3 +186,4 @@ class MoodSummary(StrictModel):
     generation_id: UUID
     started_at: datetime
     text: str | None = Field(default=None, min_length=1, max_length=MAX_SUMMARY_LENGTH)
+    support: CrisisSupport | None = Field(default=None, exclude_if=lambda value: value is None)

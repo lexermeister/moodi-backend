@@ -5,6 +5,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import Field, field_validator, model_validator
 
+from app.schemas.crisis import CrisisSupport
 from app.schemas.mood_preparation import MoodSupport
 from app.schemas.session_insights import MoodMeasurement, StrictModel
 
@@ -31,7 +32,6 @@ type WaveOperation = Literal[
 ]
 # What someone wants from a message. A topic such as “my session” can come up in any of these.
 type WaveIntent = Literal["question", "request", "report", "conversation", "unclear"]
-type WaveCrisisKind = Literal["self_harm", "urgent_self_harm"]
 type WaveCrisisAcknowledgment = Literal["heard", "pain", "hard", "still_here"]
 # What a question about the plan is after. The app writes the answer from the plan itself.
 type WavePlanQuestion = Literal["day", "when", "how", "why", "status"]
@@ -329,12 +329,6 @@ class WaveReceipt(StrictModel):
     motivation_value: int | None = None
 
 
-class WaveCrisisSupport(StrictModel):
-    kind: WaveCrisisKind
-    acknowledgment: str
-    question: str | None = Field(default=None, exclude_if=lambda value: value is None)
-
-
 class WaveReply(StrictModel):
     message: str
     archive_after: datetime | None = None
@@ -353,4 +347,4 @@ class WaveReply(StrictModel):
     # The text shows or draws on saved records, which can change or go. It never comes back as chat.
     recalled: bool = Field(default=False, exclude_if=lambda value: not value)
     failed: bool = False
-    support: WaveCrisisSupport | None = Field(default=None, exclude_if=lambda value: value is None)
+    support: CrisisSupport | None = Field(default=None, exclude_if=lambda value: value is None)

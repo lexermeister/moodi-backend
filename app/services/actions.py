@@ -42,6 +42,7 @@ from app.schemas.actions import (
     TodoOutcome,
     TodoOutcomeValues,
 )
+from app.schemas.crisis import legacy_crisis_kind
 from app.schemas.mood_preparation import MoodPreparation, MoodReflection, MoodSummary
 from app.schemas.mood_reminders import (
     LegacyMoodReminderOccurrence,
@@ -1919,6 +1920,7 @@ class ActionService:
                 model=model,
                 prompt_version="v5" if entry.adaptive else "v2",
                 opening=preparation.opening if preparation is not None else None,
+                support=preparation.support if preparation is not None else None,
                 sources=preparation.sources if preparation is not None else [],
                 generated_at=preparation.generated_at if preparation is not None else None,
                 last_failure_reason=(preparation.failure_reason or preparation.last_failure_reason)
@@ -1951,6 +1953,7 @@ class ActionService:
                     update={
                         "status": "ready" if current.opening is not None else "unavailable",
                         "opening": current.opening,
+                        "support": current.support,
                         "sources": current.sources,
                         "generated_at": current.generated_at,
                     }
@@ -2634,6 +2637,37 @@ class ActionService:
             raise ActionStorageError(message) from error
 
     def _save_entry(self, entry: MoodEntry) -> None:
+        if entry.status == "confirmed":
+            # Safety replies belong to the live check-in. Keep the person's entry and
+            # ordinary summaries, but never store generated crisis metadata in history.
+            preparation, reflection, summary = (
+                entry.ai_preparation,
+                entry.ai_reflection,
+                entry.ai_summary,
+            )
+            if preparation and (
+                preparation.support
+                or legacy_crisis_kind(
+                    preparation.opening.introduction if preparation.opening else None
+                )
+            ):
+                preparation = None
+            if reflection and (
+                reflection.support
+                or legacy_crisis_kind(reflection.reply.text if reflection.reply else None)
+            ):
+                reflection = None
+            if summary and (summary.support or legacy_crisis_kind(summary.text)):
+                summary = summary.model_copy(
+                    update={"status": "unavailable", "support": None, "text": None}
+                )
+            entry = entry.model_copy(
+                update={
+                    "ai_preparation": preparation,
+                    "ai_reflection": reflection,
+                    "ai_summary": summary,
+                }
+            )
         directory = self._entry_directory(entry.action_id)
         directory.mkdir(parents=True, exist_ok=True)
         self._atomic_write(

@@ -442,7 +442,12 @@ def summarize_mood_entry(
     try:
         with agent_operation(request, action_id=action_id, entry_id=entry_id) as trace:
             return workspace_services(request).mood_preparation_service.summarize(
-                action_id, entry_id, payload.expected_revision, retry=payload.retry, trace=trace
+                action_id,
+                entry_id,
+                payload.expected_revision,
+                retry=payload.retry,
+                check_support_only=payload.check_support_only,
+                trace=trace,
             )
     except (
         ActionNotFoundError,

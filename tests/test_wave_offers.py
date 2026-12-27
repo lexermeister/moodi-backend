@@ -500,7 +500,7 @@ def test_scope_and_safety_replies_use_fixed_copy_during_an_open_report(planner, 
     assert client.get(f"/api/actions/{activity.id}/activity-attempts").json()["attempts"] == []
 
 
-@pytest.mark.parametrize("kind", ["urgent_self_harm", "medication_change", None])
+@pytest.mark.parametrize("kind", ["urgent_self_harm", "self_harm", "medication_change", None])
 def test_mood_confirmation_relays_fixed_support_without_the_generated_recap(planner, kind):
     client, fake, actions, use = planner
     target, draft = sample(client)
@@ -521,7 +521,14 @@ def test_mood_confirmation_relays_fixed_support_without_the_generated_recap(plan
     assert saved["message"] == expected and saved["changed"] and not saved["failed"]
     (entry,) = actions.list_entries(action_id)
     assert entry.status == "confirmed" and entry.values.mood_value == 8
-    assert entry.ai_summary.status == "ready"
+    if kind in ("urgent_self_harm", "self_harm"):
+        assert saved["support"]["kind"] == kind
+        assert entry.ai_summary.status == "unavailable"
+        assert entry.ai_summary.text is None
+        assert entry.ai_summary.support is None
+    else:
+        assert "support" not in saved
+        assert entry.ai_summary.status == "ready"
     assert saved["receipt"]["entry_id"] == str(entry.id)
     assert len(calls) == 3 and len(summary.summary_inputs) == 1
 
