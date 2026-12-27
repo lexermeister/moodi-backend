@@ -244,6 +244,8 @@ def test_first_reflection_receives_saved_ratings_and_uses_current_instructions(
         assert reply["kind"] == "question"
         assert response["status"] == "draft"
         assert len(fake.reflection_calls) == 1
+        assert fake.reflection_calls[0]["reasoning"] == {"effort": "low"}
+        assert fake.reflection_calls[0]["max_output_tokens"] == 1200
         prompt = fake.reflection_calls[0]["input"][0]["content"]
         assert "acknowledge what the person rated in current_entry.data" in prompt
         assert "If the\nratings are mixed" in prompt
@@ -693,6 +695,35 @@ def test_follow_up_without_valid_support_closes_instead_of_retrying(
         }
         assert closed["values"]["reflection_answers"] == answered["values"]["reflection_answers"]
         assert len(fake.reflection_calls) == 2
+
+
+def test_missing_both_follow_up_fields_gets_one_format_retry(recordings_dir):
+    fake = ReflectionClient()
+    original = fake.responses.parse
+    calls = 0
+
+    def parse(**kwargs):
+        nonlocal calls
+        result = original(**kwargs)
+        if kwargs["text_format"] is GeneratedMoodReflection:
+            calls += 1
+            if calls == 2:
+                result.output_parsed = result.output_parsed.model_copy(
+                    update={"answer_excerpt": None, "follow_up_reason": None}
+                )
+        return result
+
+    fake.responses.parse = parse
+    with configured_client(recordings_dir, fake) as client:
+        path, entry = open_adaptive(client, action := setup(client))
+        first = reflect(client, path, ratings(client, path, entry, action))
+        answered = answer(client, path, first, "The quiet outside made a difference.")
+        follow = reflect(client, path, answered)
+        assert follow["ai_reflection"]["reply"]["kind"] == "question"
+        assert fake.context[-1]["reflection_turn"] == 2
+        assert fake.context[-1]["current_entry"]["id"] == "current_entry"
+        assert follow["ai_reflection"]["reply"]["source_ids"] == [f"entry:{entry['id']}"]
+        assert len(fake.reflection_calls) == 3
 
 
 def test_reflection_can_close_after_one_answer_and_resume_in_review(recordings_dir):

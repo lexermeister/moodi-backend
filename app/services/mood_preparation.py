@@ -386,6 +386,7 @@ class MoodPreparationService:
             context = {
                 "current_entry": {
                     **current.model_dump(mode="json"),
+                    "id": "current_entry",
                     "data": entry.values.reflection_input(),
                 },
                 "opening_already_shown": (
@@ -396,6 +397,7 @@ class MoodPreparationService:
                     if entry.ai_preparation and entry.ai_preparation.opening
                     else None
                 ),
+                "reflection_turn": len(answers) + 1,
                 "remaining_questions": MAX_REFLECTION_QUESTIONS - len(answers),
                 **context,
             }
@@ -406,6 +408,31 @@ class MoodPreparationService:
                     generated = self.generator.generate_reflection(
                         action.recording_id, self.reflection_prompt, context
                     )
+                    # The model uses a stable alias instead of copying a long random entry ID.
+                    # Only this exact alias is translated; all other evidence IDs remain validated.
+                    generated = generated.model_copy(
+                        update={
+                            "source_ids": [
+                                current.id if source == "current_entry" else source
+                                for source in generated.source_ids
+                            ]
+                        }
+                    )
+                    # A first-turn-shaped reply to a later answer can have a useful question but
+                    # omit evidence. Give it one format retry without accepting unsupported text.
+                    if (
+                        attempt == 0
+                        and answers
+                        and generated.kind == "question"
+                        and generated.support is None
+                        and generated.answer_excerpt is None
+                        and generated.follow_up_reason is None
+                    ):
+                        raise ReflectionValidationError(
+                            "missing_follow_up_evidence",
+                            "This is a follow-up. Use a verbatim excerpt from the latest answer "
+                            "and explain the new point; or finish.",
+                        )
                     reply = self.validate_reflection(
                         generated,
                         references,

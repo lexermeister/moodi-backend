@@ -155,7 +155,13 @@ class OpenAIMoodPreparationGenerator:
         self, recording_id: UUID, prompt: str, input_data: dict[str, object]
     ) -> GeneratedMoodReflection:
         return self._generate(
-            recording_id, prompt, input_data, GeneratedMoodReflection, max_tokens=400, timeout=15.0
+            recording_id,
+            prompt,
+            input_data,
+            GeneratedMoodReflection,
+            max_tokens=1200,
+            timeout=15.0,
+            reasoning_effort="low",
         )
 
     def generate_mood_summary(
@@ -195,6 +201,7 @@ class OpenAIMoodPreparationGenerator:
         *,
         max_tokens: int,
         timeout: float = 25.0,
+        reasoning_effort: str = "none",
     ) -> Reply:
         started = monotonic()
         request_id = str(uuid4())
@@ -213,7 +220,7 @@ class OpenAIMoodPreparationGenerator:
                 self.client = OpenAI(api_key=self.api_key, timeout=25.0, max_retries=0)
             response = self.client.responses.parse(
                 model=self.model,
-                reasoning={"effort": "none"},
+                reasoning={"effort": reasoning_effort},
                 input=[
                     {"role": "system", "content": prompt},
                     {"role": "user", "content": json.dumps(input_data, ensure_ascii=False)},
