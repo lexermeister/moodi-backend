@@ -737,6 +737,24 @@ class PreSessionInsightsService:
                         "For last_session, set text to null, write distinct bullets, "
                         "and cite only reviewed recap evidence.",
                     )
+                if (
+                    "key_insights" in result.model_fields_set
+                    and any(
+                        item["kind"] == "reviewed_recap" and item.get("section") == "agreements"
+                        for item in evidence
+                    )
+                    and not any(
+                        item["id"] in section.evidence_ids
+                        and item["kind"] == "reviewed_recap"
+                        and item.get("section") == "agreements"
+                        for item in evidence
+                    )
+                ):
+                    raise BriefValidationError(
+                        "missing_recap_commitment",
+                        "The reviewed recap has agreements. Include a brief bullet naming the "
+                        "actual commitments and cite their reviewed recap evidence IDs.",
+                    )
                 parts = section.bullets
             else:
                 if section.text is None or section.bullets:
@@ -810,6 +828,17 @@ class PreSessionInsightsService:
                     "Safety insights have no agreement ID and come before homework.",
                 )
             PreSessionInsightsService._check_prose([insight.text], insight.evidence_ids)
+            # A model can stop at the schema length limit in the middle of a sentence.
+            # Retry generation rather than showing a clipped thought or trimming safety words.
+            if (
+                len(insight.text) >= 175
+                and insight.text.rstrip().rstrip("”’\"')").rstrip()[-1:] not in ".!?。！？؟…"
+            ):
+                raise BriefValidationError(
+                    "unfinished_insight",
+                    "Use complete sentences ending in punctuation. Make each insight shorter "
+                    "than 150 characters, without losing its actual meaning or safety qualifiers.",
+                )
             insight_texts.append(insight.text)
         if "key_insights" in result.model_fields_set and seen & {"since_last_session", "mood"}:
             raise BriefValidationError(

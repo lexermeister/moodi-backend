@@ -137,6 +137,39 @@ def test_sparse_no_outcome_stays_open_for_discussion():
     assert not any(item.key == "since_last_session" for item in saved.sections)
 
 
+def test_recap_includes_a_reviewed_agreement_when_present():
+    takeaway = {
+        "id": "recap:takeaway",
+        "kind": "reviewed_recap",
+        "section": "key_takeaways",
+        "text": "Asking a question is not failing.",
+    }
+    brief = GeneratedPreSessionBrief.model_validate(
+        {
+            "sections": [RECAP | {"evidence_ids": [takeaway["id"]]}],
+            "key_insights": [MANAGER],
+        }
+    )
+    with pytest.raises(BriefValidationError) as error:
+        PreSessionInsightsService._validate(brief, [*EVIDENCE, takeaway])
+    assert error.value.reason == "missing_recap_commitment"
+
+
+def test_a_near_limit_unfinished_insight_is_retried_not_displayed():
+    clipped = {
+        **MANAGER,
+        "text": (
+            "You asked your manager which deadline comes first and received a reply. "
+            "You noted that the report was the priority and the slides could wait, and "
+            "then continued to reflect on the rest of the day and"
+        ),
+    }
+    assert len(clipped["text"]) >= 175
+    with pytest.raises(BriefValidationError) as error:
+        PreSessionInsightsService._validate(result(clipped), EVIDENCE)
+    assert error.value.reason == "unfinished_insight"
+
+
 def test_discussion_does_not_repeat_insight_verbatim():
     with pytest.raises(BriefValidationError) as error:
         PreSessionInsightsService._validate(
