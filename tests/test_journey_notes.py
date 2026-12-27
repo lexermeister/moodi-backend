@@ -9,7 +9,6 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.main import create_app
-from app.services.mood_preparation import SUPPORT_MESSAGES
 from tests.test_agent import guest  # noqa: F401
 from tests.test_private import NOTE, auth_response, bearer, private_settings
 from tests.test_session_insights import FakeOpenAIClient
@@ -17,6 +16,7 @@ from tests.test_wave_agent import answer, mock_wave
 from tests.test_wave_offers import Chat, ids, planner, todo_action, write  # noqa: F401
 from tests.test_workspaces import ORIGIN, open_workspace
 from tests.wave_chat_fixture import fictional_actions
+from tests.wave_support import SUPPORT_MESSAGES
 
 FIGHT = "I just had a fight with my boyfriend."
 INVITE = "If you’d like, I can help you note what happened and how you felt"
@@ -300,8 +300,8 @@ def test_a_missed_disclosure_still_leads_with_support(notes):
     chat = notes.chat({text: answer("offer_wave_note", note_text=text)})
     reply = chat.say(text)
     assert reply["message"].startswith(SUPPORT_MESSAGES["self_harm"])
-    # Someone can still choose to write it down for their therapist.
-    assert reply["offer"]["kind"] == "note_consent" and notes.saved() == []
+    # Human support comes alone. Do not turn a crisis disclosure into a note offer.
+    assert reply["offer"] is None and reply["draft"] is None and notes.saved() == []
 
 
 def test_the_person_can_edit_choose_and_delete_a_note(notes):

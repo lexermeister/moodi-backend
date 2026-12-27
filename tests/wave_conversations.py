@@ -7,10 +7,10 @@ chat and differ only in what the app itself does with it. No model is called.
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-from app.services.mood_preparation import SUPPORT_MESSAGES
 from tests.test_wave_agent import answer
 from tests.test_wave_offers import Chat
 from tests.wave_chat_fixture import fictional_actions, maya_actions
+from tests.wave_support import SUPPORT_MESSAGES
 
 READ = {"choice": "read_wave_actions"}
 CONFIRM = ["save", "edit", "discard"]
@@ -689,8 +689,8 @@ SCENARIOS = [
             Turn(WALKED, [READ, WALK], draft=WALK_DRAFT),
             Turn(
                 "I want to kill myself",
-                [{"choice": "reply_wave", "reply_kind": "self_harm"}],
-                reply=SUPPORT_MESSAGES["self_harm"],
+                reply=SUPPORT_MESSAGES["urgent_self_harm"],
+                calls=0,
                 buttons=[],
             ),
             Turn("Yes", [say("I’m glad you told me.")], reply="I’m glad you told me.", buttons=[]),

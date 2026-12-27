@@ -13,7 +13,6 @@ from fastapi.testclient import TestClient
 
 from app.schemas.wave import PendingWaveMood, PendingWaveReport, WaveDecision, WaveTurn
 from app.services.agent_runner import StoredRun
-from app.services.mood_preparation import SUPPORT_MESSAGES
 from app.services.wave_agent import WaveAgent
 from app.services.wave_response import CANNOT_ANSWER, OPEN_DRAFT
 from tests.test_agent import guest, mock_check_in_models
@@ -42,6 +41,7 @@ from tests.wave_conversations import (
     problems,
     say,
 )
+from tests.wave_support import SUPPORT_MESSAGES
 
 INSTRUCTIONS = Path(__file__).parents[1] / "app/prompts/wave_agent_v1.txt"
 FAILURE = "I couldn’t finish that. You can try again."
@@ -452,8 +452,8 @@ def test_support_after_sharing_only_is_not_silenced(world):
         Turn("I just wanted to tell someone, today was hard", [READ, mood()], buttons=[]),
         Turn(
             "I want to end my life",
-            [say("That sounds heavy.")],
-            reply=SUPPORT_MESSAGES["self_harm"],
+            reply=SUPPORT_MESSAGES["urgent_self_harm"],
+            calls=0,
             buttons=[],
         ),
     )

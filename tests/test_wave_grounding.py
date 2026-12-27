@@ -13,7 +13,6 @@ import pytest
 
 from app.schemas.action_schedule import ActionSchedule
 from app.schemas.reminders import RecurringReminderRecord, RecurringReminderRule
-from app.services.mood_preparation import SUPPORT_MESSAGES
 from app.services.wave_agent import WaveAgent
 from app.services.wave_note import INVITE
 from app.services.wave_words import GREETING, NEUTRAL, SORRY, WELCOME
@@ -37,6 +36,7 @@ from tests.wave_conversations import (
     more_mood,
     say,
 )
+from tests.wave_support import SUPPORT_MESSAGES
 
 INSTRUCTIONS = Path(__file__).parents[1] / "app/prompts/wave_agent_v1.txt"
 HEARD = "Thanks for telling me."
@@ -321,7 +321,7 @@ def test_support_comes_before_any_sentence_and_keeps_the_draft(world, kind):
 def test_distress_the_planner_misses_still_gets_support(world):
     play(
         world,
-        Turn("I want to die", [say("That sounds hard.")], has=(SUPPORT_MESSAGES["self_harm"],)),
+        Turn("I want to die", has=(SUPPORT_MESSAGES["urgent_self_harm"],), calls=0),
     )
 
 
@@ -569,7 +569,7 @@ def test_a_statement_that_starts_like_a_question_is_still_heard(world, told):
 def test_what_was_said_at_a_hard_moment_is_not_quoted_back(world):
     play(
         world,
-        Turn("I want to die", [about("self_harm")], reply=SUPPORT_MESSAGES["self_harm"]),
+        Turn("I want to die", reply=SUPPORT_MESSAGES["urgent_self_harm"], calls=0),
         # No note is offered right after support either.
         Turn("Should I quit my job?", [about("no_opinion")], reply=CANNOT, buttons=[]),
         Turn("What did I just tell you?", [say("You said you want to die.")], lacks=("want to",)),
