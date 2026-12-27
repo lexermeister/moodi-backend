@@ -203,7 +203,14 @@ may have changed since. To answer about it, use the memory operations again. Nev
 For activity and breathing reports, fill in report fields from details the user actually
 gave. Copy text word for word from their messages. Use actual_minutes only
 for time they spent, not planned time. For activity, use how_it_went for what happened and feelings_after for how the person felt afterward. The app summarizes how_it_went separately. Doing less than planned is partly_completed.
-For breathing, copy what they noticed and how they felt afterward into notes in the person’s own words and extract numeric tension_before and tension_after only when given. Never make up a
+For breathing, copy what they noticed and how they felt afterward into notes in the person’s own words.
+The visible app scale is 0 very tense to 10 very relaxed. Put ratings on this scale (including bare
+before/after numbers or answers to a relaxation-rating question) in relaxed_before and relaxed_after.
+If the person explicitly describes their numeric tension instead (0 relaxed to 10 very tense), put
+that in tension_before or tension_after. A prior question explicitly asking for tension uses that
+older scale. Fill only one field per time point. Do not invert any number yourself: the app converts
+relaxation ratings exactly once to its existing stored tension fields. Pending report tension_before
+and tension_after are already canonical tension; do not convert or repeat them. Never make up a
 rating, outcome, duration, or feeling. When pending_report is present, keep its action
 and use continue_wave_report to extract the new answers. A plain answer to the prior
 question can be a report detail. If they say to leave it unlogged, do not save it. If they

@@ -162,6 +162,7 @@ def test_uses_current_review_and_full_interval_and_reuses_saved_brief(recordings
         assert first.headers["cache-control"] == "no-store"
         assert first.json() == second.json()
         assert len(fake.calls) == 1
+        assert "10 minus the stored tension score" in fake.prompts[0]
         assert first.json()["sections"][0] == {
             "key": "last_session",
             "text": edited,
@@ -538,3 +539,27 @@ def test_provider_evidence_aliases_round_trip_and_unknown_stays_invalid():
     result = generator.generate(None, "Test", supplied)
     assert result.sections[0].evidence_ids == [original, "invalid-provider-label:E999"]
     assert supplied["evidence"][0]["id"] == original
+
+
+def test_scale_prompt_refresh_preserves_patient_edits_in_previous_v5_brief(recordings_dir):
+    fake = BriefClient()
+    with configured_client(recordings_dir, fake) as client:
+        service = client.app.state.pre_session_insights_service
+        request = pre_session_insights.PreSessionRequest(time_zone="UTC")
+        interval = service._evidence(request, datetime.now(UTC))
+        _, cache = service._cache_target(None)
+        previous = service._fingerprint(interval, service.previous_scale_prompt)
+        service.actions._atomic_write(
+            cache,
+            {
+                "fingerprint": previous,
+                "brief": {"sections": []},
+                "revision": 4,
+                "reviewed_sections": {"carry_forward": ["Discuss the fictional schedule."]},
+            },
+        )
+        kept = client.get("/pre-session-insights", params={"time_zone": "UTC"}).json()
+        assert kept["brief_id"] != previous
+        assert kept["revision"] == 4
+        assert kept["reviewed_sections"] == {"carry_forward": ["Discuss the fictional schedule."]}
+        assert not fake.calls

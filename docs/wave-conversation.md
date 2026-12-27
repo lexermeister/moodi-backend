@@ -24,7 +24,9 @@ saved: only the person's own yes to a draft on the screen writes it.
 - **Takes a report again after a no.** If they tell the same thing again, or say "log it after all",
   they get a new draft. It needs its own yes, and the old buttons stay closed.
 - **Asks only for what is missing.** A score they gave earlier in the chat for today is used, and the
-  draft shows it. A practice with one tension score asks only for the other one.
+  draft shows it. A practice with one tension score asks only for the other one. Wave asks how tense
+  they felt, from 0 relaxed to 10 very tense, and the draft also shows each score the way the app does,
+  from 0 very tense to 10 very relaxed: “7/10 (relaxed 3/10)”.
 - **Lets a correction replace what it corrects.** "4, not 5" changes the score that is 5. If two scores
   are 5, Wave asks which one. A different day keeps the report and its details.
 - **Keeps a draft through an interruption.** A side question leaves the draft and its buttons in place.

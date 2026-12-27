@@ -139,10 +139,12 @@ class PreSessionInsightsService:
         self.locks = [Lock() for _ in range(16)]
         prompts = Path(__file__).resolve().parents[1] / "prompts"
         self.prompt = (prompts / "pre_session_insights_v7.txt").read_text(encoding="utf-8")
+        self.previous_scale_prompt = (prompts / "pre_session_insights_v5.txt").read_text(
+            encoding="utf-8"
+        )
         self.continuity_prior_prompts = [
-            path.read_text(encoding="utf-8")
-            for version in (6, 5)
-            if (path := prompts / f"pre_session_insights_v{version}.txt").exists()
+            (prompts / "pre_session_insights_v6.txt").read_text(encoding="utf-8"),
+            self.previous_scale_prompt,
         ]
         # The only difference in v4 is that it wrote one topic to discuss.
         self.one_topic_prompt = (prompts / "pre_session_insights_v4.txt").read_text(
@@ -230,6 +232,7 @@ class PreSessionInsightsService:
             return (
                 self._migrate_cache(path, cached, fingerprint) if cached.reviewed_sections else None
             )
+
         if cached.fingerprint == self._fingerprint(interval, self.one_topic_prompt):
             return self._migrate_cache(path, cached, fingerprint)
         if not any(item["kind"] == "todo_outcome" for item in interval.evidence) and (
