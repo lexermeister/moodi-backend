@@ -305,7 +305,15 @@ def reminder(kind: type, data: dict):
 
 
 def choose(facts: dict):
-    """The planner's side of the one check-in the presenter logs through Wave."""
+    """The planner's side of the check-in the presenter logs through Wave, and of two questions."""
+    said = facts["message"].casefold()
+    if "focus on today" in said:
+        # What the live model did in the rehearsal: a question, with the screen it sounds like.
+        return answer("open_wave_brief", intent="question", plan_question="day")
+    if "remind me what" in said:
+        return answer("show_wave_memory", intent="question", plan_question="day")
+    if "get me ready" in said:
+        return answer("open_wave_brief", intent="request")
     if facts["pending_mood"]:
         return answer("continue_wave_mood", mood_context=facts["message"])
     if not facts["observations"]:

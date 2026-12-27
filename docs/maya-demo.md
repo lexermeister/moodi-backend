@@ -306,6 +306,7 @@ MOODI_REVIEW_MAYA=1 MOODI_REVIEW_SCREENSHOTS=/tmp/maya uv run --locked python -m
 | Flow | Proves |
 | --- | --- |
 | `story` | The script above from start to finish at 1,280 pixels, with Home and Moodi right after the approval, and the report's numbers compared to the saved records |
+| `today` | Two questions about today’s plan are answered in the chat with the agreed times, asking for the report opens it, and the check-in starts from the reason Maya approved |
 | `review` | The summary review on a phone: one way to the transcript, an approved check-in that can still be edited, and Back that returns to the review |
 | `late` | An action whose save finishes after the person is back on Home appears there by itself |
 | `samples` | Only Maya's sample is labelled “Full demo flow”, and it loads the same session as the top button |
