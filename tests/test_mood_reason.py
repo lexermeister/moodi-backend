@@ -11,6 +11,7 @@ import pytest
 
 from app.schemas.mood_preparation import MoodOpening, MoodReason
 from app.schemas.mood_reminders import MoodReminderDecision
+from app.services.mood_preparation import NEUTRAL_CARD, NEUTRAL_OPENING
 from app.services.push_reminders import PushReminders
 from tests.test_mood_preparation import Clock, MoodClient, configured_client, fixed_clock, setup
 from tests.test_mood_reminders import ReminderClient, demo, setup_action
@@ -148,14 +149,26 @@ def test_looking_again_never_costs_a_sound_opening(recordings_dir, second):
     ids=["made up", "unknown source", "not cited", "a single word"],
 )
 def test_a_reason_they_never_approved_is_not_shown(recordings_dir, wrong):
-    """After one correction the app shows its own neutral words, not a guess."""
+    """After one correction the check-in opens with the app's own neutral words, not a guess."""
     fake = MoodClient()
     Replies(fake, wrong, wrong)
     with configured_client(recordings_dir, fake) as client:
         _, prepared = prepare(client, check_in(client))
-    assert (prepared["status"], prepared["opening"]) == ("unavailable", None)
+    assert (prepared["status"], prepared["failure_reason"]) == ("ready", None)
+    assert prepared["opening"]["introduction"] == NEUTRAL_OPENING
+    assert prepared["opening"]["reflection_prompt"] is None and prepared["sources"] == []
     # An older version of the app has to be able to read what was saved.
     assert prepared["last_validation_reason"] == "invalid_opening_evidence"
+
+
+def test_a_line_too_short_to_quote_is_never_offered_as_a_reason(recordings_dir):
+    """The app would turn it down whatever the model did, so nobody is asked to look for it."""
+    fake = MoodClient()
+    replies = Replies(fake, said(GENERIC), said(GENERIC))
+    with configured_client(recordings_dir, fake) as client:
+        prepare(client, check_in(client, "Evening walks."))
+    [line] = [x for x in replies.contexts[0]["sources"] if x["kind"] == "reviewed_insight"]
+    assert line["id"] not in replies.contexts[0]["reason_source_ids"]
 
 
 @pytest.mark.parametrize(
@@ -235,11 +248,15 @@ def test_a_reminder_prepares_the_same_grounded_opening(demo, tmp_path):
     )
 
 
-def test_a_made_up_reason_never_leaves_a_reminder_opening(demo):
-    wrong = said(FRIENDLY, "Your therapist asked for proof.")
-    _, given, _, entry = run_reminder(demo, wrong, wrong)
+@pytest.mark.parametrize("source", [None, "insight:somebody-else"])
+def test_a_made_up_reason_leaves_a_neutral_reminder_not_a_missing_one(demo, source):
+    wrong = said(FRIENDLY, "Your therapist asked for proof.", source=source)
+    client, given, _, entry = run_reminder(demo, wrong, wrong)
     assert len(given.contexts) == 2
-    assert entry.ai_preparation is None or entry.ai_preparation.opening is None
+    assert entry.ai_preparation.opening.introduction == NEUTRAL_OPENING
+    # The card came with the same reply, so its words are the app's own too.
+    [card] = client.get("/reminders/mood").json()["reminders"]
+    assert card["text"] == NEUTRAL_CARD
 
 
 @pytest.mark.parametrize("second", [no_answer, said(FRIENDLY, "Your therapist wants proof.")])

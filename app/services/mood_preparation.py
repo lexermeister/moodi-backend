@@ -43,6 +43,8 @@ REASON_SECTIONS = {"today_focus", "key_takeaways", "explored_practised", "agreem
 DATE_TOKEN = re.compile(r"\{\{[dD]ate:(\d{4}-\d{2}-\d{2})\}\}")
 
 REASON_UNPROVEN = "The reason is not one they approved"
+# What is stored for it, and for a source that does not exist. An older version can read this.
+UNPROVEN: MoodValidationReason = "invalid_opening_evidence"
 # What the model is told, without anything the person wrote.
 LOOK_FOR_REASON = (
     "Read the reason_source_ids lines again. If one says why noticing or keeping track of how a "
@@ -53,6 +55,10 @@ REASON_FEEDBACK = {
     REASON_UNPROVEN: "Copy reason.quote word for word from a reason_source_ids line and cite that "
     "line in source_ids. If no line says why, set reason to null and leave a reason out.",
 }
+
+# The app's own words, for when the model twice gives a reason that nobody approved.
+NEUTRAL_OPENING = "Let’s take a moment to check in."
+NEUTRAL_CARD = "Take a moment to reflect on how your day has been."
 
 # People see these words after a disclosure in an opening, a reflection or a recap. The model only
 # decides which one applies, so it never writes crisis or medication guidance itself.
@@ -248,7 +254,10 @@ class MoodPreparationService:
                         generated, opening = kept
                         break
                     if attempt:
-                        raise
+                        if validation_reason != UNPROVEN or generated.reason is None:
+                            raise
+                        opening = self.neutral_opening()
+                        break
                     logger.warning(
                         "Correcting mood preparation formatting. | "
                         "event=mood_preparation_correction recording_id=%s validation_reason=%s",
@@ -628,9 +637,8 @@ class MoodPreparationService:
     @staticmethod
     def validation_reason(error: Exception) -> MoodValidationReason:
         return {
-            "Invalid opening evidence": "invalid_opening_evidence",
-            # Saved under the name an older version can read.
-            REASON_UNPROVEN: "invalid_opening_evidence",
+            "Invalid opening evidence": UNPROVEN,
+            REASON_UNPROVEN: UNPROVEN,
             "Opening questions do not match the check-in": "invalid_question_targets",
             "Invalid question evidence": "invalid_question_evidence",
             "Empty opening": "empty_opening",
@@ -673,6 +681,11 @@ class MoodPreparationService:
         )
         # Date tokens can be longer than the calendar words they replace.
         return MoodOpening.model_validate(normalized.model_dump())
+
+    @staticmethod
+    def neutral_opening() -> MoodOpening:
+        # The app has its own question for the rating when none is given here.
+        return MoodOpening(introduction=NEUTRAL_OPENING, reflection_prompt=None, source_ids=[])
 
     @classmethod
     def validate(
@@ -767,10 +780,14 @@ class MoodPreparationService:
             references.append(reference)
             sources.append({**reference.model_dump(mode="json"), "data": data})
 
+        def says_why(line: str) -> bool:
+            # A line that is too short to quote could never be proven.
+            return is_quote(line, line) and not is_sensitive(line)
+
         reasons: list[str] = []
         agreed = action.source_excerpt
         said = {} if is_sensitive(agreed) else {"agreed_words": agreed[:1200]}
-        if said:
+        if says_why(agreed):
             reasons.append(f"agreement:{action.id}")
         add(
             f"agreement:{action.id}",
@@ -796,7 +813,7 @@ class MoodPreparationService:
                             (review.source_version + item.displayed_text).encode()
                         ).hexdigest()
                         source_id = f"insight:{recording_id}:{item.item_id}"
-                        if section.key in REASON_SECTIONS and not is_sensitive(item.displayed_text):
+                        if section.key in REASON_SECTIONS and says_why(item.displayed_text):
                             reasons.append(source_id)
                         add(
                             source_id,

@@ -182,7 +182,9 @@ they approved a reason:
   are neither stored nor returned.
 - If the model names no reason, it is asked once more. If there is still none, or the second request
   fails, the first opening is used.
-- A reason that is not in the summary is corrected once and then dropped. The app shows its own neutral words.
+- A line of one or two words is never offered, because it is too short to check.
+- A reason that is not in the summary is corrected once and then dropped. The check-in then opens with the app's
+  own neutral words. A reminder still arrives, with neutral words of its own.
 
 The mood reminder prepares its opening the same way with `mood_reminder_v2.txt`. The reason stays inside the
 check-in. The reminder card does not use it, and a mood push has fixed words even with details turned on.

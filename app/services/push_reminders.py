@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo
 from app.core.logging import get_logger
 from app.services.actions import ActionStorageError, ActionValidationError
 from app.services.expo_push import ExpoPush
+from app.services.mood_preparation import NEUTRAL_CARD
 from app.services.mood_reminders import MoodReminderService
 from app.services.recurring_reminders import RecurringReminderService
 from app.services.reminder_grounding import is_sensitive
@@ -211,7 +212,7 @@ class PushReminders:
                 local_day_expiry(card.local_date, ZoneInfo(card.time_zone)),
                 # The prepared text can mention how someone has been, so it stays inside Moodi.
                 title="Time for your check-in",
-                body="Take a moment to reflect on how your day has been.",
+                body=NEUTRAL_CARD,
             )
         cards: list[tuple[PushCard, str | None]] = [
             *((card, card.title) for card in self.todos.feed()),

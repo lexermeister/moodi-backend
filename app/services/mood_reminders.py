@@ -25,7 +25,9 @@ from app.schemas.mood_reminders import (
 from app.services.actions import ActionConflictError, ActionNotFoundError, ActionService
 from app.services.mood_preparation import (
     LOOK_FOR_REASON,
+    NEUTRAL_CARD,
     REASON_FEEDBACK,
+    UNPROVEN,
     MoodPreparationService,
     OverlookedReasonError,
 )
@@ -568,6 +570,10 @@ class MoodReminderService:
                 ):
                     if kept:
                         text, opening = kept
+                        break
+                    if self.preparation.validation_reason(error) == UNPROVEN and decision.reason:
+                        # Still a reminder, in words that rest on nothing.
+                        text, opening = NEUTRAL_CARD, self.preparation.neutral_opening()
                         break
                     return self._finish(
                         action,
