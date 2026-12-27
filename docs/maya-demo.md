@@ -35,7 +35,7 @@ because it is an email to a manager.
 | --- | --- | --- |
 | Session | Day 0 | Mon, Jan 4 |
 | Mood check-in | From day 0, every day, 9:00 PM | From Mon, Jan 4 |
-| Slow breathing, 5 minutes | Days 0, 2, 4 and 6, 9:30 PM | Mon, Wed, Fri and Sun, from Jan 4 |
+| Box breathing, 5 minutes | Days 0, 2, 4 and 6, 9:30 PM | Mon, Wed, Fri and Sun, from Jan 4 |
 | Email to the manager | Day 3, no time agreed | Thu, Jan 7 |
 | End of the simulated week | Day 7, 9:00 AM | Mon, Jan 11 |
 | Next session | Day 7, 4:00 PM | Mon, Jan 11 |
@@ -138,6 +138,7 @@ word things differently.
 | | Mood check-in | Breathing | To-do |
 | --- | --- | --- | --- |
 | Maya says | “Every evening, weekends too”, at nine | “Five minutes at half past nine in the evening, so I can settle before I go to bed” | “I'll email my manager and ask which deadline comes first”, with no time yet |
+| What it is | One number for the whole day, and a note if she wants one | Box breathing for 5 minutes: in, hold, out, hold, four seconds each | One email with one question |
 | Date | The day of the session | The day of the session | Day 3 |
 | Time | 9:00 PM | 9:30 PM | **Empty** |
 | Repeats | All seven days | Four days | Once |
@@ -146,6 +147,11 @@ word things differently.
 
 There is no fourth action. Maya mentions the gym and drops it, the lunch outside is a memory, and the
 two-minute exercise happens in the room. The next session's date is spoken but is not an action.
+
+**The breathing guide says Hold because Maya agreed to box breathing.** It shows Breathe in, Hold, Breathe
+out, Hold. For any practice whose approved step, technique or limits rule holds out, such as “no
+breath-holding”, it shows Rest on those two sides. So the comfort wording in Maya's session is to stop
+and go back to normal breathing. Keep phrases like “no holding” or “skip the holds” out of her transcript.
 
 **The two reminders are preset by the demo, not by the AI.** Maya asks for both of them in the session,
 but the summary has no field for a requested reminder. For her session only, the card starts at “At
@@ -193,7 +199,7 @@ have one more tab ready for the therapist.
 | --- | --- | --- | --- |
 | **Remember** 0:00 | **Load Maya's session** | “Maya just left therapy. Most of what was said will be gone by tomorrow.” | The controls say the summary is being written |
 | 0:15 | **Review summary draft**, then **Mark summary reviewed** | “Moodi writes it down in plain words. Maya decides if it's right.” | Three actions under Action plan |
-| 0:25 | Open **Record mood**, add it. Open **Practice breathing**, add it | “Two of these had a day and time in the conversation, so they're filled in.” | Today for both. 9:00 PM every day. 9:30 PM on four days, 5 min |
+| 0:25 | Open **Record mood**, add it. Open **Practice breathing**, add it | “Two of these had a day and time in the conversation, so they're filled in.” | Today for both. 9:00 PM every day. Box breathing, 9:30 PM on four days, 5 min |
 | 0:40 | Open **Ask which deadline comes first**, choose 10:30 AM, add it | “She never said a time for this one. Moodi doesn't guess. She picks it.” | Time was empty |
 | 0:50 | **Share with therapist → Create review link → Copy**, open it in the other tab, **Approve → Confirm approve** | “Her therapist sees the same plan and approves it.” | “Approved · Decision saved” |
 | **Do** 1:05 | Back in the app, **Done** | “The plan is already waiting for her.” | Record mood, Practice breathing, and the email marked Later |
@@ -262,11 +268,12 @@ tools and confirmation, storage, report calculation, links and pages. They prove
 numbers, permissions and labels. They don't prove that a live model extracts exactly these three
 actions, or how good its wording is.
 
-The new transcript, with both routines starting on the day of the session, **has not been read by a live
-model yet**. The rehearsal below used the earlier one, which started tomorrow. Before presenting, check
-once that a live summary gives today's date, 9:00 PM and 9:30 PM. The same goes for sharing a report with
-other scores and words. Offline, this version passes 2,296 backend tests, 325 mobile tests and all ten
-flows below, at several hours and time zones.
+The current transcript, with both routines starting on the day of the session and box breathing as the
+practice, **has not been read by a live model yet**. The rehearsal below used an earlier one, which started
+tomorrow and had no holds. Before presenting, check once that a live summary gives today's date, 9:00 PM,
+9:30 PM and box breathing, and that the guide says Hold. The same goes for sharing a report with
+other scores and words. Offline, this version passes 2,455 backend tests, 347 mobile tests and all twelve
+browser flows, with four of them repeated after 9:31 PM.
 
 Independent live rehearsal on December 27 used the real GPT-6 Luna model in a clean, local guest
 workspace with fictional inputs only. All ten session generations produced exactly three actions;

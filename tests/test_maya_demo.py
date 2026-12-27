@@ -1,5 +1,6 @@
 """Maya's week from the sample transcript to the shared report, with a mocked model."""
 
+import re
 import sqlite3
 from contextlib import closing
 from datetime import UTC, date, datetime, timedelta
@@ -35,6 +36,11 @@ ZONE = "Asia/Dubai"
 CYCLE = "/api/demo/cycle"
 # Monday of the competition, mid-morning in Dubai.
 START = datetime(2027, 1, 4, 6, 30, tzinfo=UTC)
+# The app's own rule, `skipsHolds` in boxBreathing.ts. When it finds this in an agreed practice, the
+# guide says Rest where box breathing says Hold.
+RULES_OUT_HOLDS = re.compile(
+    r"\b(?:no|not|never|without|avoid|skip|\w+n['’]t)\b[^.;!?\n]*\bhold", re.IGNORECASE
+)
 
 
 def read(response, code=200):
@@ -209,6 +215,35 @@ def test_the_transcript_agrees_exactly_three_things_and_two_of_them_have_a_time(
     assert "It's three things and they're all short." in text
 
 
+def test_maya_agrees_to_box_breathing_with_its_holds():
+    turns = [
+        line.split(": ", 1) for line in demo_transcript_text("low-mood", START.date()).splitlines()
+    ]
+    said = [turn for turn in turns if turn[0] in ("Therapist", "Maya")]
+    explained = next(i for i, (_, text) in enumerate(said) if "box breathing" in text)
+    speaker, words = said[explained]
+    assert speaker == "Therapist"
+    rhythm = "Breathe in for four seconds, hold for four, breathe out for four, hold for four."
+    assert rhythm in words
+    assert "go back to your normal breathing whenever you want" in words
+    assert said[explained + 1][0] == "Maya" and said[explained + 1][1].startswith("Yes")
+
+    # She commits to it for the week, then hears the whole agreement and says yes to that too.
+    assert any(who == "Maya" and "I'd do the box breathing" in text for who, text in said)
+    agreed = next(i for i, (_, text) in enumerate(said) if "five minutes of box breathing" in text)
+    speaker, words = said[agreed]
+    assert speaker == "Therapist"
+    assert "in, hold, out, hold, four seconds each" in words
+    assert "half past nine in the evening on Monday, Wednesday, Friday and Sunday" in words
+    assert "starting today, Monday, January 4" in words
+    assert "If it feels uncomfortable, stop and go back to your normal breathing" in words
+    assert said[agreed + 1][0] == "Maya" and said[agreed + 1][1].startswith("Yes")
+
+    # A summary may repeat any of these words, so nothing in the session may rule the holds out.
+    assert not [text for _, text in said if RULES_OUT_HOLDS.search(text)]
+    assert not any("longer breath out" in text or "normal pace" in text for _, text in said)
+
+
 def test_the_session_is_today_where_the_visitor_is(site):
     late = datetime(2027, 1, 4, 21, 30, tzinfo=UTC)
     freeze(site.monkeypatch, late)
@@ -263,6 +298,17 @@ def test_the_summary_prefills_two_schedules_and_leaves_one_time_open(site):
         "duration_days": None,
     }
     assert read(site.first.get(CYCLE))["stage"] == "review_plan"
+
+
+def test_the_approved_breathing_is_box_breathing_and_keeps_its_holds(site):
+    _, actions = started(site.first)
+    settings = actions["practise_relaxation_breathing"]["settings"]
+    assert settings["technique"] == "Box breathing" and settings["duration_minutes"] == 5
+    steps = re.findall(r"breathe in|breathe out|hold", settings["exact_task"].casefold())
+    assert steps == ["breathe in", "hold", "breathe out", "hold"]
+    assert settings["limits"] == "Stop and breathe normally if it feels uncomfortable"
+    agreed = [settings[name] for name in ("exact_task", "technique", "limits")]
+    assert not [text for text in agreed if RULES_OUT_HOLDS.search(text)]
 
 
 def test_nothing_moves_before_the_patient_confirms_the_plan(site):

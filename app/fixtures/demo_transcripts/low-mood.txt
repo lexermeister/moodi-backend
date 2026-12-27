@@ -38,22 +38,24 @@ Maya: My shoulders were up by my ears. It's like that most evenings. I check my 
 Therapist: What are you hoping the email will tell you?
 Maya: That nothing has gone wrong. Sometimes it helps. Mostly I just take the whole day to bed with me.
 Therapist: Would you like to try something here for a couple of minutes? Then you can decide whether it's any use to you.
-Maya: Okay. As long as I don't have to hold my breath. I get worried I'm doing it wrong.
-Therapist: No holding. Let your feet rest on the floor and breathe at your normal pace. If it's comfortable, let the breath out be slightly longer than the breath in. Where is your tension right now, from zero to ten?
+Maya: Okay. As long as it's simple. I get worried I'm doing it wrong.
+Therapist: It's called box breathing, and it has four equal parts. Breathe in for four seconds, hold for four, breathe out for four, hold for four. Keep it comfortable, and go back to your normal breathing whenever you want. Would you like to try that?
+Maya: Yes. In, hold, out, hold. I can count to four.
+Therapist: Let your feet rest on the floor. Where is your tension right now, from zero to ten?
 Maya: Seven. I didn't notice until you asked.
 Therapist: Take your time. You can stop whenever you like.
-Maya: Okay. My shoulders have come down a bit. I'd say five.
+Maya: Okay. The holds felt fine, they're short. My shoulders have come down a bit. I'd say five.
 Therapist: And your mind?
 Maya: Still going through my list. But it feels less like an emergency.
 Therapist: That's a good way to put it. Your mind doesn't have to go quiet for this to be useful. It gives you a small gap between the day and going to bed.
 Maya: A gap would be nice. Usually there isn't one.
 Therapist: Is this something you'd want to try on your own during the week?
-Maya: Yes, before bed, once I've written down my mood. Not every day, though. If I promise every day, I'll miss one and give up.
+Maya: Yes. I'd do the box breathing before bed, once I've written down my mood. Not every day, though. If I promise every day, I'll miss one and give up.
 Therapist: How many evenings feels realistic?
 Maya: Four. {breathing_days}. I'll start that today as well, {session_day}.
 Therapist: What time, and for how long?
 Maya: Five minutes at half past nine in the evening, so I can settle before I go to bed.
-Therapist: So that's five minutes of slow breathing with a longer breath out, at half past nine in the evening on {breathing_days}, starting today, {session_day}. If it feels uncomfortable, just go back to your normal breathing.
+Therapist: So that's five minutes of box breathing, in, hold, out, hold, four seconds each, at half past nine in the evening on {breathing_days}, starting today, {session_day}. If it feels uncomfortable, stop and go back to your normal breathing.
 Maya: Yes. And remind me at half past nine, please, or the email will win. I'd also like to write down the tension number before and after, like we just did.
 Therapist: That would be useful to look at together. It may drop, or it may not. Either one tells us something.
 Maya: Okay.

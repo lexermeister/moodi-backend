@@ -38,14 +38,14 @@ EMAIL = (
     "I'll email my manager and ask which deadline comes first, so I can focus on the right thing."
 )
 TODO_TITLE = "Ask which deadline comes first"
-TECHNIQUE = "Slow breathing"
+TECHNIQUE = "Box breathing"
 TAKEAWAYS = (
     "When you’re low, the harder moments come back first and the easier ones are easy to miss.",
     "Asking a question isn’t the same as failing.",
 )
 AGREED = (
     "Rate your whole day from 0 to 10 every evening, with a short note if something stands out.",
-    "Do five minutes of slow breathing on four evenings, so you can settle before you go to bed.",
+    "Do five minutes of box breathing on four evenings, so you can settle before you go to bed.",
     "Email your manager to ask which deadline comes first, so you can focus on the right thing.",
 )
 NEXT_TIME = ("Your mood through the week, the tension ratings, and how it went with your manager.",)
@@ -119,14 +119,14 @@ def session_summary(data: dict) -> SessionInsightsResult:
         PracticeCandidate(
             id="C2",
             type="practise_relaxation_breathing",
-            exact_task="Breathe slowly with a slightly longer breath out",
+            exact_task="Breathe in, hold, breathe out, hold, four seconds each",
             technique=TECHNIQUE,
             duration_minutes=5,
-            limits="Go back to normal breathing if it feels uncomfortable",
+            limits="Stop and breathe normally if it feels uncomfortable",
             frequency="Four evenings",
             timing="Half past nine in the evening",
             source_excerpt=BREATHING,
-            source_ids=said(BREATHING, "So that's five minutes of slow breathing"),
+            source_ids=said(BREATHING, "So that's five minutes of box breathing"),
             suggested_schedule=SuggestedSchedule(
                 date=day,
                 time="21:30",
@@ -219,7 +219,7 @@ def brief(data: dict) -> GeneratedPreSessionBrief:
             "text": None,
             "bullets": [
                 "The harder moments were the first to come back when you looked at the week.",
-                "You agreed on an evening check-in, slow breathing on some evenings, and one "
+                "You agreed on an evening check-in, box breathing on some evenings, and one "
                 "question for your manager.",
             ],
             "evidence_ids": ids["reviewed_recap"],
