@@ -321,6 +321,7 @@ MOODI_REVIEW_MAYA=1 MOODI_REVIEW_SCREENSHOTS=/tmp/maya uv run --locked python -m
 | `review` | The summary review on a phone: one way to the transcript, an approved check-in that can still be edited, and Back that returns to the review |
 | `late` | An action whose save finishes after the person is back on Home appears there by itself |
 | `samples` | Only Maya's sample is labelled “Full demo flow”, and it loads the same session as the top button |
+| `appointment` | The next session at the end of the summary, at 320 and 390 pixels: confirm, replace, change, dismiss, a missing time, a changed summary and an older server. Journey shows the saved value, and nothing is saved without a tap |
 | `reminders` | Each reminder opens its own kind of action, and time can't move under an open one |
 | `phone`, `small` | The same at 390 and 320 pixels |
 | `hiding` | Hidden controls stay hidden after a reload, and starting over asks first |
