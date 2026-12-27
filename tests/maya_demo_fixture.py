@@ -286,22 +286,40 @@ def brief(data: dict) -> GeneratedPreSessionBrief:
             "including easier and harder moments."
         )
         if own:
-            text = f"You wrote “{own[0]['context']}”."
+            text = f"You used the agreed mood check-in. You wrote “{own[0]['context']}”."
         add_homework(own or check_ins, text)
-    points = [
-        ("Is it still clear which work deadline comes first?", "todo_outcome"),
-        ("What was going on around the time a breathing practice stopped early?", "practice"),
-        ("What was different about the easier days?", "check_in"),
+    # New topics rather than restating a resolved homework outcome. Each question is
+    # based on a different report, and the fixture never adds a topic without that record.
+    discussion = []
+    used = set()
+
+    def ask(records, question):
+        if item := next((item for item in records if item["id"] not in used), None):
+            used.add(item["id"])
+            discussion.append({"text": question, "evidence_ids": [item["id"]]})
+
+    work = [
+        item
+        for item in check_ins
+        if any(
+            word in (item.get("context") or "")
+            for word in ("laptop again after dinner", "late request", "skipped lunch")
+        )
     ]
+    if work:
+        ask(work, "What made work difficult to leave behind at the end of the day?")
+    bedtime = [item for item in practice if "without my email" in (item.get("notes") or "")]
+    if bedtime:
+        ask(bedtime, "What was different on the evening you were able to leave your email behind?")
+    easier = [item for item in check_ins if "more okay days" in (item.get("context") or "")]
+    if easier:
+        ask(easier, "What was different about the easier days?")
+    # If a shorter fictional interval has no last-day reflection, use just its actual new topics.
     return GeneratedPreSessionBrief.model_validate(
         {
             "sections": sections,
             "key_insights": insights,
-            "discussion": [
-                {"text": text, "evidence_ids": ids[kind][:3]}
-                for text, kind in points
-                if kind in ids
-            ],
+            "discussion": discussion,
         }
     )
 
