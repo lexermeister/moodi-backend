@@ -2461,7 +2461,7 @@ class WaveAgent:
             assert collected is not None
             context = collected.context
             if collected.feeling and collected.feeling not in (context or ""):
-                context = "\n".join(filter(None, [context, collected.feeling]))
+                context = "\n".join(filter(None, [context, collected.feeling]))[:2000]
             initial = {
                 key: value
                 for key, value in {
@@ -2472,10 +2472,15 @@ class WaveAgent:
                 }.items()
                 if value is not None
             }
-            entry = self.actions.open_daily(
-                action.id, self.request.time_zone, adaptive=True, initial_answers=initial
-            )
             self.run.wave_mood = None
+            try:
+                entry = self.actions.open_daily(
+                    action.id, self.request.time_zone, adaptive=True, initial_answers=initial
+                )
+            except ActionConflictError:
+                return WaveReply(
+                    message="Your mood check-in isn’t open today."
+                ), "wave_left_unlogged"
             if entry.status == "confirmed":
                 return WaveReply(
                     message="You’ve already logged today’s mood."
