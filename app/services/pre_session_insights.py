@@ -138,7 +138,12 @@ class PreSessionInsightsService:
         # A fixed number of locks also bounds memory for requests with different recordings.
         self.locks = [Lock() for _ in range(16)]
         prompts = Path(__file__).resolve().parents[1] / "prompts"
-        self.prompt = (prompts / "pre_session_insights_v5.txt").read_text(encoding="utf-8")
+        self.prompt = (prompts / "pre_session_insights_v7.txt").read_text(encoding="utf-8")
+        self.continuity_prior_prompts = [
+            path.read_text(encoding="utf-8")
+            for version in (6, 5)
+            if (path := prompts / f"pre_session_insights_v{version}.txt").exists()
+        ]
         # The only difference in v4 is that it wrote one topic to discuss.
         self.one_topic_prompt = (prompts / "pre_session_insights_v4.txt").read_text(
             encoding="utf-8"
@@ -216,6 +221,15 @@ class PreSessionInsightsService:
             return None
         if cached.fingerprint == fingerprint:
             return cached
+        if any(
+            cached.fingerprint == self._fingerprint(interval, prior)
+            for prior in self.continuity_prior_prompts
+        ):
+            # Keep confirmed patient edits intact. An untouched older narrative can be
+            # regenerated in the new continuity format when the patient prepares again.
+            return (
+                self._migrate_cache(path, cached, fingerprint) if cached.reviewed_sections else None
+            )
         if cached.fingerprint == self._fingerprint(interval, self.one_topic_prompt):
             return self._migrate_cache(path, cached, fingerprint)
         if not any(item["kind"] == "todo_outcome" for item in interval.evidence) and (
@@ -303,6 +317,20 @@ class PreSessionInsightsService:
     def _saved(generated: GeneratedPreSessionBrief) -> SavedPreSessionBrief:
         """The points become a section like the others, for edits and links alike."""
         sections = [section.model_dump() for section in generated.sections]
+        if insights := generated.key_insights:
+            sections = [item for item in sections if item["key"] != "since_last_session"]
+            cited = dict.fromkeys(
+                identifier for insight in insights for identifier in insight.evidence_ids
+            )
+            sections.append(
+                {
+                    "key": "since_last_session",
+                    "text": None,
+                    "bullets": [insight.text for insight in insights],
+                    "priority_count": sum(insight.kind == "safety" for insight in insights),
+                    "evidence_ids": list(cited),
+                }
+            )
         if points := generated.discussion:
             cited = dict.fromkeys(item for point in points for item in point.evidence_ids)
             sections.append(
@@ -324,7 +352,7 @@ class PreSessionInsightsService:
             if any(item.get(field) for field in PATIENT_WORDS)
             or item.get("outcome") not in (None, "completed")
         }
-        return len(told) > 1 and len(result.discussion) < 2
+        return len(told) > 1 and len(result.discussion) + len(result.key_insights) < 2
 
     def _fingerprint(self, interval: IntervalEvidence, prompt: str | None = None) -> str:
         return self._digest(
@@ -695,7 +723,12 @@ class PreSessionInsightsService:
                     "duplicate_section", "Use each section key at most once."
                 )
             if section.key == "last_session":
-                if section.text is not None or not section.bullets or cited != {"reviewed_recap"}:
+                if (
+                    section.text is not None
+                    or not section.bullets
+                    or len(section.bullets) > 3
+                    or cited != {"reviewed_recap"}
+                ):
                     raise BriefValidationError(
                         "invalid_recap",
                         "For last_session, set text to null, write distinct bullets, "
@@ -735,6 +768,64 @@ class PreSessionInsightsService:
                     "or omit that section.",
                 )
             seen.add(section.key)
+        by_id = {item["id"]: item for item in evidence}
+        interval_kinds = {"check_in", "activity", "practice", "todo_completion", "todo_outcome"}
+        agreement_used: set[str] = set()
+        insight_texts: list[str] = []
+        homework_started = False
+        for insight in result.key_insights:
+            cited = set(insight.evidence_ids)
+            if not cited <= kinds.keys() or len(cited) != len(insight.evidence_ids):
+                raise BriefValidationError(
+                    "invalid_evidence_ids", "Key insights need supplied evidence IDs, once each."
+                )
+            interval_records = [by_id[item] for item in cited if kinds[item] in interval_kinds]
+            if not interval_records:
+                raise BriefValidationError(
+                    "missing_insight_record", "Use an actual interval report for every key insight."
+                )
+            if insight.kind == "homework":
+                homework_started = True
+                agreement = insight.agreement_id
+                if (
+                    agreement not in cited
+                    or kinds.get(agreement) != "reviewed_recap"
+                    or agreement in agreement_used
+                    or not any(
+                        agreement in item.get("agreement_ids", []) for item in interval_records
+                    )
+                ):
+                    raise BriefValidationError(
+                        "unlinked_homework",
+                        "Name one reviewed agreement and cite an actual report linked to it; "
+                        "one point per agreement.",
+                    )
+                agreement_used.add(agreement)
+            elif insight.agreement_id is not None or homework_started:
+                raise BriefValidationError(
+                    "safety_priority",
+                    "Safety insights have no agreement ID and come before homework.",
+                )
+            PreSessionInsightsService._check_prose([insight.text], insight.evidence_ids)
+            insight_texts.append(insight.text)
+        if "key_insights" in result.model_fields_set and seen & {"since_last_session", "mood"}:
+            raise BriefValidationError(
+                "duplicate_insights",
+                "Use key_insights instead of separate interval or mood narratives.",
+            )
+        # New structured outputs must not suppress all linked homework, provided safety has not
+        # used all four places. Older stored/fixture outputs remain readable.
+        if (
+            "key_insights" in result.model_fields_set
+            and not result.key_insights
+            and any(
+                item.get("agreement_ids") for item in evidence if item["kind"] in interval_kinds
+            )
+        ):
+            raise BriefValidationError(
+                "missing_homework",
+                "Include a key insight on a reviewed agreement with a linked report.",
+            )
         used: set[str] = set()
         for point in result.discussion:
             cited = set(point.evidence_ids)
@@ -750,7 +841,9 @@ class PreSessionInsightsService:
                     "Merge or drop points about the same thing.",
                 )
             used |= cited
-        PreSessionInsightsService._check_prose([point.text for point in result.discussion], used)
+        PreSessionInsightsService._check_prose(
+            insight_texts + [point.text for point in result.discussion], used
+        )
         if "reviewed_recap" in kinds.values() and "last_session" not in seen:
             raise BriefValidationError(
                 "missing_recap", "Include last_session when reviewed recap evidence is supplied."
@@ -767,7 +860,9 @@ class PreSessionInsightsService:
         for section in cached.brief.sections:
             bullets = [bullet.strip() for bullet in section.bullets]
             text = section.text.strip() if section.text is not None else "\n".join(bullets)
-            generated[section.key] = BriefSection(key=section.key, text=text, bullets=bullets)
+            generated[section.key] = BriefSection(
+                key=section.key, text=text, bullets=bullets, priority_count=section.priority_count
+            )
         fallback: dict[BriefSectionKey, str] = {
             "last_session": (
                 "A reviewed recap of your last session isn’t available yet."

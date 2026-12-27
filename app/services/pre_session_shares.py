@@ -237,7 +237,13 @@ class PreSessionShares:
             points = brief.reviewed_sections.get(section.key, section.bullets or [section.text])
             if not shared_points_are_fictional(section.key, points):
                 raise UnverifiedSampleText
-            sections.append(SharedReportSection(key=section.key, points=points))
+            sections.append(
+                SharedReportSection(
+                    key=section.key,
+                    points=points,
+                    priority_points=section.retained_priority_points(points),
+                )
+            )
         return SharedPreSessionReport(
             period_start=brief.period_start,
             period_end=brief.period_end,

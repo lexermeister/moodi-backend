@@ -132,6 +132,9 @@ class DemoReportLinks:
                     points=brief.reviewed_sections.get(
                         section.key, section.bullets or [section.text]
                     ),
+                    priority_points=section.retained_priority_points(
+                        brief.reviewed_sections.get(section.key, section.bullets or [section.text])
+                    ),
                 )
                 for section in brief.sections
             ],

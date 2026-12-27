@@ -8,11 +8,11 @@ const status = document.querySelector('#status');
 const context = document.querySelector('#context');
 const period = document.querySelector('#period');
 const headings = {
-  mood: 'How I felt',
-  since_last_session: 'What I did',
   last_session: 'Where we left off',
-  carry_forward: 'What to discuss',
+  since_last_session: 'Key insights',
+  carry_forward: 'Further discussion needed',
 };
+const NO_MOOD_INSIGHT = 'There isn’t enough information to summarize mood for this period.';
 const metricNames = { mood: 'Whole-day mood', energy: 'Energy', sleep_quality: 'Sleep quality', motivation: 'Motivation' };
 const outcomeNames = { completed: 'Completed', partly_completed: 'Partially completed', stopped_early: 'Stopped early', skipped: 'Skipped' };
 const scheduleNames = { unknown: 'Schedule unknown', unscheduled: 'No set schedule' };
@@ -39,7 +39,7 @@ function disclosure(label, content, accessibleLabel) {
   const mark = node('span', null, 'disclosure-mark');
   mark.setAttribute('aria-hidden', 'true');
   if (accessibleLabel) summary.setAttribute('aria-label', accessibleLabel);
-  summary.append(node('span', label), mark);
+  summary.append(typeof label === 'string' ? node('span', label) : label, mark);
   details.append(summary, content);
   return details;
 }
@@ -64,22 +64,13 @@ function actionRow(action) {
     heading.append(node('p', scheduleNames[action.schedule], 'muted'));
   }
   item.append(heading);
-  if (action.records.length === 1) item.append(recordDetail(action.records[0]));
-  if (action.records.length > 1 || action.in_progress) {
-    const outcomes = node('ul', null, 'outcomes');
-    outcomes.setAttribute('role', 'list');
-    if (action.records.length > 1) {
-      for (const [outcome, label] of Object.entries(outcomeNames)) {
-        const count = action.records.filter(record => record.outcome === outcome).length;
-        if (count) outcomes.append(node('li', label + ' · ' + count, 'pill ' + outcome));
-      }
-    }
-    if (action.in_progress) outcomes.append(node('li', 'In progress', 'pill'));
-    item.append(outcomes);
-  } else if (!action.records.length) {
-    item.append(node('p', 'No outcome recorded', 'muted'));
+  const outcomes = node('span', null, 'outcomes');
+  for (const [outcome, label] of Object.entries(outcomeNames)) {
+    const count = action.records.filter(record => record.outcome === outcome).length;
+    if (count) outcomes.append(node('span', label + (action.records.length > 1 ? ' · ' + count : ''), 'pill ' + outcome));
   }
-  if (action.records.length > 1) {
+  if (action.in_progress) outcomes.append(node('span', 'In progress', 'pill'));
+  if (action.records.length) {
     const records = node('ul', null, 'record-list');
     records.setAttribute('role', 'list');
     for (const record of action.records) {
@@ -87,8 +78,9 @@ function actionRow(action) {
       row.append(recordDetail(record));
       records.append(row);
     }
-    item.append(disclosure('Recorded outcomes', records, 'Recorded outcomes for ' + action.title));
-  }
+    item.append(disclosure(outcomes, records, 'Recorded outcomes for ' + action.title));
+  } else if (action.in_progress) item.append(outcomes);
+  else item.append(node('p', 'No outcome recorded', 'muted'));
   return item;
 }
 
@@ -216,32 +208,35 @@ function render(data) {
     period.prepend(dateNode(start, format), ' – ');
   }
   const sections = [];
-  for (const [key, title] of Object.entries(headings)) {
-    const content = data.sections.find(section => section.key === key);
-    if (!content) continue;
-    const { points } = content;
-    if (!points.length && key !== 'since_last_session' && key !== 'mood') continue;
-    const section = reportSection(key, title, key === 'carry_forward' ? 'section discussion' : 'section');
-    if (key === 'mood') section.append(moodEvidence(data));
-    if (key === 'since_last_session') {
-      if (data.facts.actions.length) {
-        const actions = node('ul', null, 'action-list');
-        actions.setAttribute('role', 'list');
-        actions.append(...data.facts.actions.map(actionRow));
-        section.append(actions);
-      } else {
-        section.append(node('p', 'No agreed actions in this report.', 'muted'));
-      }
-    }
-    if (points.length > 1 || (key === 'last_session' && points.length)) {
+  const pointsFor = key => data.sections.find(section => section.key === key)?.points ?? [];
+  const addPoints = (key, title, points, bulleted) => {
+    if (!points.length) return;
+    const section = reportSection(key, title, key === 'carry_forward' ? 'section discussion' : key === 'priority' ? 'section priority' : 'section');
+    if (bulleted) {
       const list = node('ul', null, 'recap');
       list.append(...points.map(point => node('li', point)));
       section.append(list);
-    } else if (points.length === 1) {
-      section.append(node('p', points[0], 'copy'));
-    }
+    } else section.append(node('p', points[0], 'copy'));
     sections.push(section);
-  }
+  };
+  const priority = data.sections.find(section => section.key === 'since_last_session')?.priority_points ?? [];
+  addPoints('priority', 'Important for this session', priority, true);
+  addPoints('last_session', headings.last_session, pointsFor('last_session'), true);
+  const progress = reportSection('progress', 'What has been done', 'section');
+  progress.append(moodEvidence(data), node('h3', 'Agreed actions'));
+  if (data.facts.actions.length) {
+    const actions = node('ul', null, 'action-list');
+    actions.setAttribute('role', 'list');
+    actions.append(...data.facts.actions.map(actionRow));
+    progress.append(actions);
+  } else progress.append(node('p', 'No agreed actions in this report.', 'muted'));
+  sections.push(progress);
+  const insights = [...new Map([...pointsFor('since_last_session'), ...pointsFor('mood')]
+    .filter(point => point !== NO_MOOD_INSIGHT && !priority.includes(point))
+    .map(point => [point.trim().toLowerCase(), point])).values()];
+  addPoints('since_last_session', headings.since_last_session, insights, true);
+  const discussion = pointsFor('carry_forward');
+  addPoints('carry_forward', headings.carry_forward, discussion, discussion.length > 1);
   if (data.note) {
     const note = reportSection('note', 'Personal note');
     note.append(node('p', data.note, 'copy'));

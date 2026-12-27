@@ -45,6 +45,10 @@ class SampleSharedLink(StrictModel):
 class SharedReportSection(StrictModel):
     key: BriefSectionKey
     points: list[str]
+    # Reviewed safety statements still present in the snapshot, not raw evidence or labels.
+    priority_points: list[str] = Field(
+        default_factory=list, max_length=4, exclude_if=lambda points: not points
+    )
 
 
 class SharedPreSessionReport(StrictModel):

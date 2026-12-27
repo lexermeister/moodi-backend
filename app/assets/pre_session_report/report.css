@@ -85,3 +85,5 @@ details[open] > summary .disclosure-mark::before { content: "−"; }
 .trace { stroke: var(--accent); stroke-width: 2; }
 .date-axis { grid-column: 2; display: flex; flex-wrap: wrap; justify-content: space-between; gap: .125rem .5rem; }
 .date-axis > :only-child { margin-inline: auto; }
+
+.priority { background: #fff3f5; }
