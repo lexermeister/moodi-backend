@@ -1,3 +1,4 @@
+from contextlib import nullcontext
 from typing import Annotated
 from uuid import UUID
 
@@ -6,6 +7,7 @@ from fastapi import APIRouter, File, HTTPException, Request, UploadFile, status
 from app.api.workspace_sessions import workspace_services
 from app.core.logging import get_logger
 from app.schemas.recordings import RecordingResponse
+from app.services.demo_cycle import DemoCycleBlocked
 from app.services.recording_storage import (
     EmptyRecordingError,
     InvalidRecordingTypeError,
@@ -29,9 +31,17 @@ def create_recording(
     file: Annotated[UploadFile, File(description="M4A, AAC, or WAV audio file")],
 ) -> RecordingResponse:
     storage = get_recording_storage(request)
+    demo = workspace_services(request).demo_cycle
 
     try:
-        saved = storage.save(file)
+        with demo.own_recording() if demo else nullcontext():
+            saved = storage.save(file)
+    except DemoCycleBlocked as error:
+        logger.warning(
+            "Rejected recording upload because the workspace is on demo time. | "
+            "event=recording_upload_rejected reason=demo_time"
+        )
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(error)) from error
     except EmptyRecordingError as error:
         logger.warning(
             "Rejected recording upload because the audio file is empty. | "

@@ -1,9 +1,16 @@
-"""Offline provider output grounded in the built-in Low Mood and Activation sample."""
+"""Offline provider output for a fictional session with one walk and one note to agree on.
+
+It was the first Maya sample. The app now ships a different one, and these checks keep the older
+session so that they still cover an activity and a one-off to-do. See `maya_demo_fixture` for the
+current sample.
+"""
 
 import json
 from datetime import date, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 
+from app.api import demo_transcripts as demo_transcripts_api
 from app.schemas.session_insights import (
     EnjoyableActivityCandidate,
     InsightBullet,
@@ -13,7 +20,19 @@ from app.schemas.session_insights import (
     TodoCandidate,
     TodoWordingResult,
 )
+from app.services import demo_transcripts
 from tests.test_session_insights import FakeOpenAIClient
+
+WALK_SESSION = str(Path(__file__).parent / "fixtures" / "walk-and-note-session.txt")
+
+
+def load_walk_session(patch=setattr) -> None:
+    """Serve the older session as the first sample, dated two days ago like the other samples."""
+    cases = demo_transcripts._CASES | {demo_transcripts.MAYA_CASE: (WALK_SESSION, "Maya")}
+    patch(demo_transcripts, "_CASES", cases)
+    # Without Maya's week, the sample has no demo clock story of its own.
+    patch(demo_transcripts_api, "MAYA_CASE", None)
+
 
 SUMMARY = "Wearing shoes made it easier to go downstairs."
 SECOND_POINT = "You want to find out whether you can start before you feel ready."

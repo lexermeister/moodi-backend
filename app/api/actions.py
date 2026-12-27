@@ -1,4 +1,4 @@
-from datetime import UTC, date, datetime
+from datetime import date
 from typing import Annotated, Never
 from uuid import UUID
 
@@ -557,5 +557,5 @@ def export_mood_entries(
     return MoodEntryExportResponse(
         action=action,
         entries=entries,
-        exported_at=datetime.now(UTC),
+        exported_at=service.now(),
     )

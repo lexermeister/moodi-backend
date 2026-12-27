@@ -615,6 +615,26 @@ class OpenAIPreSessionGenerator(_OpenAIInsightsClient):
     def generate(
         self, recording_id: UUID | None, prompt: str, input_data: dict[str, object]
     ) -> GeneratedPreSessionBrief:
+        # Provider-only, compact evidence labels avoid UUID transcription errors. The
+        # service still validates original record IDs against the unchanged evidence.
+        evidence = input_data.get("evidence", [])
+        assert isinstance(evidence, list)
+        id_to_alias = {item["id"]: f"E{i}" for i, item in enumerate(evidence, 1)}
+        aliases = {alias: identifier for identifier, alias in id_to_alias.items()}
+
+        def compact(value):
+            if isinstance(value, dict):
+                return {
+                    key: id_to_alias.get(item, item)
+                    if key in {"id", "evidence_id"} and isinstance(item, str)
+                    else compact(item)
+                    for key, item in value.items()
+                }
+            if isinstance(value, list):
+                return [compact(item) for item in value]
+            return value
+
+        provider_input = compact(input_data)
         client = self._get_client()
         started_at = monotonic()
         try:
@@ -622,8 +642,13 @@ class OpenAIPreSessionGenerator(_OpenAIInsightsClient):
                 model=self.model,
                 reasoning={"effort": self.reasoning_effort},
                 input=[
-                    {"role": "system", "content": prompt},
-                    {"role": "user", "content": json.dumps(input_data, ensure_ascii=False)},
+                    {
+                        "role": "system",
+                        "content": prompt
+                        + "\nEvidence identifiers are short labels (E1, E2, etc.). "
+                        "Copy them exactly into evidence_ids only; never put them in visible text.",
+                    },
+                    {"role": "user", "content": json.dumps(provider_input, ensure_ascii=False)},
                 ],
                 text_format=GeneratedPreSessionBrief,
                 store=False,
@@ -656,6 +681,11 @@ class OpenAIPreSessionGenerator(_OpenAIInsightsClient):
             request_id,
             round((monotonic() - started_at) * 1000),
         )
+        for section in result.sections:
+            section.evidence_ids = [
+                aliases.get(identifier, "invalid-provider-label:" + identifier)
+                for identifier in section.evidence_ids
+            ]
         return result
 
 

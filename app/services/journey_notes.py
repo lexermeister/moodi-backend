@@ -4,6 +4,7 @@ Nothing here reaches a reminder, a summary or a shared report. Wave can find a n
 person asks about it, which is the only time a saved note reaches a model.
 """
 
+from collections.abc import Callable
 from datetime import UTC, date, datetime
 from pathlib import Path
 from threading import RLock
@@ -30,7 +31,8 @@ class JourneyNoteStorageError(Exception):
 
 
 class JourneyNoteService:
-    def __init__(self, directory: Path) -> None:
+    def __init__(self, directory: Path, now: Callable[[], datetime] | None = None) -> None:
+        self.now = now or (lambda: datetime.now(UTC))
         self.directory = directory / FOLDER
         self._lock = RLock()
 
@@ -64,7 +66,7 @@ class JourneyNoteService:
         with self._lock:
             if self._path(note_id).exists():
                 return self._read(self._path(note_id))
-            now = datetime.now(UTC)
+            now = self.now()
             return self._write(
                 JourneyNote(
                     id=note_id,
@@ -87,7 +89,7 @@ class JourneyNoteService:
                 JourneyNote.model_validate(
                     note.model_dump()
                     | changes
-                    | {"revision": note.revision + 1, "updated_at": datetime.now(UTC)}
+                    | {"revision": note.revision + 1, "updated_at": self.now()}
                 )
             )
 

@@ -1,0 +1,334 @@
+"""Offline provider for Maya's week. Every word it returns is written here, not by a live model.
+
+It quotes the real transcript, so the normal pipeline still checks the evidence, dates and wording.
+"""
+
+import json
+from datetime import date, timedelta
+from types import SimpleNamespace
+
+from app.schemas.mood_preparation import MoodOpening
+from app.schemas.mood_reminders import MoodReminderDecision
+from app.schemas.pre_session_insights import GeneratedPreSessionBrief
+from app.schemas.reminder_context import ReminderContextCheck, ReminderContextReply
+from app.schemas.session_insights import (
+    InsightBullet,
+    InsightFact,
+    InsightSection,
+    PracticeCandidate,
+    RecordMoodCandidate,
+    SessionInsightsResult,
+    SuggestedSchedule,
+    TodoCandidate,
+    TodoWording,
+    TodoWordingResult,
+)
+from app.services.demo_transcripts import maya_todo_day
+from app.services.demo_week import is_scripted_mood
+from app.services.session_insights import _default_mood_configuration
+from tests.test_agent import PlannerFixture, mock_check_in_models
+from tests.test_wave_agent import answer, mock_wave
+
+WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+MOOD = "every evening at nine"
+BREATHING = "Five minutes at eight in the morning, so I can settle before I open anything."
+EMAIL = (
+    "I'll email my manager and ask which deadline comes first, so I can focus on the right thing."
+)
+TODO_TITLE = "Ask which deadline comes first"
+TECHNIQUE = "Slow breathing"
+TAKEAWAYS = (
+    "When you’re low, the harder moments come back first and the easier ones are easy to miss.",
+    "Asking a question isn’t the same as failing.",
+)
+AGREED = (
+    "Rate your whole day from 0 to 10 every evening, with a short note if something stands out.",
+    "Do five minutes of slow breathing on three mornings, so you can settle before you open "
+    "anything.",
+    "Email your manager to ask which deadline comes first, so you can focus on the right thing.",
+)
+NEXT_TIME = ("Your mood through the week, the tension ratings, and how it went with your manager.",)
+REMINDERS = {
+    "so I can settle before I open anything": "A little quiet before the day gets going.",
+    "so I can focus on the right thing": "One question could make the first step clearer.",
+}
+MOOD_CARD = "A minute for today, so the okay parts count too."
+MOOD_INTRODUCTION = "You wanted a record of the ordinary days as well as the hard ones."
+
+
+def session_summary(data: dict) -> SessionInsightsResult:
+    segments = data["segments"]
+    day = date.fromisoformat(data["session_date"])
+
+    def said(*quotes: str) -> list[str]:
+        """Point at the turns that hold these words. The real validator checks them again."""
+        return [
+            next(segment["id"] for segment in segments if quote in segment["text"])
+            for quote in quotes
+        ]
+
+    breathing_days = [day + timedelta(days=days) for days in (2, 4, 6)]
+    common = {"state": "review_ready", "actor": "client"}
+    facts = [
+        InsightFact(
+            id="F1",
+            kind="client_report",
+            text=TAKEAWAYS[0],
+            source_ids=said("When I'm low, I can only find the low bits"),
+        ),
+        InsightFact(
+            id="F2",
+            kind="client_report",
+            text=TAKEAWAYS[1],
+            source_ids=said("asking a question isn't the same as failing"),
+        ),
+        InsightFact(
+            id="F3",
+            kind="decision",
+            text=NEXT_TIME[0],
+            source_ids=said("Next time, let's look at your mood through the week"),
+        ),
+    ]
+    candidates = [
+        RecordMoodCandidate(
+            id="C1",
+            type="record_mood",
+            exact_task="Rate your mood for the whole day and add a short note if you want to",
+            source_excerpt="Every evening, weekends too.",
+            frequency="Every evening",
+            timing="Nine in the evening",
+            reference_period="whole day",
+            start_date=day + timedelta(days=1),
+            end_date=None,
+            configuration=_default_mood_configuration(),
+            unknowns=[],
+            source_ids=said("Every evening, weekends too.", MOOD),
+            suggested_schedule=SuggestedSchedule(
+                date=day + timedelta(days=1),
+                time="21:00",
+                time_zone=None,
+                time_required=True,
+                days=list(WEEKDAYS),
+                duration_days=None,
+            ),
+            **common,
+        ),
+        PracticeCandidate(
+            id="C2",
+            type="practise_relaxation_breathing",
+            exact_task="Breathe slowly with a slightly longer breath out",
+            technique=TECHNIQUE,
+            duration_minutes=5,
+            limits="Go back to normal breathing if it feels uncomfortable",
+            frequency="Three mornings",
+            timing="Eight in the morning",
+            source_excerpt=BREATHING,
+            source_ids=said(BREATHING, "So that's five minutes of slow breathing"),
+            suggested_schedule=SuggestedSchedule(
+                date=breathing_days[0],
+                time="08:00",
+                time_zone=None,
+                time_required=True,
+                days=[WEEKDAYS[item.weekday()] for item in breathing_days],
+                duration_days=None,
+            ),
+            **common,
+        ),
+        TodoCandidate(
+            id="C3",
+            type="todo",
+            title=TODO_TITLE,
+            exact_task="Email my manager and ask which deadline comes first",
+            timing=f"By {maya_todo_day(day):%A}, {maya_todo_day(day):%B} {maya_todo_day(day).day}",
+            source_excerpt=EMAIL,
+            source_ids=said(EMAIL, "I'll look at my calendar and pick a time later"),
+            suggested_schedule=SuggestedSchedule(
+                date=maya_todo_day(day), time=None, time_zone=None, duration_days=None
+            ),
+            **common,
+        ),
+    ]
+    return SessionInsightsResult(
+        session_id=data["session_id"],
+        source_version=data["source_version"],
+        status="draft",
+        coverage_note=None,
+        primary_variant="P01",
+        secondary_variant=None,
+        selection_note="Planning small steps after a hard week.",
+        facts=facts,
+        action_candidates=candidates,
+        sections=[
+            InsightSection(
+                key="key_takeaways",
+                heading="Key takeaways",
+                bullets=[
+                    InsightBullet(text=text, fact_ids=[fact], candidate_ids=[], module=None)
+                    for text, fact in zip(TAKEAWAYS, ("F1", "F2"), strict=True)
+                ],
+            ),
+            InsightSection(
+                key="agreements",
+                heading="What you agreed",
+                bullets=[
+                    InsightBullet(text=text, fact_ids=[], candidate_ids=[item.id], module=None)
+                    for text, item in zip(AGREED, candidates, strict=True)
+                ],
+            ),
+            InsightSection(
+                key="next_time",
+                heading="For next time",
+                bullets=[
+                    InsightBullet(text=NEXT_TIME[0], fact_ids=["F3"], candidate_ids=[], module=None)
+                ],
+            ),
+        ],
+        review_flags=[],
+    )
+
+
+def todo_wording(data: dict) -> TodoWordingResult:
+    [task] = data["tasks"]
+    source = next(turn for turn in task["nearby_turns"] if turn["text"] == EMAIL)
+    return TodoWordingResult(
+        tasks=[
+            TodoWording(
+                candidate_id=task["candidate_id"],
+                decision="keep",
+                title=TODO_TITLE,
+                brief="Email your manager and ask which deadline comes first.",
+                points=[{"label": "Keep in mind", "text": "One question, no long explanation."}],
+                behavior_source_id=source["id"],
+                behavior_excerpt="I'll email my manager and ask which deadline comes first",
+            )
+        ]
+    )
+
+
+def brief(data: dict) -> GeneratedPreSessionBrief:
+    """Words for the report. Its numbers, chart and outcomes come from the saved records."""
+    ids: dict[str, list[str]] = {}
+    for item in data["evidence"]:
+        ids.setdefault(item["kind"], []).append(item["id"])
+    sections = [
+        {
+            "key": "last_session",
+            "text": None,
+            "bullets": [
+                "The harder moments were the first to come back when you looked at the week.",
+                "You agreed on an evening check-in, slow breathing on some mornings, and one "
+                "question for your manager.",
+            ],
+            "evidence_ids": ids["reviewed_recap"],
+        }
+    ]
+    done = [*ids.get("todo_outcome", []), *ids.get("practice", [])]
+    if done:
+        sections.append(
+            {
+                "key": "since_last_session",
+                "text": "You asked your manager which deadline comes first. Breathing before the "
+                "day started eased your tension on most mornings, and one was cut short by a "
+                "call.",
+                "bullets": [],
+                "evidence_ids": done,
+            }
+        )
+    if ids.get("check_in"):
+        # A real model may repeat what someone wrote, so this one does.
+        own = [
+            f"You wrote “{item['context']}”."
+            for item in data["evidence"]
+            if item["kind"] == "check_in"
+            and item.get("context")
+            and not is_scripted_mood(item["mood_value"], item["context"])
+        ]
+        varied = "Your days varied. You noticed more okay days than you would have guessed."
+        sections += [
+            {
+                "key": "mood",
+                "text": " ".join([*own, varied]),
+                "bullets": [],
+                "evidence_ids": ids["check_in"],
+            },
+            {
+                "key": "carry_forward",
+                "text": "What was different about the easier days?",
+                "bullets": [],
+                "evidence_ids": ids["check_in"][:3],
+            },
+        ]
+    return GeneratedPreSessionBrief.model_validate({"sections": sections})
+
+
+def reminder(kind: type, data: dict):
+    if kind is MoodReminderDecision:
+        source = data["sources"][0]["id"]
+        opening = MoodOpening(
+            introduction=MOOD_INTRODUCTION,
+            reflection_prompt="How did today feel overall?",
+            source_ids=[source],
+        )
+        return MoodReminderDecision(
+            decision="send",
+            card_text=MOOD_CARD,
+            source_ids=[source],
+            opening=None if data["opening_already_saved"] else opening,
+        )
+    if kind is ReminderContextCheck:
+        return ReminderContextCheck(
+            same_meaning=True, nothing_added=True, names_nobody=True, kind=True
+        )
+    quotes = " ".join(data["sources"])
+    reason = next((item for item in REMINDERS if item in quotes), None)
+    return ReminderContextReply(reason=reason, text=REMINDERS.get(reason))
+
+
+def choose(facts: dict):
+    """The planner's side of the one check-in the presenter logs through Wave."""
+    if facts["pending_mood"]:
+        return answer("continue_wave_mood", mood_context=facts["message"])
+    if not facts["observations"]:
+        return answer("read_wave_actions")
+    names = [item["label"].casefold() for item in facts["observations"]["actions"]]
+    mood = next((index for index, name in enumerate(names) if "mood" in name), None)
+    score, _, note = facts["message"].partition(". ")
+    if mood is not None and "five" in score.casefold():
+        return answer(
+            "log_wave_mood",
+            matches=[mood],
+            mood_value=5,
+            mood_context=note.removesuffix(".") or None,
+            day_offset=0,
+        )
+    return answer("reply_wave", question="Thanks for telling me. I’m here to listen.")
+
+
+def maya_provider() -> PlannerFixture:
+    provider = PlannerFixture()
+    mock_check_in_models(provider).summary = {"text": "Lunch outside helped a little."}
+    parse = provider.responses.parse
+    provider.requests = []
+
+    def respond(**kwargs):
+        kind = kwargs["text_format"]
+        provider.requests.append(kind.__name__)
+        content = kwargs["input"][1]["content"]
+        if kind is SessionInsightsResult:
+            data = json.loads(content.split("\n", 1)[1])
+            if not any(EMAIL in segment["text"] for segment in data["segments"]):
+                return parse(**kwargs)
+            output = session_summary(data)
+        elif kind is TodoWordingResult:
+            output = todo_wording(json.loads(content))
+        elif kind is GeneratedPreSessionBrief:
+            output = brief(json.loads(content))
+        elif kind in (MoodReminderDecision, ReminderContextCheck, ReminderContextReply):
+            output = reminder(kind, json.loads(content))
+        else:
+            return parse(**kwargs)
+        return SimpleNamespace(output_parsed=output, _request_id="fictional-maya")
+
+    provider.responses.parse = respond
+    mock_wave(provider, choose)
+    return provider

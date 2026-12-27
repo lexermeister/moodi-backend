@@ -8,8 +8,9 @@ import pytest
 from app.schemas.actions import RecordMoodActionSettings
 from app.schemas.pre_session_insights import PreSessionRequest
 from tests.test_agent import guest, mock_check_in_models  # noqa: F401
+from tests.test_maya_demo import freeze
 from tests.test_wave_agent import answer
-from tests.test_wave_offers import Chat, ids, planner, write  # noqa: F401
+from tests.test_wave_offers import CHAT_ZONE, Chat, ids, planner, write  # noqa: F401
 from tests.wave_chat_fixture import fictional_actions
 
 MAYA = "Mood was 5 out of 10, and my energy was 3 out of 10."
@@ -302,8 +303,12 @@ def test_opening_something_else_never_answers_the_open_draft(mood_chat):
     assert chat.reply["failed"] and entries() == []
 
 
-def test_saved_energy_reaches_the_pre_session_facts_and_a_note_does_not(planner):  # noqa: F811
+# Midday, and the last hour of the UTC day, when it is already tomorrow where the chat is.
+@pytest.mark.parametrize("hour", [12, 23])
+def test_saved_energy_reaches_the_pre_session_facts_and_a_note_does_not(planner, monkeypatch, hour):  # noqa: F811
     client, fake, actions, use = planner
+    now = datetime(2027, 1, 5, hour, 30, tzinfo=UTC)
+    freeze(monkeypatch, now)
     mock_check_in_models(fake)
     write(actions, mood_plan("mood", "energy"))
     note = "I just had a fight with my boyfriend."
@@ -322,7 +327,7 @@ def test_saved_energy_reaches_the_pre_session_facts_and_a_note_does_not(planner)
         assert chat.tap("save")["changed"]
     key = client.headers["X-Moodi-Workspace"]
     insights = client.app.state.workspace_registry.services[key].pre_session_insights_service
-    found = insights._evidence(PreSessionRequest(time_zone="UTC"), datetime.now(UTC))
+    found = insights._evidence(PreSessionRequest(time_zone=CHAT_ZONE), now)
     values = {item.metric: [r.value for r in item.ratings] for item in found.facts.metrics}
     assert values == {"mood": [5], "energy": [3]}
     # A note is the person's to bring up. The generated summary and its facts never see it.

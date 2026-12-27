@@ -14,9 +14,10 @@ from starlette.applications import Starlette
 
 from app.core.config import Settings
 from app.main import create_app
+from tests.maya_demo_fixture import maya_provider
 from tests.test_private import app_for
 from tests.test_session_insights import FakeOpenAIClient
-from tests.therapist_review_fixture import fictional_review_provider
+from tests.therapist_review_fixture import fictional_review_provider, load_walk_session
 from tests.wave_chat_fixture import SEED_PATH, seed_workspace, wave_provider
 
 
@@ -39,8 +40,11 @@ def make_review_site(
     therapist_review: bool = False,
     agent: bool = False,
     wave_chat: bool = False,
+    maya: bool = False,
 ):
-    if wave_chat:
+    if maya:
+        provider = maya_provider()
+    elif wave_chat:
         provider = wave_provider()
     elif agent:
         from tests.test_agent import PlannerFixture, mock_check_in_models
@@ -108,11 +112,11 @@ def make_review_site(
             workspace_origin=f"http://127.0.0.1:{port}",
             workspace_web_dir=dist,
             recordings_dir=root / "demo",
-            therapist_review_demo_enabled=therapist_review,
+            therapist_review_demo_enabled=therapist_review or maya,
             agent_inspector_enabled=agent,
-            wave_agent_enabled=wave_chat,
-            mood_reminders_enabled=wave_chat,
-            contextual_reminders_enabled=wave_chat,
+            wave_agent_enabled=wave_chat or maya,
+            mood_reminders_enabled=wave_chat or maya,
+            contextual_reminders_enabled=wave_chat or maya,
             openai_api_key="fictional",
         ),
         provider,
@@ -160,6 +164,10 @@ async def exercise(dist: Path):
         therapist_review = os.environ.get("MOODI_REVIEW_THERAPIST") == "1"
         agent = os.environ.get("MOODI_REVIEW_AGENT") == "1"
         wave_chat = os.environ.get("MOODI_REVIEW_WAVE") == "1"
+        maya = os.environ.get("MOODI_REVIEW_MAYA") == "1"
+        if not maya:
+            # The other checks use the older sample, with its walk and its note.
+            load_walk_session()
         site = make_review_site(
             Path(directory),
             dist,
@@ -167,6 +175,7 @@ async def exercise(dist: Path):
             therapist_review=therapist_review,
             agent=agent,
             wave_chat=wave_chat,
+            maya=maya,
         )
         server = uvicorn.Server(uvicorn.Config(site, access_log=False))
         task = asyncio.create_task(server.serve(sockets=[sock]))
@@ -184,6 +193,8 @@ async def exercise(dist: Path):
                 script = "check_agent.cjs"
             if wave_chat:
                 script = "check_wave_chat.cjs"
+            if maya:
+                script = "check_maya_demo.cjs"
             runner = dist.parent / "scripts" / script
             process = await asyncio.create_subprocess_exec("node", str(runner), str(port))
             return await process.wait()

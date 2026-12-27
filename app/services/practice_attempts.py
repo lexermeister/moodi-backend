@@ -46,7 +46,9 @@ class PracticeAttemptService:
         directory: Path,
         action_service: ActionService,
         summarize_note: Callable[[str], str] | None = None,
+        now: Callable[[], datetime] | None = None,
     ) -> None:
+        self.now = now or (lambda: datetime.now(UTC))
         self.root = directory / "actions" / "entries"
         self.action_service = action_service
         self.summarize_note = summarize_note
@@ -121,9 +123,9 @@ class PracticeAttemptService:
                         "Practice attempt does not exist at that revision"
                     )
                 history = []
-                created_at = datetime.now(UTC)
+                created_at = self.now()
                 revision = 1
-            now = datetime.now(UTC)
+            now = self.now()
             attempt = PracticeAttempt(
                 **values,
                 id=attempt_id,

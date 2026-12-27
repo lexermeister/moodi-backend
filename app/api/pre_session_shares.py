@@ -103,7 +103,9 @@ def report_js() -> FileResponse:
 
 @public_router.post("/snapshot", dependencies=[Depends(require_same_origin)])
 def report_snapshot(request: Request) -> SharedPreSessionReport:
+    token = request.headers.get("X-Moodi-Report", "")
     with report_errors():
-        return request.app.state.pre_session_shares.read_link(
-            request.headers.get("X-Moodi-Report", "")
-        )
+        try:
+            return request.app.state.pre_session_shares.read_link(token)
+        except ReportUnavailable:
+            return request.app.state.demo_report_links.read_link(token)

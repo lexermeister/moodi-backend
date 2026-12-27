@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from threading import Lock
 from uuid import UUID, uuid4
@@ -13,13 +14,20 @@ from app.services.reminder_scheduler import DELIVERY_WINDOW, scheduled_instant
 class SessionReminderService:
     """Persist the next appointment and its preparation reminder together."""
 
-    def __init__(self, actions: ActionService, context: ReminderContextService, *, enabled: bool):
+    def __init__(
+        self,
+        actions: ActionService,
+        context: ReminderContextService,
+        *,
+        enabled: bool,
+        now: Callable[[], datetime] | None = None,
+    ) -> None:
         self.actions = actions
         self.context = context
         self.enabled = enabled
         self.path = actions.root / "session-reminder.json"
         self.lock = Lock()
-        self.now = lambda: datetime.now(UTC)
+        self.now = now or (lambda: datetime.now(UTC))
 
     def load(self) -> SessionReminderSettings:
         if self.path.is_symlink():

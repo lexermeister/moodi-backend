@@ -15,6 +15,8 @@ from scripts import evaluate_wave
 from scripts.evaluate_wave import CallLimitError, Meter, cost, run_chats, turn_issues
 from tests.wave_chat_fixture import fictional_actions, maya_actions, wave_provider
 
+# These checks use an agreed walk and an agreed note.
+pytestmark = pytest.mark.usefixtures("walk_session")
 USAGE = SimpleNamespace(
     input_tokens=3000,
     output_tokens=100,

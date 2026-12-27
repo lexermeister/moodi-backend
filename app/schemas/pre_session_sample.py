@@ -53,3 +53,5 @@ class SharedPreSessionReport(StrictModel):
     facts: IntervalFacts
     sections: list[SharedReportSection]
     note: Note | None = None
+    # Some records were made by the demo controls. The page says so.
+    simulated: bool = Field(default=False, exclude_if=lambda value: not value)

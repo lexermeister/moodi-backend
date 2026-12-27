@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import httpx
+import pytest
 from fastapi.testclient import TestClient
 
 from app.core.config import Settings
@@ -17,6 +18,9 @@ from tests.test_therapist_reviews import confirm_plan, create_sample, guest, gue
 from tests.test_todo_actions import todo_client
 from tests.test_wave_agent import answer, mock_wave, wave
 from tests.test_workspaces import open_workspace
+
+# These checks use an agreed walk and an agreed note.
+pytestmark = pytest.mark.usefixtures("walk_session")
 
 
 def outcome_request(action, day, outcome, *, recurring=False, note=None, previous=None):

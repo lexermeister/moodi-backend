@@ -2,6 +2,7 @@ import json
 import os
 import re
 import shutil
+from collections.abc import Callable
 from contextlib import AbstractContextManager, suppress
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
@@ -106,7 +107,9 @@ class ActionService:
         directory: Path,
         insights_service: SessionInsightsService,
         content_lock: AbstractContextManager | None = None,
+        now: Callable[[], datetime] | None = None,
     ) -> None:
+        self.now = now or (lambda: datetime.now(UTC))
         self.root = directory / "actions"
         self.actions_directory = self.root / "records"
         self.reviews_directory = self.root / "reviews"
@@ -215,7 +218,7 @@ class ActionService:
                 raise ActionConflictError("This candidate was activated with different settings")
             return self._review_with_current_action(existing)
 
-        reviewed_at = datetime.now(UTC)
+        reviewed_at = self.now()
         action: MoodAction | None = None
         review_disposition = "rejected"
         if request.disposition == "activate":
@@ -426,7 +429,7 @@ class ActionService:
             if isinstance(candidate, TodoCandidate)
             else uuid5(NAMESPACE_URL, f"moodi:{recording_id}:{draft.source_version}:{candidate.id}")
         )
-        reviewed_at = datetime.now(UTC)
+        reviewed_at = self.now()
         action: ActivityAction | PracticeAction | TodoAction | None = None
         reminder_path = self._recurring_reminder_path(action_id)
         if request.disposition == "activate":
@@ -659,7 +662,7 @@ class ActionService:
                 source_version=draft.source_version,
                 candidate_ids=candidate_ids,
                 action_ids=action_ids,
-                confirmed_at=datetime.now(UTC),
+                confirmed_at=self.now(),
             )
             self._atomic_write(path, confirmation.model_dump(mode="json"))
             return confirmation
@@ -1342,7 +1345,7 @@ class ActionService:
                 return action
             if action.schedule and action.schedule.repeat:
                 raise ActionConflictError("Choose the occurrence date for this repeating To-do.")
-            now = datetime.now(UTC)
+            now = self.now()
             return self._write_todo_outcome(
                 action, self._legacy_todo_completion_values(action, None, now), None, now
             )
@@ -1374,7 +1377,7 @@ class ActionService:
                     action_id,
                     ActionScheduleUpdate(schedule=schedule, expected_revision=action.revision),
                     available=True,
-                    now=datetime.now(UTC),
+                    now=self.now(),
                 )
             settings = action.settings.model_copy(update={"due_date": request.due_date})
             updated = action.model_copy(
@@ -1468,7 +1471,7 @@ class ActionService:
                 if action.schedule
                 else action.settings.preferred_time_zone or time_zone
             )
-            now = (at or datetime.now(UTC)).astimezone(ZoneInfo(zone_name))
+            now = (at or self.now()).astimezone(ZoneInfo(zone_name))
             today = now.date()
             matches = [
                 entry
@@ -1648,10 +1651,10 @@ class ActionService:
                     action_id,
                     ActionScheduleUpdate(schedule=schedule, expected_revision=action.revision),
                     available=available,
-                    now=now or datetime.now(UTC),
+                    now=now or self.now(),
                 )
             if enabled:
-                self._validate_reminder_enable(action, available, now or datetime.now(UTC))
+                self._validate_reminder_enable(action, available, now or self.now())
             updated = action.model_copy(
                 update={"reminders_enabled": enabled, "revision": action.revision + 1}
             )
@@ -1859,7 +1862,7 @@ class ActionService:
         with self._mutation_lock:
             entry = self.load_entry(action_id, entry_id)
             preparation = entry.ai_preparation
-            now = at or datetime.now(UTC)
+            now = at or self.now()
             extend_questions = (
                 preparation is not None
                 and preparation.status == "ready"
@@ -1966,7 +1969,7 @@ class ActionService:
                 raise ActionConflictError("Save your ratings before starting a reflection")
             if self.load_action(action_id).state != "active":
                 raise ActionConflictError("This Action is not active")
-            now = datetime.now(UTC)
+            now = self.now()
             current = entry.ai_reflection
             if current is not None:
                 if current.status == "ready" or (current.status == "unavailable" and not retry):
@@ -2014,7 +2017,7 @@ class ActionService:
             if not entry.values.summary_input():
                 return entry, False
             current = entry.ai_summary
-            now = datetime.now(UTC)
+            now = self.now()
             if current is not None and (
                 current.status == "ready"
                 or (current.status == "unavailable" and not retry)
@@ -2058,7 +2061,7 @@ class ActionService:
         if existing is not None and existing.values == request.values:
             return existing
 
-        now = datetime.now(UTC)
+        now = self.now()
         entry = self._next_entry(
             existing=existing,
             entry_id=entry_id,
@@ -2096,7 +2099,7 @@ class ActionService:
         self._ensure_revision(existing, request.expected_revision)
         self._validate_reflection_values(existing, request.values)
 
-        now = datetime.now(UTC)
+        now = self.now()
         entry = self._next_entry(
             existing=existing,
             entry_id=entry_id,
@@ -2139,7 +2142,7 @@ class ActionService:
             action_id=action_id,
             values=request.values,
             status="confirmed",
-            now=datetime.now(UTC),
+            now=self.now(),
             idempotency_key=existing.idempotency_key,
         )
         self._save_entry(entry)
@@ -2197,7 +2200,7 @@ class ActionService:
                 update={
                     "status": "cancelled",
                     "reason": "entry_deleted",
-                    "finished_at": datetime.now(UTC),
+                    "finished_at": self.now(),
                     "card": None,
                     "claim_id": None,
                     "claimed_at": None,

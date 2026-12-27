@@ -19,6 +19,8 @@ from tests.test_agent import guest, mock_check_in_models, review, sample  # noqa
 from tests.test_wave_agent import answer, mock_wave
 from tests.test_workspaces import ORIGIN, open_workspace
 
+CHAT_ZONE = "Europe/Belgrade"
+
 
 class Chat:
     """One conversation as the app holds it: ordered turns, and a tap refers to the last offer."""
@@ -35,7 +37,7 @@ class Chat:
             json={
                 "message": message,
                 "sequence": self.sequence,
-                "time_zone": "Europe/Belgrade",
+                "time_zone": CHAT_ZONE,
                 **extra,
             },
         )
