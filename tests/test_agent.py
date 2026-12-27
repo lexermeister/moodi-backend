@@ -344,13 +344,13 @@ def test_check_in_and_brief_share_only_verified_results(guest):
     )
     asked = reflect(client, path, entry)
     assert client.get(inspector).json()["events"][-1]["outcome"] == "reply_pending"
-    mood.reply_kind = "note"
+    mood.reply_kind = "finish"
     answered = answer(
         client, path, asked, "I stepped outside after calls and came back a little more alert."
     )
     finished = reflect(client, path, answered)
     snap = client.get(inspector).json()
-    assert snap["events"][-1]["outcome"] == "note_pending", snap
+    assert snap["events"][-1]["outcome"] == "check_in_pending", snap
     assert snap["status"] == "waiting_for_user"
     note = "Private session topic"
     reviewed = save(client, path, finished, session_note=note, current_step="review")

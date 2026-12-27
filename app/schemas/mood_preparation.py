@@ -9,6 +9,7 @@ from app.schemas.session_insights import StrictModel
 
 MAX_REFLECTION_QUESTIONS = 5
 MAX_SUMMARY_LENGTH = 450
+MAX_QUESTION_LENGTH = 240
 
 
 class OpenDailyMoodRequest(StrictModel):
@@ -106,7 +107,7 @@ class PrepareMoodReflectionRequest(StrictModel):
 
 class MoodReflectionAnswer(StrictModel):
     question_id: UUID | None = None
-    question: str | None = Field(default=None, min_length=1, max_length=240)
+    question: str | None = Field(default=None, min_length=1, max_length=MAX_QUESTION_LENGTH)
     answer: str = Field(min_length=1, max_length=750)
 
     @field_validator("answer")
@@ -124,8 +125,9 @@ class MoodReflectionAnswer(StrictModel):
 
 
 class MoodReflectionReply(StrictModel):
+    # Moodi no longer suggests a note, but drafts and entries saved before that still hold one.
     kind: Literal["question", "note", "finish"]
-    text: str | None = Field(max_length=240)
+    text: str | None = Field(max_length=MAX_QUESTION_LENGTH)
     source_ids: list[str] = Field(max_length=4)
 
 
@@ -152,6 +154,7 @@ class GeneratedMoodOpening(MoodOpening, MoodReasonCheck, MoodSafetyCheck):
 
 
 class GeneratedMoodReflection(MoodReflectionReply, MoodSafetyCheck):
+    kind: Literal["question", "finish"]
     answer_excerpt: str | None = Field(default=None, max_length=160)
     follow_up_reason: str | None = Field(default=None, max_length=160)
 

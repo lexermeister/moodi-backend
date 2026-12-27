@@ -18,7 +18,7 @@ from tests.maya_demo_fixture import maya_provider
 from tests.test_private import app_for
 from tests.test_session_insights import FakeOpenAIClient
 from tests.therapist_review_fixture import fictional_review_provider, load_walk_session
-from tests.wave_chat_fixture import SEED_PATH, seed_workspace, wave_provider
+from tests.wave_chat_fixture import DINNER_SUMMARY, SEED_PATH, seed_workspace, wave_provider
 
 
 def source_newer_than(dist: Path):
@@ -53,6 +53,7 @@ def make_review_site(
 
         provider = FakeOpenAIClient()
         mood = mock_check_in_models(provider)
+        mood.rehearse("positive", DINNER_SUMMARY)
         mood.opening = MoodOpening(
             introduction="Take a moment to think back over your day.",
             reflection_prompt="How do you feel today?",

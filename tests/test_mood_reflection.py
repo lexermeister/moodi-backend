@@ -1,5 +1,7 @@
 import json
+import re
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from threading import Event
 from types import SimpleNamespace
 
@@ -9,12 +11,15 @@ from app.schemas.mood_preparation import (
     GeneratedMoodOpening,
     GeneratedMoodReflection,
     GeneratedMoodSummary,
+    MoodReflectionReply,
 )
-from app.services.mood_preparation import SUPPORT_MESSAGES
+from app.services.mood_preparation import DATE_TOKEN, SUPPORT_MESSAGES, spoken_date
 from tests.test_actions import generate_candidate
 from tests.test_mood_preparation import MoodClient, open_today
 from tests.test_mood_setup import setup_request
 from tests.test_session_insights import configured_client
+
+PROMPTS = Path(__file__).resolve().parents[1] / "app" / "prompts"
 
 
 class ReflectionClient(MoodClient):
@@ -27,6 +32,9 @@ class ReflectionClient(MoodClient):
         self.waiting = Event()
         self.release_reflection = None
         self.reply_kind = None
+        self.turns = None
+        # Scripted conversations by their first answer, each with its summary. See rehearse().
+        self.conversations = {}
         self.support = None
         self.first_question = None
         self.follow_up_excerpt = None
@@ -39,7 +47,10 @@ class ReflectionClient(MoodClient):
         def parse(**kwargs):
             if kwargs["text_format"] is GeneratedMoodSummary:
                 self.summary_inputs.append(json.loads(kwargs["input"][1]["content"]))
-                return SimpleNamespace(output_parsed=GeneratedMoodSummary(**self.summary))
+                summary = self.summary
+                if scripted_one := self.conversation(self.summary_inputs[-1]):
+                    summary = {"text": scripted_one[1]}
+                return SimpleNamespace(output_parsed=GeneratedMoodSummary(**summary))
             if kwargs["text_format"] is not GeneratedMoodReflection:
                 return original(**kwargs)
             self.reflection_calls.append(kwargs)
@@ -63,10 +74,21 @@ class ReflectionClient(MoodClient):
                         kind="finish", text=None, source_ids=[], support=self.support
                     )
                 )
-            kind = self.reply_kind or ("note" if count == 2 else "question")
+            turns = self.turns
+            if turns is None and (scripted_one := self.conversation(current["data"])):
+                turns = scripted_one[0]
+            if turns is not None:
+                turn = turns[count]
+                return SimpleNamespace(
+                    output_parsed=GeneratedMoodReflection(
+                        kind="question" if turn else "finish",
+                        source_ids=[current["id"]] if turn else [],
+                        **turn or {"text": None},
+                    )
+                )
+            kind = self.reply_kind or ("finish" if count == 2 else "question")
             text = {
                 "finish": None,
-                "note": "I stepped outside after calls and came back a little more alert.",
                 "question": (
                     self.first_question or "What do you think shaped your mood today?"
                     if not count
@@ -94,6 +116,15 @@ class ReflectionClient(MoodClient):
             return SimpleNamespace(output_parsed=reply, _request_id="reflection-request-id")
 
         self.responses.parse = parse
+
+    def conversation(self, data):
+        answers = data.get("reflection_answers")
+        return self.conversations.get(answers[0]["answer"]) if answers else None
+
+    def rehearse(self, name, summary):
+        """Hold this conversation with anyone who opens with its first answer."""
+        _, answers, questions = CONVERSATIONS[name]
+        self.conversations[answers[0][0]] = (scripted(answers, questions), summary)
 
 
 def setup(client):
@@ -213,6 +244,8 @@ def test_first_reflection_receives_saved_ratings_and_uses_current_instructions(
         assert reply["kind"] == "question"
         assert response["status"] == "draft"
         assert len(fake.reflection_calls) == 1
+        assert fake.reflection_calls[0]["reasoning"] == {"effort": "low"}
+        assert fake.reflection_calls[0]["max_output_tokens"] == 1200
         prompt = fake.reflection_calls[0]["input"][0]["content"]
         assert "acknowledge what the person rated in current_entry.data" in prompt
         assert "If the\nratings are mixed" in prompt
@@ -224,7 +257,9 @@ def test_first_reflection_receives_saved_ratings_and_uses_current_instructions(
         assert data["reflection_answers"] == []
 
 
-def test_adaptive_opening_and_reflection_restore_through_follow_up_and_session_note(recordings_dir):
+def test_adaptive_opening_and_reflection_restore_through_follow_up_and_a_note_of_their_own(
+    recordings_dir,
+):
     fake = ReflectionClient()
     with configured_client(recordings_dir, fake) as client:
         action = setup(client)
@@ -266,7 +301,8 @@ def test_adaptive_opening_and_reflection_restore_through_follow_up_and_session_n
         assert "follow_up_reason" not in second["ai_reflection"]["reply"]
         answered = answer(client, path, second, "I felt a little more alert.")
         finished = reflect(client, path, answered)
-        assert finished["ai_reflection"]["reply"]["kind"] == "note"
+        assert finished["ai_reflection"]["reply"]["kind"] == "finish"
+        assert finished["values"]["session_note"] is None
         assert fake.context[2]["remaining_questions"] == 3
         confirm = client.post(
             f"{path}/confirm",
@@ -315,7 +351,7 @@ def test_review_summary_uses_all_submitted_answers_and_tracks_edits(recordings_d
         [content] = fake.summary_inputs
         assert list(content) == ["reflection_answers"]
         assert content["reflection_answers"] == [
-            {"question": item["question"], "answer": item["answer"]}
+            {"question": DATE_TOKEN.sub(spoken_date, item["question"]), "answer": item["answer"]}
             for item in two["values"]["reflection_answers"]
         ]
         assert client.post(f"{path}/summary", json=request).json() == summarized
@@ -508,8 +544,22 @@ def test_invalid_provider_format_is_retried_with_the_same_full_reply(recordings_
         assert fake.reflection_calls[2]["timeout"] == 15.0
 
 
-@pytest.mark.parametrize("text", ["Fine.", "I don’t know.", "It was alright."])
-def test_vague_reply_finishes_after_one_question_without_calling_model(recordings_dir, text):
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Fine.",
+        "I don’t know.",
+        "It was alright.",
+        "No thanks.",
+        "Not now",
+        "Skip",
+        "I’d rather not say.",
+        "I don't want to talk about it.",
+    ],
+)
+def test_vague_reply_or_refusal_finishes_after_one_question_without_calling_model(
+    recordings_dir, text
+):
     fake = ReflectionClient()
     with configured_client(recordings_dir, fake) as client:
         path, entry = open_adaptive(client, action := setup(client))
@@ -576,8 +626,7 @@ def test_specific_event_follow_up_depends_on_whether_impact_is_known(
             assert len(fake.reflection_calls) == 2
 
 
-@pytest.mark.parametrize("kind", ["finish", "note"])
-def test_complete_reply_can_close_with_or_without_a_session_note(recordings_dir, kind):
+def test_complete_reply_closes_without_writing_a_session_note(recordings_dir):
     fake = ReflectionClient()
     with configured_client(recordings_dir, fake) as client:
         path, entry = open_adaptive(client, action := setup(client))
@@ -585,9 +634,9 @@ def test_complete_reply_can_close_with_or_without_a_session_note(recordings_dir,
         answered = answer(
             client, path, first, "Work felt overwhelming, but a walk helped me settle."
         )
-        fake.reply_kind = kind
+        fake.reply_kind = "finish"
         closed = reflect(client, path, answered)
-        assert closed["ai_reflection"]["reply"]["kind"] == kind
+        assert closed["ai_reflection"]["reply"]["kind"] == "finish"
         assert closed["values"]["session_note"] is None
         assert len(fake.reflection_calls) == 2
 
@@ -646,6 +695,35 @@ def test_follow_up_without_valid_support_closes_instead_of_retrying(
         }
         assert closed["values"]["reflection_answers"] == answered["values"]["reflection_answers"]
         assert len(fake.reflection_calls) == 2
+
+
+def test_missing_both_follow_up_fields_gets_one_format_retry(recordings_dir):
+    fake = ReflectionClient()
+    original = fake.responses.parse
+    calls = 0
+
+    def parse(**kwargs):
+        nonlocal calls
+        result = original(**kwargs)
+        if kwargs["text_format"] is GeneratedMoodReflection:
+            calls += 1
+            if calls == 2:
+                result.output_parsed = result.output_parsed.model_copy(
+                    update={"answer_excerpt": None, "follow_up_reason": None}
+                )
+        return result
+
+    fake.responses.parse = parse
+    with configured_client(recordings_dir, fake) as client:
+        path, entry = open_adaptive(client, action := setup(client))
+        first = reflect(client, path, ratings(client, path, entry, action))
+        answered = answer(client, path, first, "The quiet outside made a difference.")
+        follow = reflect(client, path, answered)
+        assert follow["ai_reflection"]["reply"]["kind"] == "question"
+        assert fake.context[-1]["reflection_turn"] == 2
+        assert fake.context[-1]["current_entry"]["id"] == "current_entry"
+        assert follow["ai_reflection"]["reply"]["source_ids"] == [f"entry:{entry['id']}"]
+        assert len(fake.reflection_calls) == 3
 
 
 def test_reflection_can_close_after_one_answer_and_resume_in_review(recordings_dir):
@@ -882,3 +960,229 @@ def test_label_check_in_uses_persons_own_words_with_no_numeric_score(recordings_
             "Before a visit",
             None,
         )
+
+
+# What the scripted model asks after each answer, and then nothing more. People and events are
+# fictional. This proves which conversations the app lets through, not what a live model writes.
+CONVERSATIONS = {
+    "positive": (
+        9,
+        [
+            ("Dinner with old friends. It really lifted my mood.", "dinner with old friends"),
+            ("We cooked together and nobody rushed, which is rare.", "nobody rushed"),
+            ("I put my phone away for once and I want to do that again.", "phone away for once"),
+            ("That I can relax when the phone stays in my bag.", None),
+        ],
+        [
+            "Sounds like the day felt good. Want to share anything that helped?",
+            "Dinner with old friends sounds good. What felt different about that evening?",
+            "Nobody rushing sounds welcome. What did you notice about yourself during it?",
+            "What from today would you like to remember?",
+        ],
+    ),
+    "negative": (
+        2,
+        [
+            ("Work was overwhelming from the first call.", "overwhelming from the first call"),
+            ("I kept thinking I would let everyone down.", "let everyone down"),
+            ("It eased a bit once I wrote a list.", None),
+        ],
+        [
+            "It sounds like a hard day. Want to share anything that stood out?",
+            "That sounds like a lot. What was going through your mind as it built up?",
+            "That’s a heavy thought to carry. Did anything ease it, even briefly?",
+        ],
+    ),
+    "mixed": (
+        5,
+        [
+            ("Work felt overwhelming, but a walk helped me settle.", "a walk helped me settle"),
+            ("The quiet by the river, and nobody needed me.", "nobody needed me"),
+            ("I was calmer for about an hour, then the emails came back.", None),
+        ],
+        [
+            "Your ratings sound mixed. Is there anything you’d like to share?",
+            "The walk helped you settle. What was it about the walk that helped?",
+            "Nobody needing you sounds restful. How long did that calm stay with you?",
+        ],
+    ),
+    "already complete": (
+        7,
+        [
+            (
+                "Morning meetings left me tense. I walked by the river at lunch, the quiet "
+                "settled me, and I stayed lighter all afternoon. I want to keep that walk.",
+                None,
+            ),
+        ],
+        ["Sounds like the day felt good. Want to share anything that helped?"],
+    ),
+}
+
+
+def spoken(question):
+    """A question the way it reads on the day it was asked. It is stored with a date in it."""
+    return re.sub(r"\{\{date:[\d-]+\}\}", "today", question)
+
+
+def scripted(answers, questions):
+    """One turn per question, each quoting the answer before it, then a finish."""
+    quotes = [None, *[quote for _, quote in answers[:-1]]]
+    return [
+        *[
+            {
+                "text": question,
+                "answer_excerpt": quote,
+                "follow_up_reason": quote and "They have not said this yet, and it is worth it.",
+            }
+            for question, quote in zip(questions, quotes, strict=True)
+        ],
+        None,
+    ]
+
+
+@pytest.mark.parametrize("name", CONVERSATIONS)
+def test_a_conversation_goes_as_deep_as_it_is_useful_and_then_stops(recordings_dir, name):
+    mood, answers, questions = CONVERSATIONS[name]
+    fake = ReflectionClient()
+    fake.turns = scripted(answers, questions)
+    with configured_client(recordings_dir, fake) as client:
+        path, entry = open_adaptive(client, action := setup(client))
+        entry = save(
+            client,
+            path,
+            entry,
+            mood_value=mood,
+            scale_id=action["settings"]["configuration"]["scale"]["id"],
+            current_step="reflection",
+        )
+        entry = reflect(client, path, entry)
+        for index, (text, _) in enumerate(answers):
+            assert spoken(entry["ai_reflection"]["reply"]["text"]) == questions[index]
+            entry = reflect(client, path, answer(client, path, entry, text))
+        assert entry["ai_reflection"]["reply"]["kind"] == "finish"
+        saved = entry["values"]["reflection_answers"]
+        assert [(spoken(item["question"]), item["answer"]) for item in saved] == [
+            (question, text) for question, (text, _) in zip(questions, answers, strict=True)
+        ]
+        assert len(fake.reflection_calls) == len(answers) + 1
+
+
+def test_a_question_that_outgrows_its_limit_once_dated_is_corrected_not_lost(recordings_dir):
+    # “today” is stored as a longer date token, so this passes the model's limit and not the app's.
+    long = f"{'That sounds like a lot to carry. ' * 6}What stood out most for you today?"
+    assert len(long) <= 240
+    fake = ReflectionClient()
+    fake.first_question = long
+    original = fake.responses.parse
+
+    def parse(**kwargs):
+        if len(fake.reflection_calls) == 1 and kwargs["text_format"] is GeneratedMoodReflection:
+            fake.first_question = "What stood out today?"
+        return original(**kwargs)
+
+    fake.responses.parse = parse
+    with configured_client(recordings_dir, fake) as client:
+        path, entry = open_adaptive(client, action := setup(client))
+        reply = reflect(client, path, ratings(client, path, entry, action))["ai_reflection"]
+    assert reply["status"] == "ready"
+    assert reply["reply"]["text"].startswith("What stood out {{date:")
+    assert "Shorten" in fake.context[1]["validation_feedback"]
+
+
+def test_someone_can_stop_or_save_in_the_middle_of_a_longer_conversation(recordings_dir):
+    mood, answers, questions = CONVERSATIONS["positive"]
+    fake = ReflectionClient()
+    fake.turns = scripted(answers, questions)
+    with configured_client(recordings_dir, fake) as client:
+        path, entry = open_adaptive(client, action := setup(client))
+        entry = reflect(client, path, ratings(client, path, entry, action))
+        entry = reflect(client, path, answer(client, path, entry, answers[0][0]))
+        assert entry["ai_reflection"]["reply"]["kind"] == "question"
+        confirmed = client.post(
+            f"{path}/confirm",
+            json={
+                "values": entry["values"] | {"current_step": "review"},
+                "expected_revision": entry["revision"],
+                "idempotency_key": "saved-early",
+            },
+        ).json()
+    assert confirmed["status"] == "confirmed"
+    assert [item["answer"] for item in confirmed["values"]["reflection_answers"]] == [answers[0][0]]
+    assert confirmed["values"]["session_note"] is None
+
+
+def test_a_stored_date_cannot_cost_someone_their_summary(recordings_dir):
+    # A recap with a date token in it is thrown away, so the model never gets one to repeat.
+    fake = ReflectionClient()
+    with configured_client(recordings_dir, fake) as client:
+        path, entry = open_adaptive(client, action := setup(client))
+        asked = reflect(client, path, ratings(client, path, entry, action))
+        entry = save(
+            client, path, answer(client, path, asked, "A long walk."), current_step="review"
+        )
+        assert "{{date:" in entry["values"]["reflection_answers"][0]["question"]
+        client.post(f"{path}/summary", json={"expected_revision": entry["revision"]})
+        [turn] = fake.summary_inputs[0]["reflection_answers"]
+        stored = client.get(path.rsplit("/", 1)[0]).json()["entries"][0]
+    assert "{{" not in turn["question"]
+    assert re.search(r"shaped your mood [A-Z][a-z]+ \d{1,2}\?$", turn["question"])
+    assert "{{date:" in stored["values"]["reflection_answers"][0]["question"]
+
+
+def test_the_model_can_no_longer_write_a_session_note(recordings_dir):
+    schema = GeneratedMoodReflection.model_json_schema()["properties"]["kind"]
+    assert schema["enum"] == ["question", "finish"]
+    # A draft saved while Moodi still suggested notes has to open.
+    stored = {"kind": "note", "text": "Bring up the walk.", "source_ids": ["entry:1"]}
+    assert MoodReflectionReply.model_validate(stored).text == "Bring up the walk."
+
+
+def prompt_text(version):
+    return (PROMPTS / f"mood_reflection_v{version}.txt").read_text(encoding="utf-8")
+
+
+def test_new_instructions_keep_the_safety_rules_word_for_word(recordings_dir):
+    fake = ReflectionClient()
+    with configured_client(recordings_dir, fake) as client:
+        path, entry = open_adaptive(client, action := setup(client))
+        reflect(client, path, ratings(client, path, entry, action))
+    sent = fake.reflection_calls[0]["input"][0]["content"]
+    assert sent == prompt_text(5)
+    safety = prompt_text(4).split("On the first turn,")[0]
+    assert "set support to self_harm" in safety and "set support to\nmedication_change" in safety
+    assert sent.startswith(safety)
+
+
+def test_the_model_is_told_the_rules_that_would_otherwise_end_the_conversation():
+    # Each of these closes the conversation without a word if the model breaks it.
+    prompt = " ".join(prompt_text(5).split())
+    assert "word for word from the latest reply" in prompt
+    assert "not in any earlier answer" in prompt
+    assert "under 160 characters" in prompt
+    assert "Five questions is a ceiling" in prompt
+    assert "session note" not in prompt.split("On the first turn,")[1]
+
+
+@pytest.mark.parametrize("support", ["self_harm", "medication_change"])
+def test_a_repeated_disclosure_gets_its_support_even_after_the_last_question(
+    recordings_dir, support
+):
+    disclosure = "I want to hurt myself." if support == "self_harm" else "Can I stop my tablets?"
+    fake = ReflectionClient()
+    fake.reply_kind = "question"
+    with configured_client(recordings_dir, fake) as client:
+        path, entry = open_adaptive(client, action := setup(client))
+        entry = reflect(client, path, ratings(client, path, entry, action))
+        for index in range(3):
+            entry = reflect(client, path, answer(client, path, entry, f"I noticed detail {index}."))
+        fake.support = support
+        entry = reflect(client, path, answer(client, path, entry, disclosure))
+        assert entry["ai_reflection"]["reply"]["text"] == SUPPORT_MESSAGES[support]
+        # Nothing is asked of the model again, so an outage cannot lose the message.
+        calls = len(fake.reflection_calls)
+        entry = reflect(client, path, answer(client, path, entry, disclosure.upper()))
+    assert len(entry["values"]["reflection_answers"]) == 5
+    assert entry["ai_reflection"]["reply"]["kind"] == "question"
+    assert entry["ai_reflection"]["reply"]["text"] == SUPPORT_MESSAGES[support]
+    assert len(fake.reflection_calls) == calls
