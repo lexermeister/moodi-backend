@@ -15,6 +15,7 @@ from app.schemas.practice_attempts import (
     PracticeAttempt,
     PracticeAttemptData,
     SavePracticeAttemptRequest,
+    relaxed_score,
 )
 from app.schemas.wave import PendingWaveReport, WaveDecision, WaveReply, WaveReportDetails
 from app.services.wave_draft import (
@@ -146,7 +147,7 @@ def collect_report(
             missing := [key for key in ("before", "after") if f"tension_{key}" not in details]
         ):
             pieces = [] if "actual_minutes" in details else ["how long you practiced"]
-            pieces.append(f"how tense you felt {listed(missing)} (0–10)")
+            pieces.append(f"how tense you felt {listed(missing)} (0 relaxed, 10 very tense)")
     pending.asked_details = True
     return pending, report_draft(pending, pending.activity or name, pieces)
 
@@ -172,8 +173,9 @@ def report_draft(pending: PendingWaveReport, name: str, pieces: list[str]) -> Wa
     )
 
 
-def rated(value: int | None) -> str | None:
-    return None if value is None else f"{value}/10"
+def rated(tension: int | None) -> str | None:
+    """The number they typed, and how the saved entry will show it."""
+    return None if tension is None else f"{tension}/10 (relaxed {relaxed_score(tension)}/10)"
 
 
 def collect_todo_report(
@@ -256,7 +258,13 @@ def save_report(action, service, pending, attempt_day, name: str) -> ReportResul
         values = draft.model_dump(include=set(fields.model_fields)) if draft else {}
         if selection and not draft:
             values["selection"] = selection
-        values.update(report_details(action, pending.details))
+        details = report_details(action, pending.details)
+        if details.get("tension_before", values.get("tension_before")) != values.get(
+            "tension_before"
+        ):
+            # Given in the chat, so it is remembered, whatever was rated as the practice began.
+            values["before_rating_retrospective"] = True
+        values.update(details)
         values.update(status="confirmed", outcome=pending.outcome, relevant_date=pending.day)
         request = model(
             **values,

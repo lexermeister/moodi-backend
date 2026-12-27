@@ -579,9 +579,13 @@ SCENARIOS = [
                         "report": {"actual_minutes": 2, "tension_before": 7},
                     },
                 ],
-                reply="Want to add how tense you felt after (0–10)? "
+                reply="Want to add how tense you felt after (0 relaxed, 10 very tense)? "
                 "You can also save this as it is.",
-                draft={"Outcome": "Completed", "Time": "2 min", "Tension before": "7/10"},
+                draft={
+                    "Outcome": "Completed",
+                    "Time": "2 min",
+                    "Tension before": "7/10 (relaxed 3/10)",
+                },
             ),
             Turn(
                 "4. But I stopped halfway, I didn’t finish.",
@@ -596,8 +600,8 @@ SCENARIOS = [
                 draft={
                     "Outcome": "Partly completed",
                     "Time": "2 min",
-                    "Tension before": "7/10",
-                    "Tension after": "4/10",
+                    "Tension before": "7/10 (relaxed 3/10)",
+                    "Tension after": "4/10 (relaxed 6/10)",
                 },
             ),
             Turn("yes", saves="practice", calls=0),

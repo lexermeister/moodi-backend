@@ -24,7 +24,7 @@ from app.schemas.actions import (
     TodoAction,
 )
 from app.schemas.activity_attempts import ActivityAttempt
-from app.schemas.practice_attempts import PracticeAttempt
+from app.schemas.practice_attempts import PracticeAttempt, relaxed_score
 from app.schemas.wave import WaveMemoryKind, WaveMemorySearch
 from app.services.action_schedule import occurrence_schedule
 from app.services.session_insights_review import (
@@ -350,13 +350,17 @@ class WaveMemory:
             ).list_attempts(action.id)
             for attempt in attempts:
                 if attempt.status == "confirmed":
+                    rated = isinstance(attempt, PracticeAttempt) and (
+                        attempt.tension_before is not None or attempt.tension_after is not None
+                    )
                     yield Fact(
                         f"{'activity' if isinstance(action, ActivityAction) else 'practice'}"
                         f":{attempt.id}",
                         "outcome",
                         attempt.relevant_date or attempt.created_at.astimezone(self.zone).date(),
                         self._attempt(action, attempt),
-                        also=action.settings.exact_task,
+                        # Someone can still ask about their tension, which is what was stored.
+                        also=action.settings.exact_task + (" tension" if rated else ""),
                     )
 
     @staticmethod
@@ -372,16 +376,17 @@ class WaveMemory:
             felt = _quote(attempt.feelings_after)
             words = [_quote(attempt.how_it_went), felt and f"Felt after: {felt}"]
         else:
-            tension = [
-                f"{value}/10 {when}"
+            # As the app shows it, where a higher score is more relaxed.
+            relaxed = [
+                f"{relaxed_score(value)}/10 {when}"
                 for value, when in (
                     (attempt.tension_before, "before"),
                     (attempt.tension_after, "after"),
                 )
                 if value is not None
             ]
-            if tension:
-                details.append(f"tension {listed(tension)}")
+            if relaxed:
+                details.append(f"relaxed {listed(relaxed)}")
             words = [_quote(attempt.notes)]
         return _sentences(f"{sentence(name)}: {', '.join(details)}", *words)
 

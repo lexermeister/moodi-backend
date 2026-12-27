@@ -15,10 +15,11 @@ from app.schemas.activity_attempts import ActivityAttempt, ActivitySelection
 from app.schemas.journey_notes import UpdateJourneyNoteRequest
 from app.schemas.practice_attempts import PracticeAttempt
 from app.schemas.reminders import SessionAppointment
-from app.schemas.wave import WaveMemorySearch
+from app.schemas.wave import PendingWaveReport, WaveMemorySearch, WaveReportDetails
 from app.services.mood_preparation import SUPPORT_MESSAGES
 from app.services.wave_agent import RECALLED
 from app.services.wave_memory import GONE, NOT_FOUND, WaveMemory
+from app.services.wave_report import save_report
 from app.services.wave_response import CANNOT_ANSWER
 from tests.test_agent import guest  # noqa: F401
 from tests.test_private import A, B, app_for, bearer
@@ -222,7 +223,7 @@ def test_each_kind_of_confirmed_record_is_a_dated_fact_with_its_own_source(recor
         "Felt after: “Calmer”"
     )
     assert facts[f"practice:{breathing.id}"].text == (
-        "Box breathing: complete, tension 7/10 before and 4/10 after. “Slower”"
+        "Box breathing: complete, relaxed 3/10 before and 6/10 after. “Slower”"
     )
     summary = [fact for fact in facts.values() if fact.kind == "session"]
     assert summary and all(fact.day == ago(12) for fact in summary)
@@ -231,6 +232,58 @@ def test_each_kind_of_confirmed_record_is_a_dated_fact_with_its_own_source(recor
     agreed = facts[f"action:{plan['activity'].id}"]
     assert (agreed.kind, agreed.status) == ("action", "active")
     assert agreed.text == f"Take a five-minute walk, every day. Added {said(ago(2))}"
+
+
+def test_a_question_about_tension_still_finds_the_practice_it_was_rated_in(records):
+    practice = fictional_actions()["practice"]
+    records.plan(practice)
+    rated = records.attempt(practice, outcome="completed", tension_before=10, tension_after=0)
+    records.attempt(practice, outcome="completed")
+
+    (fact,) = records.find("tension")
+    assert fact.source == f"practice:{rated.id}"
+    assert fact.text == "Box breathing: complete, relaxed 0/10 before and 10/10 after"
+
+
+@pytest.mark.parametrize(
+    ("typed", "stored", "recalled"),
+    [
+        ({}, 7, False),
+        ({"tension_before": 7}, 7, False),
+        ({"tension_before": 5}, 5, True),
+    ],
+)
+def test_a_before_rating_changed_in_the_chat_is_kept_as_recalled(records, typed, stored, recalled):
+    practice = fictional_actions()["practice"]
+    records.plan(practice)
+    draft = records.attempt(
+        practice,
+        days=0,
+        status="draft",
+        outcome="completed",
+        timer_used=True,
+        timer_elapsed_seconds=128,
+        tension_before=7,
+        before_rating_retrospective=False,
+    )
+    pending = PendingWaveReport(
+        action_id=practice.id,
+        action_revision=1,
+        kind="practice",
+        day=draft.relevant_date,
+        outcome="completed",
+        details=WaveReportDetails(tension_after=4, **typed),
+    )
+    service = records.services.practice_attempt_service
+
+    _, outcome, saved = save_report(
+        practice, service, pending, lambda item: item.relevant_date, "box breathing"
+    )
+
+    assert outcome == "wave_saved" and saved.id == draft.id
+    assert (saved.tension_before, saved.tension_after) == (stored, 4)
+    assert saved.before_rating_retrospective is recalled
+    assert saved.timer_elapsed_seconds == 128
 
 
 def test_drafts_and_anything_not_approved_are_never_facts(records):
