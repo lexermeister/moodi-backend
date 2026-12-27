@@ -1,7 +1,10 @@
-"""Decide whether the transcript really settles the next session.
+"""Decide whether the session really settled when the client and therapist meet again.
 
-The model proposes a day and time. Nothing is kept unless the cited turns show both people settling
-that exact day, and a time they did not state clearly is left for the patient to choose.
+The model proposes a day and time. They are offered only when three things agree: the therapist
+names their next meeting and its day, the client answers with a plain yes, and the summary's own
+point says the same. Both turns may use only the few words below, so a task, another person's
+appointment, a condition or a change of mind is never read as an agreement. Anything unfamiliar
+means no offer, and the patient can still set the date in Journey.
 """
 
 import re
@@ -10,63 +13,63 @@ from datetime import date, time, timedelta
 
 from app.core.logging import get_logger
 from app.schemas.session_insights import NextSession
-from app.services.spoken_schedule import Stated, plain, sentences, stated_days, stated_times
+from app.services.spoken_schedule import (
+    DATE_WORDS,
+    DAY_NAME,
+    plain,
+    sentences,
+    stated_days,
+    stated_times,
+)
 
 FURTHEST = timedelta(days=366)
 # How far back to look for "in two weeks" before a bare weekday.
 CONTEXT_TURNS = 6
-_ABOUT_SESSION = re.compile(
-    r"\b(?:meet|session|appointment|see you|see each other|next time|again|works?|suits?|instead|"
-    r"make it|move|book|come (?:in|back)|same time|(?:how|what) about|let's|shall we|can we|"
-    r"could we|then)\b"
+_NUMBER = re.compile(r"\d[\d:./-]*(?:st|nd|rd|th)?")
+_CLOCK_WORDS = (
+    "am pm noon midday o'clock clock half past quarter morning afternoon evening about around "
+    "today tomorrow day week weeks time same next this"
 )
-_NAMES_SESSION = re.compile(r"\b(?:meet|session|appointment|see you|see each other|reschedule)\b")
-# "You'll email your manager by Wednesday at noon" is a task, not the appointment.
-_ANOTHER_PLAN = re.compile(
-    r"\b(?:i|you|we)(?:'ll| will|'m going to|'re going to)\s+"
-    r"(?!see|meet|be (?:here|back|there)|come|talk|speak|do|say|make it|go with|book|catch|"
-    r"start|continue|have|pick|keep|stick)"
+_MEETING_WORDS = (
+    "a again and appointment are at be can could do does for from good great how i i'll in is it "
+    "it's let's me meet of ok okay on our right see session shall so still suit suits that that's "
+    "the then to us we we'll well will with work works you alright"
 )
-# "Before we meet, try it on Tuesday" is about a task too.
-_UNTIL_THEN = re.compile(
-    r"\b(?:before|until|till) (?:we (?:next )?meet|(?:our|the|your) next|next (?:session|time))\b"
+_YES_WORDS = (
+    "yes yeah yep yup sure ok okay great perfect good fine lovely brilliant excellent agreed "
+    "absolutely definitely works does"
 )
-_ACCEPTS = re.compile(
-    r"\b(?:yes|yeah|yep|yup|sure|ok|okay|great|perfect|good|fine|works?|(?:it|that) does|sounds|"
-    r"see you|absolutely|definitely|of course|lovely|brilliant|excellent|agreed|deal|confirmed|"
-    r"alright|all right|i can|i'll be (?:here|there)|it is|happy with|suits?|thanks?|no problem|"
-    r"looking forward|(?:until|till) then|let's do|booked|done|cool)\b"
+_YES = frozenset(_YES_WORDS.split())
+_ASKING = DATE_WORDS | frozenset(f"{_CLOCK_WORDS} {_MEETING_WORDS}".split())
+_ANSWERING = _ASKING | _YES | {"thank", "thanks", "there", "here", "sounds"}
+# "May" and "could" also hedge: "we may meet", "that could work". "Could we meet?" only asks.
+_HEDGE = re.compile(
+    r"\bcould\b(?! (?:we|i)\b)|(?<!\d )(?<!of )(?<!(?:st|nd|rd|th) )\bmay\b(?! (?:the )?\d)"
 )
-_REFUSES = re.compile(
-    r"^(?:no\b(?! problem| worries)|nope\b|sorry\b|i can't|i cannot|not really)|"
-    r"\b(?:doesn't work|does not work|won't work|can't (?:do|make)|cannot (?:do|make)|"
-    r"isn't good|not good)\b"
+_SURE_TO_COME = re.compile(r"\b(?:see you|i'll be (?:here|there))\b")
+# Maya says this after her yes. It takes the next meeting for granted.
+_REMARK = re.compile(
+    r"(?:at least )?(?:this|next) time we won't be starting from (?:nothing|scratch)[.!]?"
 )
-_TENTATIVE = re.compile(
-    r"\b(?:maybe|perhaps|might|probably|possibly|hopefully|i think so|either|unless|"
-    r"depend(?:s|ing)|assuming|as long as|provided|if i can|if possible|for now|"
-    r"should (?:work|be (?:able|fine|ok|okay|good)))\b"
+# Only the two of them: "see you", "we meet" or "our next session". Never "your appointment".
+_WE_MEET = re.compile(
+    r"\bsee you\b|\b(?:we|we'll|let's)(?: \w+){0,2} meet\b|"
+    r"\bour (?:next )?(?:session|appointment)\b"
 )
-_UNSETTLED = re.compile(
-    r"\b(?:(?:let me|i'll|i will|i'd|need to|have to|got to|can i|must)\s+(?:just\s+)?"
-    r"(?:check|look at|confirm|see if|ask)|get back to you|not sure|don't know|do not know|"
-    r"let you know(?! if (?:anything|something) (?:changes|comes up))|"
-    r"pencil(?:l?ed)?|tentative(?:ly)?|provisional(?:ly)?|to be confirmed|"
-    r"confirm (?:it )?(?:later|nearer|closer)|"
-    r"(?:sort|figure|work) (?:it|that|the (?:day|time)) out)\b"
+_NAMES_SESSION = re.compile(r"\b(?:meet|meeting|session|appointment|see you)\b")
+# After the agreement, any of these may take it back.
+_DOUBT = re.compile(
+    r"\b(?:if|unless|pending|depend\w*|maybe|perhaps|might|possibly|probably|hopefully|actually|"
+    r"sorry|wait|hold on|hang on|instead|after all|another (?:day|time)|that (?:day|time)|"
+    r"cancel\w*|reschedul\w*|postpon\w*|mov(?:e|ed|ing)|chang\w*|check(?![ -]in)\w*|confirm\w*|"
+    r"away|busy|holiday|let you know|get back to|no|not|never|cannot)\b|n't\b"
 )
-_CHANGES = re.compile(
-    r"\b(?:can't (?:make|do)|cannot (?:make|do)|won't work|doesn't work|reschedule|"
-    r"(?:need|have) to (?:move|change|cancel))\b"
+# The meeting stands right before its day, so "meet your sister on Sunday" is not this point.
+_POINT = re.compile(
+    r"\b(?:meet(?: again)?(?: with your therapist)?|(?:next|our) (?:session|appointment)(?: is)?)"
+    rf"[:,]? (?:on |at |for )?(?={DAY_NAME}\b|\d{{4}}-|\d{{1,2}}(?::\d\d)? (?:am|pm)\b)"
 )
-_CONDITION = re.compile(r"\bif (?:you|anything|something|it)\b")
-_IF_NEEDED = re.compile(r"\bif (?:anything|something)\b")
-_CLOCK_PLACE = re.compile(
-    r"\b(?:gmt|utc|bst|cet|cest|est|edt|cst|cdt|mst|mdt|pst|pdt|eastern|pacific|time ?zone)\b|"
-    r"\b(?:\d|am|pm|noon|clock|morning|afternoon|evening)\s+(?:in\s+)?"
-    r"(?!(?:next|same|this|that|the|some|any|every|each|last|of|at|on|for|is|it|good|a)\s)"
-    r"(?:[a-z]+\s){1,2}time\b|\b(?:your|my|their) time\b"
-)
+_SOMEONE_ELSE = re.compile(r"\bwith (?!your therapist\b)")
 logger = get_logger("services.next_session")
 
 
@@ -74,13 +77,13 @@ def verified_next_session(
     proposal: NextSession,
     segments: Sequence[dict[str, str]],
     session_date: date | None,
-    points: Iterable[str] = (),
+    points: Iterable[str],
 ) -> NextSession | None:
-    """The proposal as far as the transcript proves it, or None."""
+    """The proposal as far as the transcript and the summary prove it, or None."""
     found, reason = _check(proposal, segments, session_date)
     if found:
-        found = _as_written(found, points, session_date)
-        reason = reason if found else "summary_differs"
+        found = agreed_in_summary(found, points, session_date)
+        reason = reason if found else "not_in_summary"
     if reason:
         logger.info(
             "Did not use everything proposed for the next session. | "
@@ -97,163 +100,117 @@ def _check(
     positions = {segment["id"]: index for index, segment in enumerate(segments)}
     if not proposal.source_ids or not set(proposal.source_ids) <= set(positions):
         return None, "unknown_source"
-    cited = sorted({positions[item] for item in proposal.source_ids})
+    cited = {positions[item] for item in proposal.source_ids}
     excerpt = plain(proposal.source_excerpt)
     if not excerpt or not any(excerpt in plain(segments[index]["text"]) for index in cited):
         return None, "excerpt_not_found"
     if session_date and not session_date < proposal.date <= session_date + FURTHEST:
         return None, "date_out_of_range"
 
-    window = segments[max(0, cited[0] - CONTEXT_TURNS) : cited[-1] + 1]
-    context = " ".join(segment["text"] for segment in window)
-
-    def mentions(index: int) -> tuple[list[Stated[date]], list[Stated[time]], bool]:
-        """What this turn says about when to meet, and whether it leaves that open."""
-        days: list[Stated[date]] = []
-        times: list[Stated[time]] = []
-        tentative = False
-        for sentence in sentences(segments[index]["text"]):
-            found = _appointment_words(sentence, session_date, context)
-            tentative |= any(found) and _TENTATIVE.search(sentence) is not None
-            days += found[0]
-            times += found[1]
-        return days, times, tentative
-
-    named = [index for index in cited if any(mentions(index)[:2])]
+    therapist = [index for index in cited if segments[index]["role"] == "therapist"]
+    named = [index for index in therapist if _WE_MEET.search(plain(segments[index]["text"]))]
     if not named:
-        return None, "day_not_settled"
-    last = named[-1]
-    role = segments[last]["role"]
-    # The model may cite the proposal and leave out the reply that settled it.
-    reply = last + 1 if segments[last + 1 : last + 2] else None
-    if reply and segments[reply]["role"] == role:
-        reply = None
-    answered = reply is not None and _accepts(segments[reply]["text"])
-    confirms = (
-        not segments[last]["text"].rstrip().endswith("?")
-        and _accepts(segments[last]["text"])
-        and any(segments[index]["role"] != role for index in cited if index < last)
-        and not (reply and _declines(segments[reply]["text"]))
-    )
-    if not answered and not confirms:
+        return None, "meeting_not_named"
+    # One person can hold several segments in a row, and the last one can change the first.
+    replied = [index for index in named if _next_speaker(segments, index) < len(segments)]
+    if not replied:
         return None, "not_accepted"
-
-    # Whatever came after the agreement can only confirm it or change it.
-    turns = [index for index in cited if index <= last] + ([reply] if reply else [])
-    if any(_unsettled(segments[index]["text"]) for index in turns):
+    start = max(replied)
+    answer = _next_speaker(segments, start)
+    after = _next_speaker(segments, answer)
+    asked = _spoken(segments[start:answer])
+    if not all(_only(item, _ASKING) for item in asked):
+        return None, "meeting_not_plain"
+    if segments[answer]["role"] != "client":
+        return None, "not_accepted"
+    answered = _spoken(segments[answer:after])
+    if not _says_yes(answered):
+        return None, "not_accepted"
+    others = (index for index in range(start, -1, -1) if segments[index]["role"] != "therapist")
+    if any(_DOUBT.search(item) for item in _spoken(segments[next(others, -1) + 1 : start])):
         return None, "unsettled"
-    said = [mentions(index) for index in turns]
-    if any(tentative for _, _, tentative in said):
-        return None, "tentative"
-    days = [item for turn_days, _, _ in said for item in turn_days]
-    times = [item for _, turn_times, _ in said for item in turn_times]
 
-    later = [
-        sentence
-        for index, segment in enumerate(segments[turns[-1] + 1 :])
-        for sentence in sentences(segment["text"])
-        if not _CONDITION.search(sentence)
-        and (
-            _NAMES_SESSION.search(sentence)
-            # Right after the agreement, any other day or time is likely a change to it.
-            or (index < 3 and any(_appointment_words(sentence, session_date, context)))
-        )
-    ]
-    if any(_UNSETTLED.search(item) or _CHANGES.search(item) for item in later):
-        return None, "changed_later"
-    after = [_appointment_words(item, session_date, context) for item in later]
-    later_days = [day for its_days, _ in after for day in its_days]
-    if not _settled(proposal.date, days) or not _allows(proposal.date, later_days):
+    context = " ".join(item["text"] for item in segments[max(0, start - CONTEXT_TURNS) : answer])
+
+    def days(spoken: list[str]) -> list[bool]:
+        return [
+            day.is_exactly(proposal.date)
+            for item in spoken
+            for day in stated_days(item, session_date, context)
+        ]
+
+    if not any(days([item for item in asked if _WE_MEET.search(item)])):
         return None, "day_not_settled"
+    later = _spoken(segments[after:])
+    if not all(days(asked + answered)):
+        return None, "day_not_settled"
+    if not all(days(later)) or any(_DOUBT.search(item) for item in later):
+        return None, "changed_later"
 
     if proposal.time is None:
         return proposal, None
     clock = time.fromisoformat(proposal.time)
-    later_times = [item for _, its_times in after for item in its_times]
-    spoken = " ".join(plain(segments[index]["text"]) for index in turns)
-    if _CLOCK_PLACE.search(spoken) or not _settled(clock, times) or not _allows(clock, later_times):
+    times = [said.is_exactly(clock) for item in asked + answered for said in stated_times(item)]
+    if not times or not all(times):
         return proposal.model_copy(update={"time": None}), "time_not_settled"
+    if not all(said.is_exactly(clock) for item in later for said in stated_times(item)):
+        return None, "changed_later"
     return proposal, None
 
 
-def _accepts(text: str) -> bool:
-    statements = [item for item in sentences(text) if not item.endswith("?")]
-    return bool(
-        statements
-        and any(_ACCEPTS.search(item) for item in statements)
-        and not _declines(text)
-        and not _TENTATIVE.search(statements[0])
-        and (not re.search(r"\bif\b", statements[0]) or _IF_NEEDED.search(statements[0]))
+def _next_speaker(segments: Sequence[dict[str, str]], start: int) -> int:
+    """Where someone else starts to speak, or the end."""
+    return next(
+        (
+            index
+            for index in range(start, len(segments))
+            if segments[index]["role"] != segments[start]["role"]
+        ),
+        len(segments),
     )
 
 
-def _declines(text: str) -> bool:
-    return _unsettled(text) or any(_REFUSES.search(item) for item in sentences(text))
+def _spoken(segments: Sequence[dict[str, str]]) -> list[str]:
+    return [sentence for segment in segments for sentence in sentences(segment["text"])]
 
 
-def _unsettled(text: str) -> bool:
-    return any(_UNSETTLED.search(item) and not _IF_NEEDED.search(item) for item in sentences(text))
+def _only(sentence: str, allowed: frozenset[str]) -> bool:
+    words = (word.strip(",.;:!?-") for word in sentence.split())
+    return not _HEDGE.search(sentence) and all(
+        not word or word in allowed or _NUMBER.fullmatch(word) for word in words
+    )
 
 
-def _appointment_words(
-    sentence: str, session_date: date | None, context: str
-) -> tuple[list[Stated[date]], list[Stated[time]]]:
-    """The days and times this sentence gives for the session, not for a task."""
-    if _UNTIL_THEN.search(sentence):
-        return [], []
-    plan = _ANOTHER_PLAN.search(sentence)
-    if plan:
-        # "See you Sunday at 4 pm, and you'll email her by Wednesday" still names the session.
-        sentence = sentence[: plan.start()]
-        if not _NAMES_SESSION.search(sentence):
-            return [], []
-    days = stated_days(sentence, session_date, context)
-    times = stated_times(sentence)
-    if times or len(sentence.split()) <= 6 or _ABOUT_SESSION.search(sentence):
-        return days, times
-    return [], []
-
-
-def _settled[T](value: T, stated: list[Stated[T]]) -> bool:
-    """It was said exactly, and what was said last still allows it."""
-    return any(item.is_exactly(value) for item in stated) and value in stated[-1].candidates
-
-
-def _allows[T](value: T, stated: list[Stated[T]]) -> bool:
-    return all(value in item.candidates for item in stated)
-
-
-def _as_written(
-    offer: NextSession, points: Iterable[str], session_date: date | None
-) -> NextSession | None:
-    """A summary point about the session that says something else wins over the proposal."""
-    for point in points:
-        for sentence in sentences(point):
-            days = stated_days(sentence, session_date)
-            if not days or not _NAMES_SESSION.search(sentence):
-                continue
-            if not _allows(offer.date, days):
-                return None
-            if offer.time and not _allows(time.fromisoformat(offer.time), stated_times(sentence)):
-                offer = offer.model_copy(update={"time": None})
-    return offer
+def _says_yes(answered: list[str]) -> bool:
+    """A yes first, and then nothing that could qualify it."""
+    if not answered or any(item.endswith("?") for item in answered):
+        return False
+    first, *rest = answered
+    agrees = _YES & {word.strip(",.;:!-") for word in first.split()} or _SURE_TO_COME.search(first)
+    return bool(agrees) and all(
+        _only(item, _ANSWERING) for item in (first, *(x for x in rest if not _REMARK.fullmatch(x)))
+    )
 
 
 def agreed_in_summary(
-    offer: NextSession,
-    items: Iterable[tuple[str | None, str | None]],
-    session_date: date | None,
+    offer: NextSession, points: Iterable[str], session_date: date | None
 ) -> NextSession | None:
-    """The offer after the patient's edits. `items` are each point's original and current text."""
-    items = list(items)
-
-    def names_it(text: str | None) -> bool:
-        return any(
-            day.is_exactly(offer.date)
-            for sentence in sentences(text or "")
-            for day in stated_days(sentence, session_date)
-        )
-
-    if any(names_it(original) and not names_it(current) for original, current in items):
+    """The offer as far as the summary, with the patient's own edits, still says it."""
+    written = [
+        sentence
+        for point in points
+        for sentence in sentences(point)
+        if _NAMES_SESSION.search(sentence) and stated_days(sentence, session_date)
+    ]
+    if not any(_POINT.search(sentence) for sentence in written):
         return None
-    return _as_written(offer, [current for _, current in items if current], session_date)
+    if any(rule.search(item) for item in written for rule in (_DOUBT, _HEDGE, _SOMEONE_ELSE)):
+        return None
+    days = [day for sentence in written for day in stated_days(sentence, session_date)]
+    if not all(day.is_exactly(offer.date) for day in days):
+        return None
+    if offer.time is None:
+        return offer
+    clock = time.fromisoformat(offer.time)
+    times = [said.is_exactly(clock) for sentence in written for said in stated_times(sentence)]
+    return offer if times and all(times) else offer.model_copy(update={"time": None})

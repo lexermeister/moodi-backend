@@ -32,8 +32,15 @@ _ORDINALS = (
     *("thirtieth", "thirty-first"),
 )
 
+# Every word that can be part of a date, for callers that allow nothing else.
+DATE_WORDS = frozenset(
+    (*WEEKDAYS, *_MONTHS, *_NUMBERS, *_TENS, *_ORDINALS, "forty", "twenty")
+    + ("jan", "feb", "mar", "apr", "jun", "jul", "aug", "sep", "sept", "oct", "nov", "dec")
+)
+
 _WEEKDAY = rf"(?:{'|'.join(WEEKDAYS)})"
 _MONTH = rf"(?:{'|'.join(_MONTHS)}|jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec)\b\.?"
+DAY_NAME = rf"(?:{_WEEKDAY}|{_MONTH})"
 _ORDINAL = rf"(?:\d{{1,2}}(?:st|nd|rd|th)|{'|'.join(sorted(_ORDINALS, key=len, reverse=True))})\b"
 _DAY = rf"(?:{_ORDINAL}|\d{{1,2}}\b(?![:.]\d))"
 _COUNT = rf"(?:a|\d|{'|'.join(_NUMBERS)})"

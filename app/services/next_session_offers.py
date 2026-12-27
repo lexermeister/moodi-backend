@@ -40,13 +40,14 @@ class NextSessionOffers:
         if answer and answer.draft_id == draft.draft_id:
             return None
         summary = self.reviews.current_summary(recording_id, draft)
-        items = [
-            (item.original_text, item.displayed_text)
+        points = [
+            item.displayed_text
             for section in summary.sections
             if section.key == "next_time"
             for item in section.items
+            if item.displayed_text
         ]
-        agreed = agreed_in_summary(draft.result.next_session, items, draft.session_date)
+        agreed = agreed_in_summary(draft.result.next_session, points, draft.session_date)
         if agreed is None:
             return None
         return NextSessionOffer(draft_id=draft.draft_id, date=agreed.date, time=agreed.time)
