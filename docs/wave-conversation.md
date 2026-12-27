@@ -32,6 +32,33 @@ saved: only the person's own yes to a draft on the screen writes it.
 - **Never treats an old yes as a new one.** A draft that came back is a new offer. Its earlier buttons are
   closed, and a bare "yes" only shows it again with the question "Does this look right?".
 
+## What someone wants
+
+The planner says what a message is for before it picks an operation. Structured output is written in
+order, so `intent` and `plan_question` come first in the schema and the operation follows from them.
+
+| `intent` | Example | What may happen |
+| --- | --- | --- |
+| `question` | What should I focus on today, based on my therapy session? | An answer in the chat |
+| `request` | Prepare for my next session. | A screen opens, or a reminder changes |
+| `report` | I did the breathing for four minutes. | A draft that needs a yes |
+| `conversation` | My session was rough. | A reply, with no screen |
+| `unclear` | My session prep | A button. Nothing opens until they tap it |
+
+The app holds the planner to it, without looking for words in the message:
+
+- **Only a request opens a screen or changes a reminder.** Without one, the planner sees the plan and
+  decides again. If it still picks a screen, Wave offers a button.
+- **A question about the plan is answered from the plan.** `plan_question` says which part: a day, a
+  time, what it involves, why it was agreed, or its status. If the planner picks a screen, a search or
+  "no opinion" beside it, the plan still answers. "Remind me what I agreed to do today" counts as a
+  question even when the planner calls it a request.
+- **A search does not hide the plan.** When the app looks something up because of a word in the message,
+  the planner gets the plan beside what was found.
+
+This does not replace a planner that misreads the meaning itself. A question labelled as a request to
+prepare for a session, with no `plan_question`, would still open the screen.
+
 ## Questions
 
 Wave coordinates the tasks around therapy. It is not a therapist and does not give general advice, so no
@@ -39,7 +66,10 @@ sentence the planner writes is ever shown as an answer.
 
 | They ask about | The answer |
 | --- | --- |
-| What is open, done or logged | The plan and its confirmed entries, read in that turn |
+| What there is to do on a day | What is planned for it with its times, what is logged, and what comes later. For today, buttons to start |
+| When something is, or what it involves | Its next date, time, repeat, length and agreed task |
+| Why something was agreed | One or two lines of the session summary they reviewed, or that it does not say |
+| Whether something is open, done or logged | The plan and its confirmed entries, read in that turn |
 | An action's reminder | The setting the scheduler would use, and whether reminders are turned off |
 | Something from before this chat | Their saved records, found and read again each time |
 | Something they said in this chat | Their own sentence, whole and in quotes |
@@ -47,7 +77,11 @@ sentence the planner writes is ever shown as an answer.
 | What the numbers on their mood scale mean | The two ends of the scale in their plan |
 | What Moodi can do | One fixed description |
 | A change to medication | The fixed reply to ask a prescriber or pharmacist |
-| Anything else: a verdict, a diagnosis, advice, a reason, a prediction, a fact Wave was not given | "That’s not something I can answer, but I’m glad you brought it up." |
+| Anything else: a verdict, a diagnosis, advice, a prediction, a fact Wave was not given | "That’s not something I can answer, but I’m glad you brought it up." |
+
+When the last kind of question is about something in their plan, Wave says "I can’t tell you what’s right
+for you there" and adds what they agreed. A reason is always a line they reviewed, found again each time.
+It is never written by the planner and never kept in the chat.
 
 The last reply can come with an offer to keep the question as a note. That needs a yes and a look at the
 draft, like any note. It is not offered after a no, beside a draft, or right after a support message.
@@ -59,6 +93,8 @@ Support for self-harm comes before every row.
   person's words. A rule that answers without the planner has to match the whole message and may not
   allow a word that could mean something else. "I can't say I want to live" is not a refusal to give a
   number. The instructions list the same sentences, and a test keeps the two together.
+- `wave_plan.py` writes every answer about the plan. It uses the same schedule rules as Home.
+- `WaveAgent.unless_they_asked` and `WaveAgent.from_the_plan` hold an operation to what the person wants.
 - `WaveAgent.converse` chooses every reply in plain conversation. `wave_response.py` has the wording.
 - `WaveAgent.only_telling` and `WaveAgent.told_again` check the planner's choice in those two cases. They
   add no model call. Support for self-harm and the reply about medication still come first.
@@ -84,6 +120,8 @@ save after every message. The planner is scripted, and in some of them it gets t
 `tests/test_wave_interruptions.py` covers replays, outages, distress and other workspaces.
 `tests/test_wave_grounding.py` has the planner make things up on every route, and checks that the reply
 is the same whatever it writes.
+`tests/test_wave_intent.py` covers questions, requests and unclear messages that name the same things, and
+replays the two questions about today that both live models got wrong on December 27, 2026.
 `tests/test_wave_live_replays.py` replays two turns that a live planner got wrong, with the decisions it
 made, and then with other words and other decisions.
 
@@ -132,7 +170,7 @@ conversation uses more model calls than before.
 
 ## Where it is limited on purpose
 
-- **No opinions, advice or explanations.** This also holds for harmless questions, such as "Is 3 out of 10
+- **No opinions or advice.** This also holds for harmless questions, such as "Is 3 out of 10
   low?" or "How do I sleep better?".
 - **One wording for all of those.** Several questions in a row get the same sentence.
 - **"Who can see this?" is not answered.** Guest, private and shared use differ, and no agreed sentence
@@ -148,7 +186,7 @@ conversation uses more model calls than before.
   mistakes were fixed. One that does not copy a sentence exactly gets "Thanks for telling me." or "I
   hear you.", and one that names the wrong kind of question gets the fixed reply. Both are safe but
   plainer. Run the [Wave benchmark](wave-benchmark.md) before relying on it. It has few questions of
-  this kind, so ask some by hand as well.
+  this kind, so ask some by hand as well. The intent questions there are written to measure exactly this.
 - A refused report told again in other words. The instructions cover it, but the planner decides. The
   same goes for a report that names no action and no detail, such as "I did it".
 - Every question without a question mark. The common ways to start one are recognised. For another, the

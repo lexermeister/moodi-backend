@@ -58,6 +58,8 @@ NOTHING_SAVED = "I haven’t saved anything you’ve told me in this chat."
 SAVED_IS_SHOWN = "Anything I’ve saved from this chat is shown above as saved."
 # Wave does not judge, diagnose, advise or guess, however a question is asked.
 CANNOT_ANSWER = "That’s not something I can answer, but I’m glad you brought it up."
+# The same limit for a question about something in their plan, followed by what the plan says.
+YOUR_CALL = "I can’t tell you what’s right for you there."
 NOTE_QUESTION = "I can keep it as a note for your next session, if you’d like."
 SCOPE = {
     "out_of_scope": "I can help with your Moodi check-ins, session tools and reminders.",
@@ -109,6 +111,12 @@ def day_name(day: date, today: date) -> str:
     return f"on {day:%B} {day.day}" + (f", {day.year}" if day.year != today.year else "")
 
 
+def clock_label(time: str) -> str:
+    """21:00 as 9:00 PM, the way the rest of the app shows a time."""
+    hour, minute = map(int, time.split(":"))
+    return f"{hour % 12 or 12}:{minute:02d} {'AM' if hour < 12 else 'PM'}"
+
+
 def quoted(name: str) -> str:
     return f"“{name[:1].upper()}{name[1:]}”"
 
@@ -147,14 +155,14 @@ def reminder_status(
             return f"The reminder for {name} is off."
         last = rule.end_date if rule.repeat else rule.date
         if rule.alert == "custom" and rule.custom:
-            last, when = rule.custom.date, f"{{day}} at {rule.custom.time}"
+            last, when = rule.custom.date, f"{{day}} at {clock_label(rule.custom.time)}"
         else:
             early = {
                 "before_15": "15 minutes before ",
                 "before_60": "an hour before ",
                 "before_day": "the day before at " if rule.repeat else "",
             }.get(rule.alert, "")
-            clock = f"{early}{rule.time or rule.date_only_time}"
+            clock = f"{early}{clock_label(rule.time or rule.date_only_time)}"
             if rule.repeat:
                 when = f"{clock} ({repeat_label(rule)})" + (", until {day}" if last else "")
             else:
@@ -163,11 +171,11 @@ def reminder_status(
     elif rule.state != "enabled":
         return f"The reminder for {name} is {'paused' if rule.state == 'paused' else 'off'}."
     elif isinstance(rule, TodoReminderRule):
-        last, when = rule.date, f"{{day}} at {rule.time}"
+        last, when = rule.date, f"{{day}} at {clock_label(rule.time)}"
     else:
         often = {"daily": "every day", "weekdays": "weekdays"}.get(rule.cadence)
         often = often or f"{WEEKDAYS[rule.weekly_weekday].capitalize()}s"
-        last, when = None, f"{often} at {rule.time}"
+        last, when = None, f"{often} at {clock_label(rule.time)}"
     if last:
         when = when.format(day=day_name(last, today).removeprefix("on "))
     verb = "was" if last and last < today else "is"
@@ -199,7 +207,7 @@ def saved_message(
             "when you prepare for your next session."
         )
     elif receipt and receipt.kind == "reminder" and receipt.time:
-        when = receipt.time
+        when = clock_label(receipt.time)
         if receipt.day:
             when = f"{receipt.day:%B} {receipt.day.day} at {when}"
         message = f"I updated your reminder to {when}."

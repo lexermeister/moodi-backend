@@ -22,7 +22,7 @@ def provider():
 
     def decide(facts):
         if facts["message"] == "Prepare my next session":
-            return answer("open_wave_brief")
+            return answer("open_wave_brief", intent="request")
         return answer("reply_wave", question="Thanks for sharing.")
 
     mock_wave(fake, decide)

@@ -307,7 +307,13 @@ def test_a_reminder_change_during_a_draft_keeps_both(world, monkeypatch):
     actions = world.records.actions
     monkeypatch.setattr(world.records.services.todo_reminder_service, "enabled", True)
     play(world, MAYA_TURN)
-    change = {"choice": "update_wave_reminder", "on": "request", "time": "09:00", "day_offset": 1}
+    change = {
+        "choice": "update_wave_reminder",
+        "intent": "request",
+        "on": "request",
+        "time": "09:00",
+        "day_offset": 1,
+    }
     world.script, world.taken = [{"choice": "read_wave_reminders"}, change], 0
     reply = world.chat.say("Remind me about the work request tomorrow at 9")
     assert reply["changed"] and reply["receipt"]["kind"] == "reminder"

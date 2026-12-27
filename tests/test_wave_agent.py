@@ -186,7 +186,7 @@ def test_wave_practice_mood_and_navigation(guest):  # noqa: F811
     def choose(facts):
         message = facts["message"]
         if message in destinations:
-            return answer(destinations[message][0])
+            return answer(destinations[message][0], intent="request")
         if facts.get("pending_report"):
             return answer(
                 "continue_wave_report",
@@ -227,7 +227,7 @@ def test_wave_practice_mood_and_navigation(guest):  # noqa: F811
     def send(message):
         return wave(client, f"/api/demo/agent/wave/{uuid4()}", message)
 
-    assert "Slow breathing" in send("What is pending?")["message"]
+    assert "your breathing practice" in send("What is pending?")["message"]
     path = f"/api/demo/agent/wave/{uuid4()}"
     first = wave(client, path, "I practiced slow breathing")
     assert first["waiting"] and first["destination"] is None and not first["changed"]
@@ -290,6 +290,7 @@ def test_wave_schedules_a_clear_todo_reminder(guest, monkeypatch):  # noqa: F811
         lambda facts: (
             answer(
                 "update_wave_reminder",
+                intent="request",
                 matches=[0],
                 time="14:00",
                 day_offset=1,
@@ -309,7 +310,7 @@ def test_wave_schedules_a_clear_todo_reminder(guest, monkeypatch):  # noqa: F811
     assert receipt["kind"] == "reminder" and receipt["action_id"] == str(todo.id)
     assert receipt["title"] == "Send the form" and receipt["time"] == saved.time
     assert receipt["entry_id"] is None and receipt["outcome"] is None
-    when = f"{saved.date:%B} {saved.date.day} at {saved.time}"
+    when = f"{saved.date:%B} {saved.date.day} at 2:00 PM"
     assert result["message"] == f"I updated your reminder to {when}."
 
 

@@ -166,7 +166,7 @@ def test_a_repeat_after_any_other_read_is_settled_and_every_first_read_still_run
 
 def test_a_different_read_after_the_plan_still_reaches_the_planner(records):
     (walk,) = plan(records, "activity")
-    move = answer("open_wave_reminders")
+    move = answer("open_wave_reminders", intent="request")
     reply, calls, chat = asked(records, "Move my walk reminder", ACTIONS, REMINDERS, move)
     assert reply["destination"] == "reminders" and len(calls) == 3
     assert "reminder" not in calls[1]["observations"]["actions"][0]
@@ -303,7 +303,7 @@ def test_nothing_else_in_a_repeated_decision_is_used(records, stored):
         {"choice": "read_everything"},
         {"choice": "read_wave_actions", "mood_value": 11},
         {"choice": "read_wave_actions", "confirmed": True},
-        answer("update_wave_reminder", matches=[0], time="03:00"),
+        answer("update_wave_reminder", intent="request", matches=[0], time="03:00"),
         answer("show_wave_memory", matches=[0]),
         answer("continue_wave_mood", mood_value=5, mood_consent="yes"),
         answer("continue_wave_note", note_text=MAYA),

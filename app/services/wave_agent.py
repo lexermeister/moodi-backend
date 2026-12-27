@@ -53,6 +53,7 @@ from app.services.wave_memory import (
     GONE,
     NO_MORE,
     NOT_FOUND,
+    Fact,
     Found,
     WaveMemory,
     mentions,
@@ -72,6 +73,18 @@ from app.services.wave_note import (
     first_words,
     invite,
     note_day,
+)
+from app.services.wave_plan import (
+    PlanItem,
+    day_answer,
+    day_text,
+    how_answer,
+    open_offer,
+    plan_items,
+    plan_time,
+    plan_zone,
+    planned_dates,
+    when_answer,
 )
 from app.services.wave_ratings import only_ratings
 from app.services.wave_recall import (
@@ -100,6 +113,7 @@ from app.services.wave_response import (
     UNSURE_OPEN,
     UNSURE_PICK,
     UNSURE_REMINDER,
+    YOUR_CALL,
     action_status,
     cannot_answer,
     clarification_message,
@@ -120,6 +134,7 @@ from app.services.wave_ui import (
     note_consent_offer,
     note_receipt,
     outcome_offer,
+    place_offer,
     reminder_receipt,
     sentence,
     todo_receipt,
@@ -165,6 +180,19 @@ DESTINATIONS = {
     "open_wave_brief": ("brief", "Opening your next-session brief."),
     "open_wave_reminders": ("reminders", "Opening reminders."),
 }
+# The same places for someone who did not clearly ask to go there: what to say, and the button.
+PLACES = {
+    "open_wave_recording": (
+        "I can start a recording whenever you’re ready.",
+        "Record a session",
+    ),
+    "open_wave_review": ("I can open your latest session for you.", "Open my latest session"),
+    "open_wave_brief": (
+        "I can open your session prep, which brings together what you’ve logged since last time.",
+        "Prepare for session",
+    ),
+    "open_wave_reminders": ("I can open your reminders for you.", "Open reminders"),
+}
 PLAN_READS = {"read_wave_actions", "read_wave_reminders"}
 READS = {*PLAN_READS, "read_wave_memory"}
 MEMORY = {"read_wave_memory", "show_wave_memory"}
@@ -203,6 +231,16 @@ ACKNOWLEDGED = {
 # What the planner may do with something they tell, which asks, drafts or offers.
 OFFERING = {"clarify_wave", "complete_wave_action", "log_wave_mood", "offer_wave_note"}
 SHOWING = {"show_wave_actions", "open_wave_action"}
+# What the plan being in view makes possible. Each of these still asks before it saves.
+WITH_PLAN = {
+    "show_wave_actions",
+    "complete_wave_action",
+    "log_wave_mood",
+    "open_wave_action",
+    "offer_wave_note",
+}
+# Operations that say nothing about the plan, though the planner read a question about it.
+NOT_THE_PLAN = {*DESTINATIONS, *MEMORY, "open_wave_action"}
 # “Log the walk after all” names only the walk.
 AFTER_ALL = {"after", "anyway", "instead", "report", "draft"}
 WAVE_IDLE_TIMEOUT = timedelta(minutes=5)
@@ -266,6 +304,8 @@ class WaveAgent:
         self.follows: FollowUp | None = None
         # The planner took this for a question about saved records without being told.
         self.chose_to_look = False
+        # The actions they asked the reason for, while the planner looks for it in their summary.
+        self.reasons_for: list[str] = []
         self.report_to_summarize: ActivityAttempt | PracticeAttempt | None = None
         self.mood_to_save: MoodAction | None = None
         self.mood_to_summarize: MoodEntry | None = None
@@ -336,7 +376,7 @@ class WaveAgent:
                 reply.message += f"\n\nYour {self.name_of(item)} {STILL_HERE}"
             # They asked or said something beside it. The same draft and buttons stay as they were.
             reply.waiting = reply.can_skip = True
-            if self.draft or (self.offer and self.offer.kind not in {"action", "reminder"}):
+            if self.draft or (self.offer and self.offer.kind not in {"action", "reminder", "open"}):
                 reply.offer, reply.draft = self.offer, self.draft
             elif not self.after_support:
                 shown = self.redraw(run)
@@ -962,6 +1002,11 @@ class WaveAgent:
                 return self.start_activity_report(run, self.request.activity_action_id)
             if not chosen and self.look_back(run, message, only_follow_up=bool(operation)):
                 allowed.add("show_wave_memory")
+                if not self.follows:
+                    # What was found is context, not the answer. “What did I agree to do today?”
+                    # looks back and is still about the plan, so the planner sees both.
+                    self.read_plan(run)
+                    allowed |= WITH_PLAN
                 if self.follows:
                     # The planner may pick from what was read here, but not look for anything else.
                     allowed.discard("read_wave_memory")
@@ -1051,6 +1096,10 @@ class WaveAgent:
                     decision = WaveDecision(choice="show_wave_memory")
                 elif self.answered_without_record(decision, message):
                     decision = WaveDecision(choice="show_wave_memory", matches=self.best_matches())
+                if not (chosen or skip_details):
+                    decision = self.unless_they_asked(run, decision)
+                    if decision.choice == "show_wave_actions" and "actions" in self.observations:
+                        allowed.add("show_wave_actions")
                 looked = "actions" in self.observations
                 if not looked and (
                     decision.choice == "offer_wave_note"
@@ -1171,17 +1220,13 @@ class WaveAgent:
                         if self.read_saved_text:
                             allowed.discard("update_wave_reminder")
                         continue
+                    if reply is None and self.reasons_for:
+                        # Only a line of the summary can answer now, or that there is none.
+                        allowed = {"show_wave_memory", "reply_wave"}
+                        continue
                     if reply is None:
                         allowed.discard(choice)
-                        allowed.update(
-                            {
-                                "show_wave_actions",
-                                "complete_wave_action",
-                                "log_wave_mood",
-                                "open_wave_action",
-                                "offer_wave_note",
-                            }
-                        )
+                        allowed |= WITH_PLAN
                         # A reminder changes without a yes, so never next to saved text that could
                         # pose as a request.
                         if choice == "read_wave_reminders" and not self.read_saved_text:
@@ -1315,11 +1360,17 @@ class WaveAgent:
             return self.saved_so_far(run)
         if decision.reply_kind == "rating_scale" and (scale := self.rating_scale(run)):
             return scale
-        if decision.reply_kind in {"rating_scale", "no_opinion"}:
-            return cannot_answer(self.message)
-        asked = asks(self.message)
         listed_here = range(len(self.inventory))
-        if asked and decision.matches and all(index in listed_here for index in decision.matches):
+        about_plan = decision.matches and all(index in listed_here for index in decision.matches)
+        if decision.reply_kind in {"rating_scale", "no_opinion"}:
+            text = cannot_answer(self.message)
+            if about_plan and text == CANNOT_ANSWER:
+                # The limit holds, and what they agreed is still theirs to go by.
+                agreed = [how_answer(item) for item in self.plan(decision.matches[:2])]
+                return " ".join([YOUR_CALL, *agreed])
+            return text
+        asked = asks(self.message)
+        if asked and about_plan:
             return self.describe(decision.matches)
         if asked and (said := self.said_before(run, text)):
             return said
@@ -1516,6 +1567,11 @@ class WaveAgent:
             more = self.follows and self.follows.more
             self.found = self.memory.search(asked, skip=self.earlier.shown if more else ())
         self.read_saved_text |= bool(self.found.facts)
+        self.observe_memory(asked)
+        return "wave_memory_found" if self.found.facts else "wave_memory_empty"
+
+    def observe_memory(self, asked: WaveMemorySearch) -> None:
+        """Show the planner what was found, so it can pick what answers the question."""
         found = []
         for index, fact in enumerate(self.found.facts):
             item = {
@@ -1532,7 +1588,6 @@ class WaveAgent:
             "found": found,
             "more": self.found.more,
         }
-        return "wave_memory_found" if found else "wave_memory_empty"
 
     def best_matches(self) -> list[int]:
         """What the app itself may show: only a record that uses a word the person used."""
@@ -1587,7 +1642,9 @@ class WaveAgent:
         self.move_on(self.run)
         facts = [self.found.facts[index] for index in dict.fromkeys(decision.matches)]
         message, sources = NOT_FOUND, []
-        if facts:
+        if self.reasons_for:
+            message, sources = self.tell_reason(facts)
+        elif facts:
             same = self.follows is not None and self.follows.same
             message, sources = self.memory.tell(
                 facts,
@@ -1728,6 +1785,11 @@ class WaveAgent:
                 "kind": KINDS[action.type],
                 "recent": recent,
             }
+            if time := plan_time(action):
+                item["time"] = time
+            if planned := planned_dates(action, plan_zone(action, self.zone)):
+                following = next(planned.dates_from(self.today), None)
+                item["next_date"] = following and following.isoformat()
             if isinstance(action, TodoAction):
                 item.update(todo)
             if isinstance(action, MoodAction):
@@ -1771,11 +1833,13 @@ class WaveAgent:
             return None, "wave_reminders_found" if reminders else "wave_actions_found"
         if choice in DESTINATIONS:
             destination, message = DESTINATIONS[choice]
+            if decision.intent != "request":
+                message, button = PLACES[choice]
+                offer = place_offer(button, destination)
+                return WaveReply(message=message, offer=offer), "wave_opened"
             return WaveReply(message=message, destination=destination), "wave_opened"
         if choice == "show_wave_actions":
-            if decision.matches:
-                return WaveReply(message=self.describe(decision.matches)), "wave_actions_found"
-            return self.overview(), "wave_actions_found"
+            return self.show_plan(decision)
         if choice == "continue_wave_mood" and self.run.wave_mood:
             action = self.actions.load_mood_action(self.run.wave_mood.action_id)
             return self.log_mood(action, decision)
@@ -1914,33 +1978,134 @@ class WaveAgent:
             if re.sub(r"[^\w]+", " ", label(action).casefold()).strip() == name
         ]
 
-    def overview(self):
-        items = self.observations["actions"]
+    def unless_they_asked(self, run: StoredRun, decision: WaveDecision) -> WaveDecision:
+        """Nothing opens, and no reminder changes, only because a message mentions it.
 
-        def done_today(item):
-            if item["kind"] == "To-do":
-                return item["completed_today"]
-            return any(
-                entry["status"] == "confirmed"
-                and entry["date"] == self.today.isoformat()
-                # A mood check-in has no outcome. Skipping something is not doing it.
-                and entry.get("outcome", "completed") == "completed"
-                for entry in item["recent"]
-            )
+        The planner says what they want before it picks an operation. When that is not a request,
+        it looks at the plan and decides again. A place it still picks is offered as a button.
+        """
+        if answered := self.from_the_plan(run, decision):
+            return answered
+        if decision.intent == "request":
+            return decision
+        about = {"intent": decision.intent, "matches": decision.matches}
+        if decision.choice == "update_wave_reminder":
+            if decision.intent == "question":
+                return WaveDecision(choice="show_wave_actions", plan_question="when", **about)
+            return WaveDecision(choice="clarify_wave", clarify_about="reminder_schedule")
+        if decision.choice == "open_wave_action" and decision.intent == "question":
+            how = decision.plan_question or "how"
+            return WaveDecision(choice="show_wave_actions", plan_question=how, **about)
+        if (
+            decision.choice in DESTINATIONS
+            and decision.intent in {"question", "report", "conversation"}
+            and "actions" not in self.observations
+        ):
+            self.observations["not_opened"] = decision.choice
+            return WaveDecision(choice="read_wave_actions", intent=decision.intent)
+        return decision
 
-        pending = [
-            item["label"]
-            for item in items
-            if item["kind"] == "To-do" and item["available_today"] and not item["completed"]
-        ]
-        pending.extend(
-            item["label"] for item in items if item["kind"] != "To-do" and not done_today(item)
+    def from_the_plan(self, run: StoredRun, decision: WaveDecision) -> WaveDecision | None:
+        """A question about the plan is answered by the plan, whatever operation came with it.
+
+        Naming a part of the plan already says it is a question. “Can you remind me what’s on
+        tonight?” may be called a request, and it still only wants an answer.
+        """
+        about, choice = decision.plan_question, decision.choice
+        if choice == "open_wave_action" and decision.intent == "request":
+            return None
+        # The planner's other reading of the message, unless the app has its own answer for that.
+        instead = choice in NOT_THE_PLAN or (
+            choice == "reply_wave" and decision.reply_kind in {None, "no_opinion", "out_of_scope"}
         )
-        done = [item["label"] for item in items if done_today(item)]
-        text = "Still open: " + ", ".join(pending[:5]) + "." if pending else "Nothing pending."
-        if done:
-            text += " Done today: " + ", ".join(done[:5]) + "."
-        return WaveReply(message=text)
+        past = (decision.day_offset or 0) < 0 or (
+            decision.todo_date is not None and decision.todo_date < self.today
+        )
+        if self.reasons_for or self.follows or past:
+            # What happened on an earlier day is in the records.
+            return None
+        if about == "day" and (instead or choice in PLAN_READS):
+            # A day needs no choice between actions, so the plan can be read and told at once.
+            if "actions" not in self.observations:
+                self.read_plan(run)
+            return decision.model_copy(update={"choice": "show_wave_actions", "matches": []})
+        named = choice in MEMORY or decision.matches
+        if about in {"when", "how", "why"} and instead and not named:
+            read = "actions" in self.observations
+            choice = "show_wave_actions" if read else "read_wave_actions"
+            return decision.model_copy(update={"choice": choice})
+        return None
+
+    def plan(self, indices: list[int]) -> list[PlanItem]:
+        """These actions as they stand in the plan, or all of it."""
+        if any(index < 0 or index >= len(self.inventory) for index in indices):
+            raise ValueError("Invalid Wave match")
+        indices = list(dict.fromkeys(indices)) or range(len(self.inventory))
+        actions = [self.inventory[index] for index in indices]
+        return plan_items(
+            actions,
+            [self.observations["actions"][index] for index in indices],
+            self.actions.now(),
+            self.zone,
+            [self.memory.session_day(action.recording_id) for action in actions],
+        )
+
+    def show_plan(self, decision: WaveDecision) -> tuple[WaveReply | None, Outcome]:
+        """Answer from the plan. The planner says which part of it they asked about."""
+        about, chosen = decision.plan_question, decision.matches
+        if about == "why":
+            return self.look_for_reason(chosen)
+        # Reminders were read only because they asked about one.
+        reminders = "session_reminder" in self.observations and about == "when"
+        if chosen and (about in {None, "status"} or reminders):
+            return WaveReply(message=self.describe(chosen)), "wave_actions_found"
+        items = self.plan(chosen)
+        day = decision.todo_date
+        if day is None and decision.day_offset:
+            day = self.today + timedelta(days=decision.day_offset)
+        if chosen and about in {"when", "how"}:
+            tell = when_answer if about == "when" else how_answer
+            text = " ".join(tell(item) for item in items[:4])
+        else:
+            day = None if day == self.today else day
+            text = day_answer(items, day)
+        # Another day's check-in cannot be filled in now.
+        offer = None if day and day != self.today else open_offer(items)
+        return WaveReply(message=text, offer=offer), "wave_actions_found"
+
+    def look_for_reason(self, indices: list[int]) -> tuple[WaveReply | None, Outcome]:
+        """Let the planner point at the reviewed line that says why. It never writes a reason."""
+        items = self.plan(indices)
+        about = listed(list(dict.fromkeys(item.name for item in items))[:3]) or "your plan"
+        self.found = self.memory.reviewed_lines({item.action.recording_id for item in items})
+        if not self.found.facts:
+            self.found = None
+            return WaveReply(
+                message=f"I can’t see a reviewed session summary for {about}, "
+                "so I can’t tell you why it was agreed."
+            ), "wave_memory_empty"
+        self.reasons_for = [about]
+        self.chose_to_look = self.read_saved_text = True
+        self.observe_memory(WaveMemorySearch(kinds=["session"]))
+        return None, "wave_memory_found"
+
+    def tell_reason(self, facts: list[Fact]) -> tuple[str, list[str]]:
+        [about] = self.reasons_for
+        if not facts:
+            return (
+                f"Your session summary doesn’t say why for {about}. "
+                "You could ask about it in your next session."
+            ), []
+        day = facts[0].day
+        near = day and day_text(day, self.today)
+        above = "From your session summary:"
+        if near:
+            above = f"From your session summary of {near}:"
+            if "," not in near:
+                above = f"From {near}’s session summary:"
+        lines = [fact for fact in facts if fact.day == day][:2]
+        text = "\n".join([above, *(f"• {fact.text}" for fact in lines)])
+        return text, [fact.source for fact in lines]
 
     def describe(self, indices: list[int]) -> str:
         """What the plan and the entries just read say about these actions, and nothing more."""

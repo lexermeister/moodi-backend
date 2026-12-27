@@ -20,6 +20,7 @@ from app.schemas.wave import (
     WaveChoice,
     WaveChoiceRef,
     WaveDecision,
+    WaveDestination,
     WaveOffer,
     WaveReceipt,
 )
@@ -115,6 +116,14 @@ def action_offer(candidates: Sequence[tuple[object, WaveActionKind, str, str]]) 
             )
             for action_id, kind, name, spoken in candidates
         ],
+    )
+
+
+def place_offer(text: str, destination: WaveDestination) -> WaveOffer:
+    """A way to a screen that they did not clearly ask for. Nothing opens until they tap it."""
+    return WaveOffer(
+        kind="open",
+        choices=[WaveChoice(id=f"open_{destination}", label=text, destination=destination)],
     )
 
 
