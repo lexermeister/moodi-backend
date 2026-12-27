@@ -364,3 +364,26 @@ def test_support_replaces_an_open_question_instead_of_repeating_it(plan):
     plan.chat(lambda facts: answer("reply_wave", reply_kind="out_of_scope"))
     reply = chat.say("I want to end my life")
     assert reply["message"] == SUPPORT_MESSAGES["urgent_self_harm"] and reply["offer"] is None
+
+
+@pytest.mark.parametrize("word", ["Yes", "No"])
+def test_bare_answer_to_repeated_crisis_question_does_not_confirm_a_pending_draft(plan, word):
+    def decide(facts):
+        if facts["pending_report"]:
+            return answer("continue_wave_report")
+        if not facts["observations"]:
+            return answer("read_wave_actions")
+        return answer(
+            "complete_wave_action", matches=[index_of(facts, "walk")], outcome="completed"
+        )
+
+    chat = plan.chat(decide)
+    draft = chat.say("I did my walk")
+    assert draft["draft"] is not None and draft["offer"] is not None
+    first = chat.say("I want to kill my self")
+    second = chat.say("I still want to kill myself")
+    assert "question" not in first["support"] and second["support"]["question"]
+    answered = chat.say(word)
+    assert answered["support"]["kind"] == "urgent_self_harm"
+    assert answered["offer"] is None and answered["draft"] is None
+    assert not answered["changed"] and plan.saved() == []

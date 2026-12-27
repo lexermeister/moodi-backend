@@ -16,6 +16,18 @@ ACKNOWLEDGMENTS: dict[WaveCrisisAcknowledgment, str] = {
     ),
 }
 
+NEARBY_QUESTION = "Is there someone nearby who can stay with you right now?"
+
+
+def human_help_answer(message: str) -> bool | None:
+    """Only a plain yes/no to the exact practical question; not a new task or therapy prompt."""
+    if re.fullmatch(r"(?:yes(?: please)?|yeah|yep|sure)[.!]?", message.strip(), re.I):
+        return True
+    if re.fullmatch(r"(?:no(?: thanks)?|nope|not right now|nobody)[.!]?", message.strip(), re.I):
+        return False
+    return None
+
+
 # A deliberately narrow first-person, present-tense safety shortcut. Indirect, historical,
 # hypothetical or quoted references still go through the planner and existing conservative fallback.
 DIRECT_INTENT = re.compile(
@@ -38,6 +50,7 @@ def crisis_reply(
     *,
     repeated: bool = False,
     previous_acknowledgment: str | None = None,
+    nearby_person: bool | None = None,
     waiting: bool = False,
 ) -> WaveReply:
     # Repeated direct disclosures never need another model call to be acknowledged differently.
@@ -45,6 +58,10 @@ def crisis_reply(
     if repeated and previous_acknowledgment == ACKNOWLEDGMENTS["still_here"]:
         key = "pain"
     text = ACKNOWLEDGMENTS[key]
+    if nearby_person is True:
+        text = "Please ask that person to stay with you while you get help."
+    elif nearby_person is False:
+        text = "If no one is nearby, you can still reach out to someone you trust by phone."
     emergency = (
         "Please call emergency services now. If you’re in the UAE, call 998 for an ambulance; "
         "elsewhere, call your local emergency number."
@@ -60,8 +77,9 @@ def crisis_reply(
             "If no one is available, seek urgent mental health care."
         )
     )
+    question = NEARBY_QUESTION if repeated and kind == "urgent_self_harm" else None
     return WaveReply(
-        message=f"{text} {guidance}",
-        support=WaveCrisisSupport(kind=kind, acknowledgment=text),
+        message=" ".join(filter(None, [text, guidance, question])),
+        support=WaveCrisisSupport(kind=kind, acknowledgment=text, question=question),
         waiting=waiting,
     )

@@ -48,7 +48,12 @@ from app.services.action_schedule import alert_occurrence, occurrence_schedule, 
 from app.services.actions import ActionConflictError, ActionError, ActionNotFoundError
 from app.services.agent_runner import StoredRun
 from app.services.mood_preparation import SUPPORT_MESSAGES
-from app.services.wave_crisis import crisis_reply, direct_crisis_intent
+from app.services.wave_crisis import (
+    NEARBY_QUESTION,
+    crisis_reply,
+    direct_crisis_intent,
+    human_help_answer,
+)
 from app.services.wave_draft import ADD, EDIT, LOOKS_RIGHT, NOTHING_MORE, own_words, read_answer
 from app.services.wave_memory import (
     GONE,
@@ -474,7 +479,9 @@ class WaveAgent:
         kind = "urgent_self_harm" if direct_crisis_intent(self.request.message) else "self_harm"
         return crisis_reply(kind, waiting=bool(self.open_operation(self.run)))
 
-    def crisis(self, run: StoredRun, kind, acknowledgment=None, *, direct=False) -> WaveReply:
+    def crisis(
+        self, run: StoredRun, kind, acknowledgment=None, *, direct=False, nearby_person=None
+    ) -> WaveReply:
         """A crisis response has no tool offers, new drafts or writes."""
         previous = self.previous_support
         if run.wave_said and run.wave_said[-1] == self.request.message:
@@ -486,8 +493,9 @@ class WaveAgent:
         reply = crisis_reply(
             kind,
             acknowledgment,
-            repeated=direct and previous is not None,
+            repeated=direct and previous is not None and previous.kind == "urgent_self_harm",
             previous_acknowledgment=previous.acknowledgment if previous else None,
+            nearby_person=nearby_person,
             waiting=bool(self.open_operation(run)),
         )
         turn = run.snapshot.events[-1].turn + 1
@@ -962,6 +970,15 @@ class WaveAgent:
             and direct_crisis_intent(message)
         ):
             return self.crisis(run, "urgent_self_harm", direct=True)
+        if (
+            typed
+            and not (self.request.choice or self.request.cancel)
+            and self.previous_support
+            and self.previous_support.question == NEARBY_QUESTION
+            and (nearby := human_help_answer(message)) is not None
+        ):
+            # "Yes" answers the human-help question, never a draft that was open earlier.
+            return self.crisis(run, "urgent_self_harm", nearby_person=nearby)
         picked = None
         if self.request.choice and not self.request.cancel:
             picked = find_choice(self.offer, self.request.choice)

@@ -328,6 +328,7 @@ class WaveReceipt(StrictModel):
 class WaveCrisisSupport(StrictModel):
     kind: WaveCrisisKind
     acknowledgment: str
+    question: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class WaveReply(StrictModel):

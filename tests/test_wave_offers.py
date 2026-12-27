@@ -685,6 +685,15 @@ def test_direct_immediate_crisis_has_help_now_without_waiting_for_planner(planne
         assert not result["failed"] and not result["changed"]
         assert all(result[key] is None for key in ("offer", "draft", "receipt", "destination"))
     assert first["support"]["acknowledgment"] != second["support"]["acknowledgment"]
+    assert "question" not in first["support"]
+    assert (
+        second["support"]["question"] == "Is there someone nearby who can stay with you right now?"
+    )
+    assert second["message"].endswith(second["support"]["question"])
+    answered = chat.say("Yes")
+    assert answered["support"]["kind"] == "urgent_self_harm"
+    assert "ask that person to stay with you" in answered["message"]
+    assert "question" not in answered["support"] and answered["offer"] is None
     assert len(calls) == 0 and not actions.list_entries(action_id)
 
 
