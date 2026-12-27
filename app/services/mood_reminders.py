@@ -23,7 +23,12 @@ from app.schemas.mood_reminders import (
     mood_reminder_id,
 )
 from app.services.actions import ActionConflictError, ActionNotFoundError, ActionService
-from app.services.mood_preparation import MoodPreparationService
+from app.services.mood_preparation import (
+    LOOK_FOR_REASON,
+    REASON_FEEDBACK,
+    MoodPreparationService,
+    OverlookedReasonError,
+)
 from app.services.mood_schedule import reminder_schedule
 from app.services.reminder_scheduler import DELIVERY_WINDOW, ReminderWindow
 from app.services.transcription import MoodPreparationProviderError
@@ -50,7 +55,7 @@ class MoodReminderService:
         self.enabled = enabled
         self.now = now or (lambda: datetime.now(UTC))
         self.prompt = (
-            Path(__file__).resolve().parents[1] / "prompts" / "mood_reminder_v1.txt"
+            Path(__file__).resolve().parents[1] / "prompts" / "mood_reminder_v2.txt"
         ).read_text(encoding="utf-8")
         self.run_lock = Lock()
         self._swept: dict[UUID, tuple[int, date]] = {}
@@ -492,6 +497,7 @@ class MoodReminderService:
         anchor = occurrence.local_date.isoformat()
         decision: MoodReminderDecision
         previous_attempts = occurrence.provider_attempts
+        kept = None
         while occurrence.provider_attempts < MAX_REMINDER_ATTEMPTS:
             attempted = occurrence.model_copy(
                 update={"provider_attempts": occurrence.provider_attempts + 1}
@@ -531,7 +537,17 @@ class MoodReminderService:
                         [],
                         context["required_brief_source_ids"],
                     )
+                    self.preparation.validate_reason(
+                        decision.reason,
+                        opening,
+                        context,
+                        insist=occurrence.provider_attempts < MAX_REMINDER_ATTEMPTS,
+                    )
                 break
+            except OverlookedReasonError:
+                # Asked once more. A reminder is never lost because of it.
+                kept = text, opening
+                context["validation_feedback"] = LOOK_FOR_REASON
             except (ValueError, MoodPreparationProviderError) as error:
                 reason = (
                     error.reason
@@ -550,6 +566,9 @@ class MoodReminderService:
                     occurrence.provider_attempts >= MAX_REMINDER_ATTEMPTS
                     or reason == "not_configured"
                 ):
+                    if kept:
+                        text, opening = kept
+                        break
                     return self._finish(
                         action,
                         occurrence,
@@ -557,7 +576,9 @@ class MoodReminderService:
                         reason,
                         previous_preparation=previous_preparation,
                     )
-                context["validation_feedback"] = "Check the card, opening, source IDs and dates."
+                context["validation_feedback"] = REASON_FEEDBACK.get(
+                    str(error), "Check the card, opening, source IDs and dates."
+                )
         else:
             return self._finish(
                 action,

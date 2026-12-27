@@ -166,11 +166,27 @@ diagnostics after recovery; generated text and provider errors are never logged.
 
 ## Adaptive reflection
 
-Mobile sends `adaptive: true` when opening today's entry. New check-ins use prompt v4 for a brief before the first rating.
+Mobile sends `adaptive: true` when opening today's entry. New check-ins use prompt v6 for a brief before the first rating.
 The brief leads with a confirmed activity or practice on the check-in day, followed by
 the previous day’s mood, especially if it was very low. A recent activity can supply
 context when neither is available. Undated older activity records carry their reporting
-date. With no recent history, Moodi invites the person to recall their own day. Existing entries keep the flow they started with.
+date. Existing entries keep the flow they started with.
+
+With nothing recent to lead with, the opening starts from why the check-in matters to the person, if
+they approved a reason:
+
+- `reason_source_ids` lists the lines that may hold one: the agreement and the points of the summary they
+  reviewed. Removed points, points for next time and sensitive ones are left out.
+- The model names the line and copies the words before it writes. The backend checks that the words are in
+  that line and that the opening cites it. The app shows only the opening, in fresh words. The copied words
+  are neither stored nor returned.
+- If the model names no reason, it is asked once more. If there is still none, or the second request
+  fails, the first opening is used.
+- A reason that is not in the summary is corrected once and then dropped. The app shows its own neutral words.
+
+The mood reminder prepares its opening the same way with `mood_reminder_v2.txt`. The reason stays inside the
+check-in. The reminder card does not use it, and a mood push has fixed words even with details turned on.
+These checks prove where a reason came from. They cannot prove that the friendly wording means the same.
 
 After saving ratings or a reflection reply, call
 `POST /actions/{action_id}/entries/{entry_id}/reflect` with the saved

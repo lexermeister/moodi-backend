@@ -9,7 +9,7 @@ import re
 from datetime import date, timedelta
 from types import SimpleNamespace
 
-from app.schemas.mood_preparation import MoodOpening
+from app.schemas.mood_preparation import MoodOpening, MoodReason
 from app.schemas.mood_reminders import MoodReminderDecision
 from app.schemas.pre_session_insights import GeneratedPreSessionBrief
 from app.schemas.reminder_context import ReminderContextCheck, ReminderContextReply
@@ -56,6 +56,7 @@ REMINDERS = {
 MOOD_CARD = "A minute for today, so the okay parts count too."
 NUMBERS = ("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten")
 MOOD_INTRODUCTION = "You wanted a record of the ordinary days as well as the hard ones."
+MOOD_LATER = "Picking up from your last check-in."
 
 
 def session_summary(data: dict) -> SessionInsightsResult:
@@ -265,15 +266,25 @@ def brief(data: dict) -> GeneratedPreSessionBrief:
 def reminder(kind: type, data: dict):
     if kind is MoodReminderDecision:
         source = data["sources"][0]["id"]
+        # The reason is a takeaway she reviewed. No action links to it.
+        why = None
+        if not data["brief_source_ids"]:
+            why = next(
+                MoodReason(source_id=item["id"], quote=item["data"]["text"])
+                for item in data["sources"]
+                if item["id"] in data["reason_source_ids"]
+                and item["data"].get("section") == "key_takeaways"
+            )
         opening = MoodOpening(
-            introduction=MOOD_INTRODUCTION,
+            introduction=MOOD_INTRODUCTION if why else MOOD_LATER,
             reflection_prompt="How did today feel overall?",
-            source_ids=[source],
+            source_ids=[why.source_id] if why else data["required_brief_source_ids"] or [source],
         )
         return MoodReminderDecision(
             decision="send",
             card_text=MOOD_CARD,
             source_ids=[source],
+            reason=None if data["opening_already_saved"] else why,
             opening=None if data["opening_already_saved"] else opening,
         )
     if kind is ReminderContextCheck:

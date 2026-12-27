@@ -23,7 +23,7 @@ from app.services.mood_preparation import MoodPreparationService
 from app.services.mood_reminders import MoodReminderService
 from app.services.reminder_scheduler import scheduled_instant
 from tests.test_actions import generate_candidate
-from tests.test_mood_preparation import MoodClient
+from tests.test_mood_preparation import MoodClient, named_reason
 from tests.test_mood_setup import setup_request
 from tests.test_session_insights_review import review_payload
 
@@ -71,6 +71,7 @@ class ReminderClient(MoodClient):
                     decision="send",
                     card_text="Take a moment to notice how today went.",
                     source_ids=[source["id"]],
+                    reason=opening and named_reason(context, source["id"]),
                     opening=opening,
                 )
             return SimpleNamespace(output_parsed=decision, _request_id="reminder-test")
