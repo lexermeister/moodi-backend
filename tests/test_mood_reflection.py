@@ -163,6 +163,67 @@ def answer(client, path, entry, text):
     )
 
 
+@pytest.mark.parametrize(
+    ("mood", "energy", "sleep", "motivation", "question"),
+    [
+        (8, None, None, None, "Sounds like the day felt good. Want to share anything that helped?"),
+        (
+            2,
+            None,
+            None,
+            None,
+            "Sounds like it may have been a hard day. Want to share anything that stood out?",
+        ),
+        (
+            7,
+            2,
+            None,
+            8,
+            "Your ratings sound mixed. Is there anything about that you’d like to share?",
+        ),
+    ],
+)
+def test_first_reflection_receives_saved_ratings_and_uses_current_instructions(
+    recordings_dir, mood, energy, sleep, motivation, question
+):
+    fake = ReflectionClient()
+    fake.first_question = question
+    with configured_client(recordings_dir, fake) as client:
+        action = setup(client)
+        path, entry = open_adaptive(client, action)
+        opening = client.post(f"{path}/prepare").json()["ai_preparation"]
+        assert opening["prompt_version"] == "v5"
+        opening_prompt = fake.opening_calls[0]["input"][0]["content"]
+        assert "How do you\nfeel today?" in opening_prompt
+        assert "How did you feel that day?" in opening_prompt
+        saved = save(
+            client,
+            path,
+            entry,
+            mood_value=mood,
+            energy_value=energy,
+            sleep_quality_value=sleep,
+            motivation_value=motivation,
+            scale_id=action["settings"]["configuration"]["scale"]["id"],
+            current_step="reflection",
+        )
+        response = reflect(client, path, saved)
+        reply = response["ai_reflection"]["reply"]
+        assert reply["text"] == question
+        assert reply["kind"] == "question"
+        assert response["status"] == "draft"
+        assert len(fake.reflection_calls) == 1
+        prompt = fake.reflection_calls[0]["input"][0]["content"]
+        assert "acknowledge what the person rated in current_entry.data" in prompt
+        assert "If the\nratings are mixed" in prompt
+        data = fake.context[0]["current_entry"]["data"]
+        assert [
+            data[key]
+            for key in ("mood_value", "energy_value", "sleep_quality_value", "motivation_value")
+        ] == [mood, energy, sleep, motivation]
+        assert data["reflection_answers"] == []
+
+
 def test_adaptive_opening_and_reflection_restore_through_follow_up_and_session_note(recordings_dir):
     fake = ReflectionClient()
     with configured_client(recordings_dir, fake) as client:
@@ -170,7 +231,7 @@ def test_adaptive_opening_and_reflection_restore_through_follow_up_and_session_n
         path, entry = open_adaptive(client, action)
         assert entry["adaptive"] is True
         opening = client.post(f"{path}/prepare").json()["ai_preparation"]
-        assert opening["prompt_version"] == "v4"
+        assert opening["prompt_version"] == "v5"
         assert opening["opening"]["questions"] == []
         saved = ratings(client, path, entry, action)
         first = reflect(client, path, saved)

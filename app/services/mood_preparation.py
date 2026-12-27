@@ -146,8 +146,8 @@ class MoodPreparationService:
         self.generator = generator
         prompts = Path(__file__).resolve().parents[1] / "prompts"
         self.prompt = (prompts / "mood_preparation_v2.txt").read_text(encoding="utf-8")
-        self.adaptive_prompt = (prompts / "mood_preparation_v4.txt").read_text(encoding="utf-8")
-        self.reflection_prompt = (prompts / "mood_reflection_v3.txt").read_text(encoding="utf-8")
+        self.adaptive_prompt = (prompts / "mood_preparation_v5.txt").read_text(encoding="utf-8")
+        self.reflection_prompt = (prompts / "mood_reflection_v4.txt").read_text(encoding="utf-8")
         self.summary_prompt = (prompts / "mood_summary_v1.txt").read_text(encoding="utf-8")
 
     def prepare(
