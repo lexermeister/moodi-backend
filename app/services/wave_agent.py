@@ -86,6 +86,7 @@ from app.services.wave_plan import (
     planned_dates,
     when_answer,
 )
+from app.services.wave_plan import names as action_names
 from app.services.wave_ratings import only_ratings
 from app.services.wave_recall import (
     FollowUp,
@@ -120,7 +121,6 @@ from app.services.wave_response import (
     fixed_reply,
     listed,
     mentions_self_harm,
-    quoted,
     reminder_status,
     saved_message,
 )
@@ -2032,8 +2032,9 @@ class WaveAgent:
         named = choice in MEMORY or decision.matches
         if about in {"when", "how", "why"} and instead and not named:
             read = "actions" in self.observations
-            choice = "show_wave_actions" if read else "read_wave_actions"
-            return decision.model_copy(update={"choice": choice})
+            # The screen they were taken for says what the question is about.
+            look = "read_wave_reminders" if choice == "open_wave_reminders" else "read_wave_actions"
+            return decision.model_copy(update={"choice": "show_wave_actions" if read else look})
         return None
 
     def plan(self, indices: list[int]) -> list[PlanItem]:
@@ -2137,7 +2138,7 @@ class WaveAgent:
         if action.schedule and action.schedule.alert != "legacy":
             rule = action.schedule
         on = on and self.actions.action_is_confirmed(action)
-        return reminder_status(quoted(label(action)), rule, self.today, on=on)
+        return reminder_status(action_names([action])[0], rule, self.today, on=on)
 
     def open_action(self, action):
         return WaveReply(
