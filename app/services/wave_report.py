@@ -47,6 +47,19 @@ def report_details(action, details: WaveReportDetails) -> dict:
         else {"actual_minutes", "tension_before", "tension_after", "notes"}
     )
     values = details.model_dump(include=fields, exclude_none=True)
+    if isinstance(action, PracticeAction):
+        for when in ("before", "after"):
+            score = getattr(details, f"relaxed_{when}")
+            field = f"tension_{when}"
+            if score is not None:
+                # The relaxation score is only a planner input. Pending drafts and stored
+                # reports retain canonical tension, so resumed turns cannot invert twice.
+                converted = relaxed_score(score)
+                if field in values and values[field] != converted:
+                    # Contradictory model fields are not a rating the patient actually confirmed.
+                    values.pop(field)
+                else:
+                    values[field] = converted
     if isinstance(action, ActivityAction) and "actual_minutes" in values:
         duration = values["actual_minutes"]
         if duration < 1 or not duration.is_integer():
@@ -147,7 +160,7 @@ def collect_report(
             missing := [key for key in ("before", "after") if f"tension_{key}" not in details]
         ):
             pieces = [] if "actual_minutes" in details else ["how long you practiced"]
-            pieces.append(f"how tense you felt {listed(missing)} (0 relaxed, 10 very tense)")
+            pieces.append(f"how relaxed you felt {listed(missing)} (0 very tense, 10 very relaxed)")
     pending.asked_details = True
     return pending, report_draft(pending, pending.activity or name, pieces)
 
@@ -165,8 +178,8 @@ def report_draft(pending: PendingWaveReport, name: str, pieces: list[str]) -> Wa
             ("Time", None if minutes is None else f"{minutes:g} min"),
             ("How it went", details.how_it_went),
             ("How you felt after", details.feelings_after),
-            ("Tension before", rated(details.tension_before)),
-            ("Tension after", rated(details.tension_after)),
+            ("Relaxed before", rated(details.tension_before)),
+            ("Relaxed after", rated(details.tension_after)),
             ("Note", details.notes),
         ],
         want_to_add(pieces) if pieces else LOOKS_RIGHT,
@@ -174,8 +187,8 @@ def report_draft(pending: PendingWaveReport, name: str, pieces: list[str]) -> Wa
 
 
 def rated(tension: int | None) -> str | None:
-    """The number they typed, and how the saved entry will show it."""
-    return None if tension is None else f"{tension}/10 (relaxed {relaxed_score(tension)}/10)"
+    """The same positive-oriented rating shown in the guided review and Journey."""
+    return None if tension is None else f"{relaxed_score(tension)}/10"
 
 
 def collect_todo_report(

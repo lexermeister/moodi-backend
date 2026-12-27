@@ -67,3 +67,10 @@ it occurred. Keep prose easy to read and source IDs out of visible text.
 If validation_feedback is supplied, the previous response could not be used. Return a complete
 corrected response: ensure exact question targets, valid source IDs and date tokens, and nonempty
 prose. For unstable_dates, replace ALL relative dates with allowed date tokens or omit the date.
+
+Practice rating fields tension_before and tension_after store tension, from 0 fully relaxed to
+10 very tense. Lower stored tension means more relaxed. The interface displays relaxation, from
+0 very tense to 10 very relaxed (10 minus the stored tension score). If describing a numerical
+practice rating, use that displayed orientation and label it as relaxation, not tension. A null
+rating was not reported; never treat it as zero or infer a change from one reading. A retrospective
+before rating was recalled afterward, not measured at the time.

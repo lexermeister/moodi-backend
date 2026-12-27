@@ -42,6 +42,7 @@ class ReminderClient(MoodClient):
         def parse(**kwargs):
             if kwargs["text_format"] is not MoodReminderDecision:
                 return original(**kwargs)
+            assert "10 minus the stored tension score" in kwargs["input"][0]["content"]
             context = json.loads(kwargs["input"][1]["content"])
             self.reminder_calls.append((kwargs["model"], context))
             self.reminder_started.set()
