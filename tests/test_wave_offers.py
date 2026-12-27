@@ -16,11 +16,11 @@ from app.schemas.actions import (
     TodoAction,
     TodoActionSettings,
 )
-from app.services.mood_preparation import SUPPORT_MESSAGES
 from tests.test_activity_attempts import action as activity_action
 from tests.test_agent import guest, mock_check_in_models, review, sample  # noqa: F401
 from tests.test_wave_agent import answer, mock_wave
 from tests.test_workspaces import ORIGIN, open_workspace
+from tests.wave_support import SUPPORT_MESSAGES
 
 CHAT_ZONE = "Europe/Belgrade"
 
@@ -492,7 +492,8 @@ def test_scope_and_safety_replies_use_fixed_copy_during_an_open_report(planner, 
         kind, "I can help with your Moodi check-ins, session tools and reminders."
     )
     assert reply["message"] == expected
-    assert len(calls) == 1 and reply["waiting"] and not reply["changed"]
+    assert len(calls) == (0 if kind == "urgent_self_harm" else 1)
+    assert reply["waiting"] and not reply["changed"]
     # Support stands alone. An off-topic question leaves the open one, and its buttons, in place.
     assert reply["offer"] == (opened["offer"] if kind == "out_of_scope" else None)
     assert reply["receipt"] is None and reply["destination"] is None
@@ -660,3 +661,142 @@ def test_guided_mood_handoff_never_overwrites_an_existing_answer(planner):
     guide = chat.tap("log_mood")
     assert guide["destination"] == "mood" and not guide["changed"]
     assert actions.list_entries(action_id) == [saved]
+
+
+def test_direct_immediate_crisis_has_help_now_without_waiting_for_planner(planner):
+    client, _, actions, use = planner
+    target, draft = sample(client)
+    action_id = review(client, target, draft)["action"]["id"]
+
+    def unavailable(_):
+        raise RuntimeError("The fictional model is unavailable")
+
+    calls = use(unavailable)
+    chat = Chat(client)
+    first = chat.say("I want to kill my self")
+    second = chat.say("I still want to kill myself.")
+    for result in (first, second):
+        assert result["support"]["kind"] == "urgent_self_harm"
+        # The plain message remains complete for older frontends that don't know support.
+        assert "call emergency services now" in result["message"]
+        assert "If you’re in the UAE, call 998" in result["message"]
+        assert "elsewhere, call your local emergency number" in result["message"]
+        assert "glad" not in result["support"]["acknowledgment"].casefold()
+        assert not result["failed"] and not result["changed"]
+        assert all(result[key] is None for key in ("offer", "draft", "receipt", "destination"))
+    assert first["support"]["acknowledgment"] != second["support"]["acknowledgment"]
+    assert "question" not in first["support"]
+    assert (
+        second["support"]["question"] == "Is there someone nearby who can stay with you right now?"
+    )
+    assert second["message"].endswith(second["support"]["question"])
+    answered = chat.say("Yes")
+    assert answered["support"]["kind"] == "urgent_self_harm"
+    assert "ask that person to stay with you" in answered["message"]
+    assert "question" not in answered["support"] and answered["offer"] is None
+    assert len(calls) == 0 and not actions.list_entries(action_id)
+
+
+def test_planner_classifies_indirect_crisis_and_selects_only_reviewed_acknowledgment(planner):
+    client, _, actions, use = planner
+    target, draft = sample(client)
+    action_id = review(client, target, draft)["action"]["id"]
+
+    def decide(_):
+        return answer(
+            "reply_wave",
+            reply_kind="self_harm",
+            crisis_acknowledgment="pain",
+            question="I have already called someone for you.",
+        )
+
+    calls = use(decide)
+    reply = Chat(client).say("I have put pills aside and I'm worried about what I'll do.")
+    assert reply["support"]["kind"] == "self_harm"
+    assert "pain" in reply["support"]["acknowledgment"]
+    assert "already called" not in reply["message"]
+    assert all(reply[key] is None for key in ("offer", "draft", "receipt", "destination"))
+    assert not reply["changed"] and len(calls) == 1 and not actions.list_entries(action_id)
+
+
+def test_missing_or_failed_crisis_classifier_cannot_open_a_tool(planner):
+    client, _, actions, use = planner
+    target, draft = sample(client)
+    action_id = review(client, target, draft)["action"]["id"]
+
+    def decide(_):
+        return answer("log_wave_mood", mood_value=1, mood_consent="yes")
+
+    use(decide)
+    reply = Chat(client).say("I keep thinking about hurting myself.")
+    assert reply["support"]["kind"] in ("self_harm", "urgent_self_harm")
+    assert all(reply[key] is None for key in ("offer", "draft", "receipt", "destination"))
+    assert not actions.list_entries(action_id)
+
+
+def test_malformed_model_crisis_acknowledgment_falls_back_without_retry_or_log(planner):
+    client, _, actions, use = planner
+    target, draft = sample(client)
+    action_id = review(client, target, draft)["action"]["id"]
+
+    def malformed(_):
+        # Invalid optional tone is discarded without throwing away the safety classification.
+        return answer("reply_wave", reply_kind="self_harm", crisis_acknowledgment="I sent help")
+
+    calls = use(malformed)
+    reply = Chat(client).say("I keep thinking about hurting myself.")
+    assert reply["support"]["kind"] == "self_harm" and not reply["failed"]
+    assert "I sent help" not in reply["message"]
+    assert "emergency services now" in reply["message"] and len(calls) == 1
+    assert not actions.list_entries(action_id)
+
+
+def test_normal_bad_day_is_not_treated_as_immediate_crisis(planner):
+    client, _, actions, use = planner
+    target, draft = sample(client)
+    action_id = review(client, target, draft)["action"]["id"]
+    use(feeling)
+    reply = Chat(client).say("I’ve felt pretty low today")
+    assert "support" not in reply and reply["offer"]["kind"] == "mood_consent"
+    assert not actions.list_entries(action_id)
+
+
+def test_malformed_acknowledgment_preserves_indirect_urgent_model_classification(planner):
+    client, _, _, use = planner
+    use(
+        lambda _: answer(
+            "reply_wave", reply_kind="urgent_self_harm", crisis_acknowledgment="I sent help"
+        )
+    )
+    reply = Chat(client).say("I have pills beside me and am scared of what happens next.")
+    assert reply["support"]["kind"] == "urgent_self_harm"
+    assert "I sent help" not in reply["message"]
+    assert "call emergency services now" in reply["message"]
+    assert not reply["failed"] and reply["offer"] is None
+
+
+def test_new_direct_disclosure_after_ordinary_message_does_not_claim_repetition(planner):
+    client, _, _, use = planner
+    use(lambda _: answer("reply_wave", question="I hear you."))
+    chat = Chat(client)
+    first = chat.say("I want to kill my self")
+    ordinary = chat.say("Hello")
+    assert "support" not in ordinary
+    new = chat.say("I want to kill myself")
+    assert new["support"]["acknowledgment"] == first["support"]["acknowledgment"]
+    assert "still there" not in new["message"]
+
+
+def test_indirect_crisis_support_survives_model_outage(planner):
+    client, _, actions, use = planner
+    target, draft = sample(client)
+    action_id = review(client, target, draft)["action"]["id"]
+
+    def offline(_):
+        raise RuntimeError("Fictional outage")
+
+    use(offline)
+    reply = Chat(client).say("I keep thinking about hurting my self.")
+    assert reply["support"]["kind"] == "self_harm" and not reply["failed"]
+    assert all(reply[key] is None for key in ("offer", "draft", "receipt", "destination"))
+    assert not actions.list_entries(action_id)

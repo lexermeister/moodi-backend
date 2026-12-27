@@ -48,6 +48,12 @@ from app.services.action_schedule import alert_occurrence, occurrence_schedule, 
 from app.services.actions import ActionConflictError, ActionError, ActionNotFoundError
 from app.services.agent_runner import StoredRun
 from app.services.mood_preparation import SUPPORT_MESSAGES
+from app.services.wave_crisis import (
+    NEARBY_QUESTION,
+    crisis_reply,
+    direct_crisis_intent,
+    human_help_answer,
+)
 from app.services.wave_draft import ADD, EDIT, LOOKS_RIGHT, NOTHING_MORE, own_words, read_answer
 from app.services.wave_memory import (
     GONE,
@@ -328,6 +334,7 @@ class WaveAgent:
         self.again: PendingWaveReport | None = None
         # Support was the last thing said, so nothing unsaved is brought up right after it.
         self.after_support = False
+        self.previous_support = None
 
     @staticmethod
     def record_message(run: StoredRun, role: Literal["user", "assistant"], text: str) -> None:
@@ -339,7 +346,9 @@ class WaveAgent:
 
     def finish_reply(self, run: StoredRun, reply: WaveReply) -> WaveReply:
         reply = self.with_support(reply)
-        supported = any(message in reply.message for message in SUPPORT_MESSAGES.values())
+        supported = reply.support is not None or any(
+            message in reply.message for message in SUPPORT_MESSAGES.values()
+        )
         if not (supported or reply.destination):
             self.resume(run, reply)
         # A yes answers the app's own question, whatever was said before it.
@@ -446,19 +455,52 @@ class WaveAgent:
             return None
 
     def with_support(self, reply: WaveReply) -> WaveReply:
-        """The planner decides on support first. This covers a miss, an outage or a timeout."""
+        """Support remains available even when a classifier misses or cannot answer."""
+        if reply.support:
+            return reply
+        # A completed check-in may itself surface support in its generated recap. Keep the
+        # verified receipt if it really was saved, alongside the human-help handoff.
+        for kind in ("urgent_self_harm", "self_harm"):
+            if SUPPORT_MESSAGES[kind] in reply.message:
+                supported = crisis_reply(kind)
+                if reply.changed:
+                    saved = reply.message.replace(SUPPORT_MESSAGES[kind], "", 1).strip()
+                    if saved:
+                        supported.message = f"{supported.message}\n\n{saved}"
+                    supported.changed, supported.receipt = reply.changed, reply.receipt
+                return supported
         if (
             self.request.choice
             or self.request.reminder
             or self.request.activity_action_id
             or not mentions_self_harm(self.request.message)
-            or any(message in reply.message for message in SUPPORT_MESSAGES.values())
         ):
             return reply
-        support = SUPPORT_MESSAGES["self_harm"]
-        if reply.offer or reply.changed or reply.failed:
-            return reply.model_copy(update={"message": f"{support}\n\n{reply.message}"})
-        return reply.model_copy(update={"message": support})
+        kind = "urgent_self_harm" if direct_crisis_intent(self.request.message) else "self_harm"
+        return crisis_reply(kind, waiting=bool(self.open_operation(self.run)))
+
+    def crisis(
+        self, run: StoredRun, kind, acknowledgment=None, *, direct=False, nearby_person=None
+    ) -> WaveReply:
+        """A crisis response has no tool offers, new drafts or writes."""
+        previous = self.previous_support
+        if run.wave_said and run.wave_said[-1] == self.request.message:
+            # Keep the short-lived chat transcript, but never reuse a crisis utterance as
+            # volunteered evidence for a later note, check-in or action draft.
+            run.wave_said.pop()
+        if acknowledgment == "still_here" and previous is None:
+            acknowledgment = "heard"
+        reply = crisis_reply(
+            kind,
+            acknowledgment,
+            repeated=direct and previous is not None and previous.kind == "urgent_self_harm",
+            previous_acknowledgment=previous.acknowledgment if previous else None,
+            nearby_person=nearby_person,
+            waiting=bool(self.open_operation(run)),
+        )
+        turn = run.snapshot.events[-1].turn + 1
+        run.event("decision", turn, choice="reply_wave", basis="new_request")
+        return self.finish_reply(run, reply)
 
     def reserve(self):
         with self.runner.lock:
@@ -490,6 +532,7 @@ class WaveAgent:
                 self.trigger = None
             if run.wave_reply:
                 self.offer, self.draft = run.wave_reply.offer, run.wave_reply.draft
+                self.previous_support = run.wave_reply.support
             self.earlier = run.wave_recall
             run.wave_reply = run.wave_recall = None
             run.owner = self.runner.owner
@@ -914,12 +957,28 @@ class WaveAgent:
     def run_turn(self, run: StoredRun):
         self.run = run
         message = self.message
-        self.after_support = any(
+        self.after_support = self.previous_support is not None or any(
             support in run.wave_question for support in SUPPORT_MESSAGES.values()
         )
         # A tap that opens something carries a label, not an answer to the open question.
         typed = not (self.request.reminder or self.request.activity_action_id)
         operation = self.open_operation(run)
+        # Direct first-person imminent intent does not wait for a model classification.
+        if (
+            typed
+            and not (self.request.choice or self.request.cancel)
+            and direct_crisis_intent(message)
+        ):
+            return self.crisis(run, "urgent_self_harm", direct=True)
+        if (
+            typed
+            and not (self.request.choice or self.request.cancel)
+            and self.previous_support
+            and self.previous_support.question == NEARBY_QUESTION
+            and (nearby := human_help_answer(message)) is not None
+        ):
+            # "Yes" answers the human-help question, never a draft that was open earlier.
+            return self.crisis(run, "urgent_self_harm", nearby_person=nearby)
         picked = None
         if self.request.choice and not self.request.cancel:
             picked = find_choice(self.offer, self.request.choice)
@@ -1072,8 +1131,10 @@ class WaveAgent:
                 if self.read_saved_text and not own_words(decision.activity, run.wave_said):
                     # A name that only a saved record uses is not what they said they did.
                     decision = decision.model_copy(update={"activity": None})
+                if decision.reply_kind in ("self_harm", "urgent_self_harm"):
+                    return self.crisis(run, decision.reply_kind, decision.crisis_acknowledgment)
                 if decision.reply_kind in SUPPORT_MESSAGES:
-                    # Support comes before anything else the planner wanted to do.
+                    # Medication support is unchanged.
                     decision = WaveDecision(choice="reply_wave", reply_kind=decision.reply_kind)
                     if editing_note and run.wave_note:
                         run.wave_note.text = message
@@ -1122,6 +1183,8 @@ class WaveAgent:
                         decision = self.just_heard(run, decision, repeated is not None)
                         repeated = None
                 choice = decision.choice
+                if not chosen and typed and choice not in READS and mentions_self_harm(message):
+                    return self.crisis(run, "self_harm")
                 if choice not in allowed:
                     raise ValueError("Unavailable Wave operation")
                 turn = run.snapshot.events[-1].turn + 1 if run.snapshot.events else 1
@@ -1318,6 +1381,8 @@ class WaveAgent:
         run.wave_mood, run.wave_report, run.wave_note, run.wave_waiting = before
         run.wave_refused = refused
         run.wave_recall = self.earlier
+        if typed and not self.request.choice and mentions_self_harm(message):
+            return self.crisis(run, "self_harm")
         reply = WaveReply(
             message="I couldn’t finish that. You can try again.",
             failed=True,
