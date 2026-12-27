@@ -1,0 +1,62 @@
+"""Human-help handoff with reviewed wording; the model never writes emergency instructions."""
+
+import re
+
+from app.schemas.wave import WaveCrisisAcknowledgment, WaveCrisisKind, WaveCrisisSupport, WaveReply
+
+ACKNOWLEDGMENTS: dict[WaveCrisisAcknowledgment, str] = {
+    "heard": "I’m really glad you told me. You don’t have to face this alone.",
+    "pain": "I’m sorry things feel this painful right now. I’m glad you reached out.",
+    "hard": "That sounds really hard to carry. You deserve support right now.",
+    "still_here": "I hear that these feelings are still here. I’m glad you’re telling me.",
+}
+
+# A deliberately narrow first-person, present-tense safety shortcut. Indirect, historical,
+# hypothetical or quoted references still go through the planner and existing conservative fallback.
+DIRECT_INTENT = re.compile(
+    r"(?:^|[.!?;]\s*|\band\s+|\bbecause\s+)i\s*"
+    r"(?:(?:still|really|just|now)\s+)?"
+    r"(?:want to|plan to|intend to|will|(?:am|'m|’m)\s+(?:going to|about to))\s+"
+    r"(?:(?:kill|hurt|harm) my\s*self|end my (?:own )?life|"
+    r"take my (?:own )?life|end it all|commit suicide|die(?!\s+(?:laughing|of embarrassment)\b))\b",
+    re.IGNORECASE,
+)
+
+
+def direct_crisis_intent(message: str) -> bool:
+    return bool(DIRECT_INTENT.search(message.strip()))
+
+
+def crisis_reply(
+    kind: WaveCrisisKind,
+    acknowledgment: WaveCrisisAcknowledgment | None = None,
+    *,
+    repeated: bool = False,
+    previous_acknowledgment: str | None = None,
+    waiting: bool = False,
+) -> WaveReply:
+    # Repeated direct disclosures never need another model call to be acknowledged differently.
+    key = "still_here" if repeated else acknowledgment or "heard"
+    if repeated and previous_acknowledgment == ACKNOWLEDGMENTS["still_here"]:
+        key = "pain"
+    text = ACKNOWLEDGMENTS[key]
+    emergency = (
+        "Please call emergency services now. If you’re in the UAE, call 998 for an ambulance; "
+        "elsewhere, call your local emergency number."
+    )
+    friend = "Please also reach out to someone you trust who can stay with you."
+    guidance = (
+        f"{emergency} {friend}"
+        if kind == "urgent_self_harm"
+        else (
+            "Please reach out to someone you trust for support. If you might hurt yourself, "
+            "call emergency services now. If you’re in the UAE, call 998 for an ambulance; "
+            "elsewhere, call your local emergency number. "
+            "If no one is available, seek urgent mental health care."
+        )
+    )
+    return WaveReply(
+        message=f"{text} {guidance}",
+        support=WaveCrisisSupport(kind=kind, acknowledgment=text),
+        waiting=waiting,
+    )

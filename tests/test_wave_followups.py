@@ -12,7 +12,6 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.schemas.journey_notes import UpdateJourneyNoteRequest
-from app.services.mood_preparation import SUPPORT_MESSAGES
 from app.services.wave_agent import LOST, RECALLED
 from app.services.wave_memory import FOUND, GONE, NO_MORE, NOT_FOUND, REST_GONE, WaveMemory
 from app.services.wave_response import CANNOT_ANSWER, mentions_self_harm
@@ -22,6 +21,7 @@ from tests.test_wave_memory import OMAR, Records, ago, asked, found, records, sa
 from tests.test_wave_offers import Chat, planner
 from tests.test_workspaces import ORIGIN, open_workspace
 from tests.wave_chat_fixture import fictional_actions
+from tests.wave_support import SUPPORT_MESSAGES
 
 WAVE_PROMPT = Path(__file__).parents[1] / "app/prompts/wave_agent_v1.txt"
 QUESTION = "What did I say about Omar?"

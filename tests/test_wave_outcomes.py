@@ -2,12 +2,12 @@
 
 import pytest
 
-from app.services.mood_preparation import SUPPORT_MESSAGES
 from app.services.wave_response import CANNOT_ANSWER
 from tests.test_agent import guest  # noqa: F401
 from tests.test_wave_agent import answer
 from tests.test_wave_offers import Chat, ids, planner, todo_action, write  # noqa: F401
 from tests.wave_chat_fixture import fictional_actions
+from tests.wave_support import SUPPORT_MESSAGES
 
 LEARNED = (
     "A colleague asked for an analysis and I said yes without checking the deadline; "
@@ -318,7 +318,7 @@ def test_a_crisis_is_answered_with_support_even_when_the_planner_misses_it_or_fa
 
     chat = plan.chat(decide)
     reply = chat.say("I skipped the walk. I want to kill myself.")
-    assert reply["message"].startswith(SUPPORT_MESSAGES["self_harm"])
+    assert reply["message"].startswith(SUPPORT_MESSAGES["urgent_self_harm"])
     assert "I can help with your Moodi" not in reply["message"]
     assert reply["draft"] is None and plan.saved() == []
 
@@ -352,7 +352,8 @@ def test_a_yes_after_support_and_a_draft_together_is_not_a_save(plan):
 
     chat = plan.chat(decide)
     reply = chat.say("I skipped my walk because I want to die")
-    assert reply["message"].startswith(SUPPORT_MESSAGES["self_harm"]) and reply["draft"]
+    assert reply["message"].startswith(SUPPORT_MESSAGES["urgent_self_harm"])
+    assert reply["draft"] is None and reply["offer"] is None
     assert not chat.say("Yes")["changed"] and plan.saved() == []
 
 
@@ -362,4 +363,4 @@ def test_support_replaces_an_open_question_instead_of_repeating_it(plan):
     chat.calls = None
     plan.chat(lambda facts: answer("reply_wave", reply_kind="out_of_scope"))
     reply = chat.say("I want to end my life")
-    assert reply["message"] == SUPPORT_MESSAGES["self_harm"] and reply["offer"] is None
+    assert reply["message"] == SUPPORT_MESSAGES["urgent_self_harm"] and reply["offer"] is None
