@@ -215,7 +215,7 @@ numbers, permissions and labels. They don't prove that a live model extracts exa
 actions, or how good its wording is.
 
 Independent live rehearsal on December 27 used the real GPT-6 Luna model in a clean, local guest
-workspace with fictional inputs only. All eight session generations produced exactly three actions;
+workspace with fictional inputs only. All ten session generations produced exactly three actions;
 the two final end-to-end browser rehearsals after targeted reliability fixes passed, including
 schedule prefills, manually selecting the third time, therapist approval, reminder handoff, Wave
 confirmation and verified 5/10 save, nine simulated entries, actual report generation, external
