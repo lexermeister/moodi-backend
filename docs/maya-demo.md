@@ -74,7 +74,7 @@ visitor's own. Nothing moves until the patient has approved the actions.
 | `GET /api/demo/cycle` | Demo time, stage, next reminder, IDs of simulated records |
 | `POST /api/demo/cycle/advance` | Moves the clock to the next approved reminder and runs the real scheduler |
 | `POST /api/demo/cycle/simulate` | Lives the rest of the week through the normal services |
-| `GET /api/demo/cycle/report-link` | Whether this exact report may be shared, and any link already made |
+| `GET /api/demo/cycle/report-link` | Whether this exact report may be shared, any link already made, and whether that link still shows this report |
 | `POST`, `DELETE` same route | Make or revoke the read-only link. Making one runs the same check again |
 
 Starting over is the existing `DELETE /api/demo/data`, which gives this browser a new workspace.
@@ -93,22 +93,28 @@ Private and standalone uploads don't pass through any of this.
 
 ### What a report link may contain
 
-The report's words are written by a model from the workspace's records, and a visitor can type anything
-into those. Leaving out their notes afterwards isn't enough, because the model may have repeated them.
-So the check is on what the model was given. A link is made only when all of this holds:
+A presenter can choose any score, write their own reflections, change the plan and edit the report, and
+then share the report they see. Their words and numbers are not judged. The server checks where the
+report comes from, and makes a link only when all of this holds:
 
 1. The week was simulated in this workspace, for this session, and there is no recording of the
    visitor's own.
-2. The reviewed summary and plan hold only text from the server's own reading of the transcript.
-3. **Every record the model was given equals the demo's script**, both words and numbers: the
-   simulated entries, and the presenter's one check-in below. A kind of record or a field the check
-   doesn't know is refused.
-4. The report's action rows use the plan's names and the script's notes, with nothing left open.
-5. The points shown are the generated ones, whole or shortened. A sentence the visitor wrote is refused.
+2. **Every session behind the report is one the server wrote.** That is Maya's session and the session
+   of every saved action, because a report counts them all. A real, removed or unknown one refuses it.
+3. The request names the exact report on screen, by its ID and revision. After any later change the
+   app has to show the new report first.
+4. The person pressed **Confirm and create link**.
 
-It compares and never searches for sensitive words. When anything differs, the report works as usual
-in Moodi, says why it can't be shared, and the clearly labelled fictional sample is offered in its
-place. The same happens when the check can't be made.
+The link holds what the report shows: its period, ratings, action rows, the notes those rows display,
+and each section with the person's edits. It leaves out the transcript, the records behind the report,
+answers the report doesn't show, the personal note and the visitor's time zone. It is a copy, so later
+changes don't reach it. The app then says that the link shows an earlier version, and offers to replace it.
+
+The server can't tell whether typed words are true. Whatever a presenter types and the report shows can
+be read by anyone with the link, so **type only fictional details**.
+
+None of this applies to the plan's own link, which goes to a therapist for approval. That one still
+accepts only text from the server's own reading of the transcript.
 
 ### Simulated week
 
@@ -194,11 +200,9 @@ have one more tab ready for the therapist.
 | 1:40 | **Prepare for the session** | “Memory said the whole week was bad. The record says something more useful.” | 7 of 8 days, the mood line, three outcomes |
 | 1:55 | **Share with therapist → Confirm and create link** | “She walks in with this, and her therapist can read it first.” | The report opens in the other tab with no edit controls |
 
-**Type the check-in exactly:** `Please log my mood: five out of ten. Lunch outside helped.` That line, scored 5, is the only typed
-text a report link accepts. Capital letters and the last full stop don't matter. With any other words
-or score, or after filling in a later breathing or the to-do yourself or editing a simulated entry, the
-story still works, but at 1:55 the brief offers **View fictional report** to share instead. Skipping the
-check-in keeps the report shareable.
+**Any check-in works.** The line above is the one that was rehearsed with a live model. Another score or
+sentence, a changed plan or an edited report is shared in the same way. Skipping the check-in works too.
+The link needs **Simulate the week**: without it the demo week isn't over and there is nothing to share.
 
 **Presenting in the evening:** before 9:00 PM nothing changes. After 9:30 PM say “It's tomorrow evening”
 at 1:08, and expect 6 of 8 days. Avoid confirming the plan between 9:15 and 9:30 PM, when the breathing
@@ -218,8 +222,9 @@ reminder comes first. If that happens, close its card and press **Next reminder*
 | | Then |
 | --- | --- |
 | The live summary fails | Press **Retry processing**. The transcript is already saved. |
-| Wave doesn't understand the reply | Press **Check in** and answer the guided check-in. The rest is unchanged, but the report may then stay in Moodi, so end on the fictional sample. |
-| “This report uses something you entered or changed” | Press **View fictional report**, then **Share with therapist**. |
+| Wave doesn't understand the reply | Press **Check in** and answer the guided check-in. The rest is unchanged. |
+| “Your active link shows an earlier version” | The report changed after the link was made. Press **Confirm and replace link**, then copy the new one. |
+| “Moodi couldn’t check whether this report can be shared” | Press **Try again**. |
 | “Moodi had no reminder to send for this one” | The reminder's own rules skipped it, for instance because that day is already logged. Press **Next reminder** again. |
 | The report's words fail | Press **Try again**. The controls and the records are unaffected. |
 | Anything else | **Start over**, or skip to **Simulate the week**. It works right after the plan is confirmed, with no check-in first. |
@@ -234,10 +239,10 @@ link, so the therapist appears once.
 - **Demo time only moves forward.** To go back, start over.
 - **The controls work with Maya's session only.** The other samples and any real recording never show
   a working clock, and a workspace with a real recording can't be simulated.
-- **Only the scripted week can be shared by link.** A judge who types their own check-in gets their own
-  report, but shares the labelled sample. This is on purpose.
+- **A report link is public until it ends.** Anyone who has it can read what the report shows, including
+  words a judge typed. The server checks the sessions behind the report, not whether the words are true.
 - **A report link shows the report as it was.** It expires after 24 hours of real time or when the
-  workspace ends, and can be revoked. It includes the time zone name, such as `America/New_York`.
+  workspace ends, and can be revoked. A new link replaces the one before it.
 - **To record a real session after moving time, start over.** That clears the fictional week.
 - **On a phone, close Moodi's sheet before opening the controls** from the header.
 - **Breathing on the day of the session isn't in the report.** The report counts only what came after the
@@ -256,8 +261,9 @@ actions, or how good its wording is.
 
 The new transcript, with both routines starting on the day of the session, **has not been read by a live
 model yet**. The rehearsal below used the earlier one, which started tomorrow. Before presenting, check
-once that a live summary gives today's date, 9:00 PM and 9:30 PM. Offline, that version passes 2,284
-backend tests, 323 mobile tests and all nine flows below, at several hours and time zones.
+once that a live summary gives today's date, 9:00 PM and 9:30 PM. The same goes for sharing a report with
+other scores and words. Offline, this version passes 2,296 backend tests, 325 mobile tests and all ten
+flows below, at several hours and time zones.
 
 Independent live rehearsal on December 27 used the real GPT-6 Luna model in a clean, local guest
 workspace with fictional inputs only. All ten session generations produced exactly three actions;
@@ -297,12 +303,13 @@ MOODI_REVIEW_MAYA=1 MOODI_REVIEW_SCREENSHOTS=/tmp/maya uv run --locked python -m
 | Flow | Proves |
 | --- | --- |
 | `story` | The script above from start to finish at 1,280 pixels, with Home and Moodi right after the approval, and the report's numbers compared to the saved records |
+| `review` | The summary review on a phone: one way to the transcript, an approved check-in that can still be edited, and Back that returns to the review |
 | `late` | An action whose save finishes after the person is back on Home appears there by itself |
 | `samples` | Only Maya's sample is labelled “Full demo flow”, and it loads the same session as the top button |
 | `reminders` | Each reminder opens its own kind of action, and time can't move under an open one |
 | `phone`, `small` | The same at 390 and 320 pixels |
 | `hiding` | Hidden controls stay hidden after a reload, and starting over asks first |
-| `own` | A visitor's own words reach their report and no link, the sample is offered instead, and recording needs a new workspace once time has moved |
+| `own` | A 7/10 with the visitor's own words, a moved check-in and an edited report reach another browser exactly as shown. Hidden notes don't, the sample is never offered instead, and recording needs a new workspace once time has moved |
 | `isolation` | Two guests stay apart, a second simulation adds nothing, and starting over gives the same week again |
 
 `MOODI_REVIEW_ONLY=story,phone` picks flows and `MOODI_REVIEW_ZONE=Asia/Tokyo` sets the visitor's time

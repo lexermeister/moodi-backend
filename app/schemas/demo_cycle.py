@@ -56,10 +56,12 @@ class ReportLinkRequest(PreSessionRequest):
 class ReportLinkStatus(StrictModel):
     link_id: UUID
     expires_at: int
+    # False when the link holds an earlier version of the report being asked about.
+    current: bool = True
 
 
 class ReportLinkState(StrictModel):
-    # Only a report made from nothing but the demo's script can have a public link.
+    # Whether all of the report comes from the demo's own sessions. Its wording doesn't matter.
     shareable: bool
     link: ReportLinkStatus | None
 

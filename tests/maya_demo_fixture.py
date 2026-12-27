@@ -3,7 +3,9 @@
 It quotes the real transcript, so the normal pipeline still checks the evidence, dates and wording.
 """
 
+import inspect
 import json
+import re
 from datetime import date, timedelta
 from types import SimpleNamespace
 
@@ -23,8 +25,8 @@ from app.schemas.session_insights import (
     TodoWording,
     TodoWordingResult,
 )
+from app.services import demo_week
 from app.services.demo_transcripts import BREATHING_DAYS, maya_todo_day
-from app.services.demo_week import is_scripted_mood
 from app.services.session_insights import _default_mood_configuration
 from tests.test_agent import PlannerFixture, mock_check_in_models
 from tests.test_wave_agent import answer, mock_wave
@@ -52,6 +54,7 @@ REMINDERS = {
     "so I can focus on the right thing": "One question could make the first step clearer.",
 }
 MOOD_CARD = "A minute for today, so the okay parts count too."
+NUMBERS = ("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten")
 MOOD_INTRODUCTION = "You wanted a record of the ordinary days as well as the hard ones."
 
 
@@ -239,7 +242,7 @@ def brief(data: dict) -> GeneratedPreSessionBrief:
             for item in data["evidence"]
             if item["kind"] == "check_in"
             and item.get("context")
-            and not is_scripted_mood(item["mood_value"], item["context"])
+            and item["context"] not in inspect.getsource(demo_week)
         ]
         varied = "Your days varied. You noticed more okay days than you would have guessed."
         sections += [
@@ -291,11 +294,13 @@ def choose(facts: dict):
     names = [item["label"].casefold() for item in facts["observations"]["actions"]]
     mood = next((index for index, name in enumerate(names) if "mood" in name), None)
     score, _, note = facts["message"].partition(". ")
-    if mood is not None and "five" in score.casefold():
+    said = re.findall(r"\w+", score.casefold())
+    rating = next((word for word in said if word in NUMBERS or word.isdigit()), None)
+    if mood is not None and rating:
         return answer(
             "log_wave_mood",
             matches=[mood],
-            mood_value=5,
+            mood_value=int(rating) if rating.isdigit() else NUMBERS.index(rating),
             mood_context=note.removesuffix(".") or None,
             day_offset=0,
         )

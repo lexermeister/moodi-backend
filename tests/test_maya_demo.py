@@ -16,7 +16,7 @@ from app.core.config import Settings
 from app.main import create_app
 from app.services import demo_clock
 from app.services.demo_transcripts import demo_transcript_text, maya_todo_day
-from app.services.demo_week import TODO_NOTE, is_scripted_mood, mood_days
+from app.services.demo_week import TODO_NOTE, mood_days
 from tests.maya_demo_fixture import (
     BREATHING,
     EMAIL,
@@ -373,13 +373,6 @@ def test_a_reminder_the_service_skips_is_reported_honestly(site):
 
 
 # The week
-
-
-def test_explicit_presenter_line_is_allowed_but_nothing_extra():
-    note = "Please log my mood: five out of ten. Lunch outside helped."
-    assert is_scripted_mood(5, note)
-    assert not is_scripted_mood(4, note)
-    assert not is_scripted_mood(5, note + " My own private detail.")
 
 
 def log_today(client, actions, score=5, note="Lunch outside helped", zone=ZONE, **extra):
@@ -831,12 +824,10 @@ def test_the_therapist_opens_the_same_report_and_can_change_nothing(site):
     assert 0 < made["expires_at"] - time() <= 86400
     shared = read(open_report(site, made["url"]))
     assert shared["simulated"] is True
-    assert shared["facts"] == report["facts"]
+    assert shared["facts"] == report["facts"] | {"time_zone": "UTC"}
     assert [section["points"] for section in shared["sections"]] == [
         section["bullets"] or [section["text"]] for section in report["sections"]
     ]
-    # The link shows ratings and generated wording, and never the check-in's own words.
-    assert "Lunch outside helped" not in str(shared)
     reader = visitor(site.app)
     token = made["url"].partition("#")[2]
     for method in ("PUT", "PATCH", "DELETE"):
@@ -868,46 +859,10 @@ def test_a_report_link_ends_with_time_or_the_workspace(site, tmp_path):
     assert open_report(site, made["url"]).status_code == 404
 
 
-def test_only_a_current_report_without_typed_words_is_shared(site):
-    link = f"{CYCLE}/report-link"
-    maya, _, report = finished(site, site.first)
-    stale = link_request(maya, report, brief_id="0" * 64)
-    assert site.first.post(link, json=stale).status_code == 409
-    typed = "Something the visitor typed about themself."
-    edited = read(
-        site.first.put(
-            "/api/pre-session-insights",
-            json=link_request(maya, report) | {"reviewed_sections": {"mood": [typed]}},
-        )
-    )
-    refused = site.first.post(link, json=link_request(maya, edited))
-    assert refused.status_code == 409 and typed not in refused.text
-    kept = read(
-        site.first.put(
-            "/api/pre-session-insights",
-            json=link_request(maya, edited)
-            | {"reviewed_sections": {"mood": ["Your days varied."], "carry_forward": []}},
-        )
-    )
-    made = read(site.first.post(link, json=link_request(maya, kept)), 201)
-    points = {
-        item["key"]: item["points"] for item in read(open_report(site, made["url"]))["sections"]
-    }
-    assert points["mood"] == ["Your days varied."]
-
-
-def test_a_report_is_not_shared_before_the_week_or_with_a_typed_action(site):
-    link = f"{CYCLE}/report-link"
+def test_a_report_is_not_shared_before_the_week(site):
     maya, _ = started(site.first)
+    link = f"{CYCLE}/report-link"
     report = read(site.first.post("/api/pre-session-insights", json=request_for(maya)))
-    assert site.first.post(link, json=link_request(maya, report)).status_code == 404
-
-    with visitor(site.app) as second:
-        open_workspace(second)
-        maya = load_maya(second)
-        maya.actions[2]["exact_task"] = "Call my own manager about something private"
-        approve(second, maya)
-        read(second.post(f"{CYCLE}/simulate"))
-        report = read(second.post("/api/pre-session-insights", json=request_for(maya)))
-        refused = second.post(link, json=link_request(maya, report))
-        assert refused.status_code == 409 and "private" not in refused.text
+    body = link_request(maya, report)
+    assert read(site.first.get(link, params=body)) == {"shareable": False, "link": None}
+    assert site.first.post(link, json=body).status_code == 404
