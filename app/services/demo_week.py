@@ -59,7 +59,11 @@ PRACTICE_DAYS = (
 # The presenter's one check-in, as docs/maya-demo.md tells them to type it. Wave keeps their words,
 # so the note is either the whole line or the part that explains the score.
 _PRESENTER_SCORE = 5
-_PRESENTER_NOTES = {"lunch outside helped", "about a five. lunch outside helped"}
+_PRESENTER_NOTES = {
+    "lunch outside helped",
+    "about a five. lunch outside helped",
+    "please log my mood: five out of ten. lunch outside helped",
+}
 _SCRIPTED_DAYS = {
     _TODO_DAY,
     _LAST_DAY,

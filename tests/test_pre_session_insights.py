@@ -10,6 +10,7 @@ import pytest
 
 from app.schemas.pre_session_insights import GeneratedPreSessionBrief
 from app.services import pre_session_insights
+from app.services.transcription import OpenAIPreSessionGenerator
 from tests.test_actions import activate_candidate, entry_values, generate_candidate
 from tests.test_activity_attempts import action
 from tests.test_session_insights import FakeOpenAIClient, configured_client, upload_recording
@@ -326,10 +327,14 @@ def test_activity_occurrence_date_and_legacy_reporting(recordings_dir):
         assert amended.json()["relevant_date"] == current_day
         result = client.post("/pre-session-insights", json={"time_zone": "UTC"})
         assert result.status_code == 200, result.text
-        attempts = {item["id"]: item for item in fake.calls[0]}
-        assert attempts[f"activity:{legacy.json()['id']}"]["reported_only"] is True
-        assert attempts[f"activity:{dated.json()['id']}"]["reported_only"] is False
-        assert f"activity:{outside.json()['id']}" not in attempts
+        attempts = [item for item in fake.calls[0] if item["kind"] == "activity"]
+        assert len(attempts) == 2
+        assert {item["reported_only"] for item in attempts} == {True, False}
+        assert all(item["id"].startswith("E") for item in attempts)
+        assert (
+            next(item for item in attempts if not item["reported_only"])["how_it_went"]
+            == "We talked more easily."
+        )
 
 
 def test_empty_history_and_invalid_time_zone(client):
@@ -500,3 +505,36 @@ def test_saved_brief_is_rewritten_only_if_it_has_notes_that_were_not_safety_chec
             assert kept["reviewed_sections"] == {
                 "carry_forward": ["Discuss the fictional schedule."]
             }
+
+
+def test_provider_evidence_aliases_round_trip_and_unknown_stays_invalid():
+    original = "mood:long-record-id"
+    supplied = {
+        "evidence": [
+            {"id": original, "kind": "check_in", "context": original},
+            {
+                "id": "calculated:overall",
+                "kind": "calculated_mood",
+                "days": [{"evidence_id": original}],
+            },
+        ]
+    }
+
+    def parse(**kwargs):
+        items = json.loads(kwargs["input"][1]["content"])["evidence"]
+        assert items[0]["id"] == "E1"
+        assert items[0]["context"] == original
+        assert items[1]["days"][0]["evidence_id"] == "E1"
+        return SimpleNamespace(
+            output_parsed=GeneratedPreSessionBrief(
+                sections=[
+                    {"key": "mood", "text": "A reported change.", "evidence_ids": ["E1", "E999"]}
+                ]
+            )
+        )
+
+    client = SimpleNamespace(responses=SimpleNamespace(parse=parse))
+    generator = OpenAIPreSessionGenerator("fictional", "test-model", "none", client)
+    result = generator.generate(None, "Test", supplied)
+    assert result.sections[0].evidence_ids == [original, "invalid-provider-label:E999"]
+    assert supplied["evidence"][0]["id"] == original

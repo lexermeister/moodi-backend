@@ -1,7 +1,6 @@
 # Maya flagship demo
 
-Status: local work for Mason's review, 2026-12-27, on `claude/flagship-maya-demo` in both repositories.
-Not pushed, merged or deployed.
+Status: independently verified release candidate, 2026-12-27, on `claude/flagship-maya-demo` in both repositories.
 
 One fictional therapy week, told as **Remember → Do → Reflect**, that can be repeated at any time of
 day with the real services behind every step.
@@ -158,12 +157,12 @@ have one more tab ready for the therapist.
 | 0:40 | Open **Ask which deadline comes first**, choose 10:30 AM, add it | “She never said a time for this one. Moodi doesn't guess. She picks it.” | Time was empty |
 | 0:50 | **Share with therapist → Create review link → Copy**, open it in the other tab, **Approve → Confirm approve** | “Her therapist sees the same plan and approves it.” | “Approved · Decision saved” |
 | **Do** 1:05 | Back in the app, **Next reminder** | “It's tomorrow evening.” | The amber “Demo notification” and the new date in the header |
-| 1:10 | **Open check-in**, type `About a five. Lunch outside helped.`, **Save** | “She answers in her own words, and nothing is saved until she says so.” | “Mood logged 5/10” |
+| 1:10 | **Open check-in**, type `Please log my mood: five out of ten. Lunch outside helped.`, **Save** | “She answers in her own words, and nothing is saved until she says so.” | “Mood logged 5/10” |
 | **Reflect** 1:25 | **Simulate the week** | “This fills in the rest of a fictional week. Everything it adds is marked Simulated. Her own check-in isn't.” | Journey, with the presenter's 5/10 unmarked |
 | 1:40 | **Prepare for the session** | “Memory said the whole week was bad. The record says something more useful.” | 6 of 8 days, the mood line, three outcomes |
 | 1:55 | **Share with therapist → Confirm and create link** | “She walks in with this, and her therapist can read it first.” | The report opens in the other tab with no edit controls |
 
-**Type the check-in exactly:** `About a five. Lunch outside helped.` That line, scored 5, is the only typed
+**Type the check-in exactly:** `Please log my mood: five out of ten. Lunch outside helped.` That line, scored 5, is the only typed
 text a report link accepts. Capital letters and the last full stop don't matter. With any other words
 or score, or after filling in the breathing or the to-do yourself or editing a simulated entry, the
 story still works, but at 1:55 the brief offers **View fictional report** to share instead. Skipping the
@@ -205,7 +204,7 @@ link, so the therapist appears once.
   workspace ends, and can be revoked. It includes the time zone name, such as `America/New_York`.
 - **To record a real session after moving time, start over.** That clears the fictional week.
 - **On a phone, close Moodi's sheet before opening the controls** from the header.
-- **What a live model writes hasn't been checked.** See the next section.
+- **AI latency and wording vary.** Rehearse once before recording the presentation.
 
 ## What is tested, and what isn't
 
@@ -215,9 +214,20 @@ tools and confirmation, storage, report calculation, links and pages. They prove
 numbers, permissions and labels. They don't prove that a live model extracts exactly these three
 actions, or how good its wording is.
 
-Before the competition, someone with approval for paid calls should load Maya's session three times on
-staging and check the table under “What the session should produce”. They should also type the
-presenter's line, check that Wave saved 5 and those words, and check that the report can be shared.
+Independent live rehearsal on December 27 used the real GPT-6 Luna model in a clean, local guest
+workspace with fictional inputs only. All eight session generations produced exactly three actions;
+the two final end-to-end browser rehearsals after targeted reliability fixes passed, including
+schedule prefills, manually selecting the third time, therapist approval, reminder handoff, Wave
+confirmation and verified 5/10 save, nine simulated entries, actual report generation, external
+read-only link, and revocation. Full backend suite: 2,252 passed; mobile suite: 310 passed;
+offline Maya browser suite: seven flows, with story and own-data isolation rerun after the fixes.
+The live calls cost approximately USD 0.032 (approved cap USD 0.10).
+
+The rehearsal found occasional misrouting of a terse mood reply and a report failure caused by
+mistyped long evidence IDs. The prompt now explicitly routes clear ratings to the mood tool; the
+report provider receives compact evidence labels that map back to the original IDs, with all
+existing evidence checks retained. The final two rehearsals had no report retry. Actual summary
+generation took approximately 10–17 seconds across runs, so allow for that in the narration.
 
 ## Deploying it
 

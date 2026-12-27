@@ -16,7 +16,7 @@ from app.core.config import Settings
 from app.main import create_app
 from app.services import demo_clock
 from app.services.demo_transcripts import demo_transcript_text, maya_todo_day
-from app.services.demo_week import TODO_NOTE, mood_days
+from app.services.demo_week import TODO_NOTE, is_scripted_mood, mood_days
 from tests.maya_demo_fixture import (
     BREATHING,
     EMAIL,
@@ -367,6 +367,13 @@ def test_a_reminder_the_service_skips_is_reported_honestly(site):
 
 
 # The week
+
+
+def test_explicit_presenter_line_is_allowed_but_nothing_extra():
+    note = "Please log my mood: five out of ten. Lunch outside helped."
+    assert is_scripted_mood(5, note)
+    assert not is_scripted_mood(4, note)
+    assert not is_scripted_mood(5, note + " My own private detail.")
 
 
 def log_today(client, actions, score=5, note="Lunch outside helped", **extra):
