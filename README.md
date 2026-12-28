@@ -1,10 +1,9 @@
 # Moodi backend
 
 Moodi is a small FastAPI service that receives audio recordings from the Moodi mobile app, saves
-them to local storage, and transcribes one- or two-speaker M4A or WAV recordings with OpenAI
-`gpt-4o-transcribe-diarize`. A second structured model call maps the diarized speakers to
-`client` and `therapist` roles. A third structured call produces evidence-linked, client-owned
-session insights from the saved transcript.
+them to local storage, and transcribes two-speaker M4A or WAV recordings with ElevenLabs Scribe v3.
+OpenAI maps the diarized speakers to `client` and `therapist` roles and produces evidence-linked,
+client-owned session insights from the saved transcript.
 Upload, transcription, and insight requests are synchronous: their responses are returned only
 after the requested artifact has been saved locally.
 
@@ -29,8 +28,8 @@ keeps the application data. Use fictional information only.
 - Ruff linting and formatting.
 - Docker and Docker Compose support with persistent local recording storage.
 - GitHub Actions checks for tests, linting, and formatting.
-- `POST /recordings/{recording_id}/transcription` for one- or two-speaker transcription.
-- OpenAI `gpt-4o-transcribe-diarize` integration with normalized speaker turns.
+- `POST /recordings/{recording_id}/transcription` for two-speaker transcription.
+- ElevenLabs Scribe v3 integration with normalized speaker turns.
 - Structured role attribution that returns `client` and `therapist` turns or fails as ambiguous.
 - Atomic local transcript JSON storage.
 - `POST /recordings/{recording_id}/insights` for evidence-linked session insights.
@@ -42,7 +41,7 @@ keeps the application data. Use fictional information only.
   duration and tension ratings, resumable drafts, confirmed outcomes, and amendment history.
 - Idempotent transcript and insight generation backed by versioned local artifacts.
 - Application-side validation of model-generated evidence and cross references.
-- Provider-error handling that does not expose OpenAI error details.
+- Provider-error handling with safe API responses.
 - Structured application logs for lifecycle, uploads, and transcription outcomes.
 
 File extensions and MIME types are only basic screening. They do not prove that an uploaded file
@@ -70,7 +69,7 @@ app/
   services/
     recording_storage.py   Upload validation and filesystem storage
     transcript_store.py    Atomic completed-transcript persistence
-    transcription.py       OpenAI transcription, role, and insight provider calls
+    transcription.py       ElevenLabs transcription and OpenAI role and insight calls
     session_insights.py    Insight validation, caching, and persistence
     session_insights_review.py  Reviewed-insight validation and persistence
   prompts/
@@ -100,8 +99,9 @@ cp .env.example .env
 | `LOG_LEVEL` | `INFO` | Minimum application log level. |
 | `RECORDINGS_DIR` | `./data/recordings` | Directory where finalized recordings are stored. |
 | `MAX_UPLOAD_MB` | `100` | Maximum accepted upload size in MiB. |
+| `ELEVENLABS_API_KEY` | none | Backend API key for speech-to-text. |
+| `ELEVENLABS_TRANSCRIPTION_MODEL` | `scribe_v3` | ElevenLabs transcription model. |
 | `OPENAI_API_KEY` | none | OpenAI API key used only by the backend. |
-| `OPENAI_TRANSCRIPTION_MODEL` | `gpt-4o-transcribe-diarize` | OpenAI diarization model. |
 | `OPENAI_ROLE_ATTRIBUTION_MODEL` | `gpt-4o-mini` | Model that maps diarized speakers to client and therapist roles. |
 | `OPENAI_INSIGHTS_MODEL` | `gpt-6-luna` | Model that produces structured session insights. |
 | `OPENAI_MOOD_PREPARATION_MODEL` | `gpt-6-luna` | Model that prepares saved contextual Record Mood openings. |
@@ -118,14 +118,15 @@ recordings directory during startup.
 
 Never commit `.env`; it is intentionally ignored by Git and Docker.
 
-Create an API key in the OpenAI API platform and place it in your local `.env`:
+Fill in the API key placeholders in your local `.env`:
 
 ```dotenv
-OPENAI_API_KEY=your-api-key
+ELEVENLABS_API_KEY=
+OPENAI_API_KEY=
 ```
 
-Audio sent for transcription leaves the local server and is processed by OpenAI. Do not use real
-therapy recordings until the project's consent, privacy, retention, and production security
+ElevenLabs processes the audio. OpenAI receives transcript text for role attribution and insights.
+Use test recordings until the project's consent, privacy, retention, and production security
 requirements have been decided.
 
 ## Browser access
@@ -309,8 +310,8 @@ Successful response (`200`):
       "text": "Osećam se anksiozno."
     }
   ],
-  "languages": [],
-  "model": "gpt-4o-transcribe-diarize",
+  "languages": [{"code": "srp"}],
+  "model": "scribe_v3",
   "role_model": "gpt-4o-mini",
   "role_prompt_version": "v1",
   "status": "completed",
@@ -322,18 +323,15 @@ The endpoint:
 
 1. Accepts only a UUID recording ID, never a client-provided filesystem path.
 2. Locates the previously saved recording inside `RECORDINGS_DIR`.
-3. Rejects files larger than OpenAI's 25 MB file-transcription limit before making an API call.
-4. Requests diarized JSON from `gpt-4o-transcribe-diarize` with automatic audio chunking.
-5. Normalizes the first two distinct provider speakers to `speaker_1` and `speaker_2`, then merges
-   adjacent segments from the same speaker.
-6. Treats a single labeled speaker as the `client`. For two labeled speakers, it uses a structured
-   LLM response to assign exactly one `therapist` and one `client` role without changing the text.
-7. Returns only after saving
-   `<uuid>.transcript.json` atomically beside the audio file.
+3. Enforces Moodi's 25 MB transcription limit before making an API call.
+4. Requests word-level speaker labels from ElevenLabs Scribe v3.
+5. Groups adjacent words from the same speaker into turns and normalizes the two speaker IDs
+   to `speaker_1` and `speaker_2`.
+6. Uses a structured OpenAI response to assign one `therapist` and one `client` role.
+7. Saves `<uuid>.transcript.json` atomically beside the audio file before responding.
 
-Raw AAC remains accepted by the upload endpoint, but this transcription milestone rejects `.aac`
-with HTTP `415` because it is not in OpenAI's documented file-transcription input list. No audio
-conversion or file splitting is performed yet.
+The upload endpoint accepts raw AAC. The transcription endpoint accepts M4A and WAV and returns
+HTTP `415` for raw AAC.
 
 Important transcription error responses:
 
@@ -342,9 +340,9 @@ Important transcription error responses:
 | `404` | The recording UUID does not exist. |
 | `413` | The saved recording exceeds the 25 MB transcription limit. |
 | `415` | The saved recording format is not supported for transcription. |
-| `422` | No speech was detected, speaker labels are missing, more than two speakers were detected, or two-speaker roles are ambiguous. |
-| `502` | OpenAI transcription or role attribution failed, or the completed transcript could not be saved. |
-| `503` | `OPENAI_API_KEY` is not configured. |
+| `422` | Speech or speaker labels are missing, the speaker count differs from two, or roles are ambiguous. |
+| `502` | ElevenLabs transcription, OpenAI role attribution, or completed transcript storage failed. |
+| `503` | A required provider key is missing. |
 
 The API returns `client` and `therapist` turns. Normalized `speaker_1` and `speaker_2` labels remain
 only in the stored transcript for traceability. The role model may return an ambiguous decision;
@@ -569,7 +567,7 @@ searchable `key=value` fields. Stable event names remain available as `event=...
 
 Logs describe application startup and shutdown, recording uploads, transcription, speaker role
 attribution, insights generation and review, actions, activity and practice attempts, and demo
-resets. Provider start and completion messages show when the backend is waiting on OpenAI and
+resets. Provider start and completion messages show when the backend is waiting on a provider and
 when it moves on to validation. Cache messages explain when saved results are reused, and
 validation failures indicate whether generation will retry or has exhausted its attempts.
 
@@ -628,8 +626,8 @@ docker run --rm \
   -e APP_ENV=development \
   -e RECORDINGS_DIR=/app/data/recordings \
   -e MAX_UPLOAD_MB=100 \
+  -e ELEVENLABS_API_KEY="$ELEVENLABS_API_KEY" \
   -e OPENAI_API_KEY="$OPENAI_API_KEY" \
-  -e OPENAI_TRANSCRIPTION_MODEL=gpt-4o-transcribe-diarize \
   -e OPENAI_ROLE_ATTRIBUTION_MODEL=gpt-4o-mini \
   -v moodi_recordings:/app/data/recordings \
   moodi-backend
@@ -658,9 +656,7 @@ Free, and paid plans.
 2. Let Railway build the detected `Dockerfile`.
 3. Add a volume to the service and mount it at `/app/data/recordings`.
 4. Set `APP_ENV=testing`, `RECORDINGS_DIR=/app/data/recordings`, and `MAX_UPLOAD_MB=100`.
-5. Add `OPENAI_API_KEY` as a secret and set
-   `OPENAI_TRANSCRIPTION_MODEL=gpt-4o-transcribe-diarize` and
-   `OPENAI_ROLE_ATTRIBUTION_MODEL=gpt-4o-mini`.
+5. Add `ELEVENLABS_API_KEY` and `OPENAI_API_KEY` as secrets.
 6. Generate a public domain for the service.
 7. Use `/health` as the health-check path.
 
@@ -717,7 +713,7 @@ Python.
 - Keep API routes small: validate HTTP input, call a service, map known errors, and return a
   response model.
 - Put filesystem and business behavior in `app/services/`.
-- Keep OpenAI-specific behavior inside `app/services/transcription.py`.
+- Keep transcription and role provider calls inside `app/services/transcription.py`.
 - Keep environment-backed configuration in `app/core/config.py`.
 - Put Pydantic request and response models in `app/schemas/`.
 - Use type hints for function parameters and return values.
@@ -726,8 +722,8 @@ Python.
 - Use synchronous code unless a measured requirement needs background processing.
 - Do not add a database, queue, worker, authentication system, or cloud service prematurely.
 - Avoid new dependencies when the standard library or an existing dependency is clear enough.
-- Never commit, log, or return `OPENAI_API_KEY` or raw provider error details.
-- Mock the OpenAI client in tests; automated tests must not spend API credits.
+- Keep provider keys and raw provider errors out of commits, logs, and API responses.
+- Mock ElevenLabs and OpenAI requests in automated tests.
 - Follow nearby code patterns instead of introducing a second way to solve the same problem.
 - Let Ruff handle formatting rather than formatting code manually.
 
@@ -764,13 +760,13 @@ The current test suite verifies:
 - Oversized uploads return HTTP `413` and their partial files are removed.
 - A malicious client filename cannot escape the recordings directory.
 - A saved M4A recording can be diarized and returned as `client` and `therapist` turns.
-- Adjacent segments from the same speaker are merged.
-- Missing labels and results with more than two speakers are rejected; one speaker is accepted as the client.
+- Adjacent words from the same speaker are grouped into turns.
+- New transcripts require exactly two labeled speakers.
 - Ambiguous roles and role-attribution provider failures do not leave a completed transcript.
 - Unknown and invalid recording IDs are rejected.
-- Oversized and raw AAC recordings are rejected before contacting OpenAI.
-- OpenAI failures preserve the original recording and do not leave a transcript.
-- Missing OpenAI configuration returns a service-unavailable response.
+- Oversized and raw AAC recordings are rejected before contacting ElevenLabs.
+- ElevenLabs failures preserve the original recording and leave no completed transcript.
+- Missing provider configuration returns a service-unavailable response.
 - Completed transcripts and matching insights are reused without repeated provider calls.
 - Insight fact, action, and review-flag source references must resolve to real transcript segments.
 - Invalid insight evidence gets one bounded regeneration attempt and is never persisted. The retry

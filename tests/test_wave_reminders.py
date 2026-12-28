@@ -8,10 +8,10 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from app.main import create_app
 from app.schemas.wave import WaveDecision
 from app.services import actions as actions_module
 from app.services.actions import ActionStorageError
+from tests.elevenlabs_fixture import create_app_with_mocked_transcription
 from tests.reminder_context_fixture import (
     NOW,
     SENTENCES,
@@ -533,7 +533,9 @@ def test_another_private_account_cannot_open_the_reminder(tmp_path):
         mood_reminders_enabled=True,
         contextual_reminders_enabled=True,
     )
-    app = create_app(settings, fake, auth_transport=httpx.MockTransport(auth_response))
+    app = create_app_with_mocked_transcription(
+        settings, fake, auth_transport=httpx.MockTransport(auth_response)
+    )
     with (
         TestClient(app, headers=bearer("A")) as first,
         closing(TestClient(app, headers=bearer("B"))) as second,

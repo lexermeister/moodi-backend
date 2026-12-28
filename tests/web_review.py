@@ -13,7 +13,7 @@ import uvicorn
 from starlette.applications import Starlette
 
 from app.core.config import Settings
-from app.main import create_app
+from tests.elevenlabs_fixture import create_app_with_mocked_transcription
 from tests.maya_demo_fixture import maya_provider
 from tests.test_private import app_for
 from tests.test_session_insights import FakeOpenAIClient
@@ -122,7 +122,7 @@ def make_review_site(
         provider.responses.parse = respond
     else:
         provider = fictional_review_provider() if therapist_review else FakeOpenAIClient()
-    demo = create_app(
+    demo = create_app_with_mocked_transcription(
         Settings(
             _env_file=None,
             workspace_origin=f"http://127.0.0.1:{port}",

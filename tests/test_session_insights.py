@@ -12,7 +12,6 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.core.config import Settings
-from app.main import create_app
 from app.schemas.session_insights import (
     EnjoyableActivityCandidate,
     InsightBullet,
@@ -27,23 +26,11 @@ from app.schemas.session_insights import (
 from app.services.session_insights import SessionInsightsService
 from app.services.transcript_store import CompletedTranscription, TranscriptStore, TranscriptTurn
 from app.services.transcription import RoleAttributionDecision
-
-
-class FakeTranscriptions:
-    def __init__(self) -> None:
-        self.calls: list[dict[str, Any]] = []
-
-    def create(self, **kwargs: Any) -> Any:
-        audio_file = kwargs.pop("file")
-        self.calls.append({**kwargs, "audio_bytes": audio_file.read()})
-        return SimpleNamespace(
-            text="What would be useful today? I want to understand my anxiety.",
-            segments=[
-                SimpleNamespace(speaker="speaker-a", text="What would be useful today?"),
-                SimpleNamespace(speaker="speaker-b", text="I want to understand my anxiety."),
-            ],
-            languages=[SimpleNamespace(code="en")],
-        )
+from tests.elevenlabs_fixture import (
+    FakeElevenLabs,
+    create_app_with_mocked_transcription,
+    diarized_payload,
+)
 
 
 class FakeResponses:
@@ -172,8 +159,12 @@ class FakeOpenAIClient:
         invalid_json_first: bool = False,
         insights_error: Exception | None = None,
     ) -> None:
-        self.transcriptions = FakeTranscriptions()
-        self.audio = SimpleNamespace(transcriptions=self.transcriptions)
+        self.elevenlabs = FakeElevenLabs(
+            diarized_payload(
+                ("speaker-a", "What would be useful today?"),
+                ("speaker-b", "I want to understand my anxiety."),
+            )
+        )
         self.responses = FakeResponses(
             invalid_insights_count=invalid_insights_count,
             invalid_bullet_references=invalid_bullet_references,
@@ -205,7 +196,7 @@ def configured_client(
         openai_insights_model="gpt-6-luna",
         openai_insights_reasoning_effort="none",
     )
-    with TestClient(create_app(settings, transcription_client=fake_openai)) as client:
+    with TestClient(create_app_with_mocked_transcription(settings, fake_openai)) as client:
         yield client
 
 
@@ -246,7 +237,7 @@ def test_insights_are_structured_saved_and_cached(
     cached_transcription = insights_client.post(f"/recordings/{recording['id']}/transcription")
     assert first_transcription.status_code == cached_transcription.status_code == 200
     assert first_transcription.json() == cached_transcription.json()
-    assert len(fake_openai.transcriptions.calls) == 1
+    assert len(fake_openai.elevenlabs.calls) == 1
 
     endpoint = f"/recordings/{recording['id']}/insights"
     first = insights_client.post(endpoint, json={"session_date": "2026-11-06"})

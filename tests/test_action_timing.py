@@ -12,6 +12,7 @@ from app.schemas.action_schedule import ActionSchedule
 from app.schemas.session_insights import WEEKDAYS, SessionInsightsResult, SuggestedSchedule
 from app.services.action_schedule import occurrence_schedule, repeat_label
 from app.services.reminder_scheduler import ReminderSchedule
+from tests.elevenlabs_fixture import diarized_payload
 from tests.test_action_review_reminders import review_fixture
 from tests.test_actions import generate_candidate, reviewed_settings
 from tests.test_session_insights import FakeOpenAIClient, configured_client, upload_recording
@@ -238,19 +239,15 @@ def test_a_condition_with_its_own_window_gets_no_due_date(recordings_dir):
         return response
 
     fake.responses.parse = before_next_session
-    fake.transcriptions.create = lambda **_: SimpleNamespace(
-        text="",
-        segments=[
-            SimpleNamespace(speaker="a", text="What will you do?"),
-            SimpleNamespace(speaker="b", text="I want to understand my anxiety."),
-            SimpleNamespace(speaker="a", text="Is there anything else to do before we meet next?"),
-            SimpleNamespace(
-                speaker="b",
-                text="I'll schedule a meeting with my manager by Friday. I'll send the form. "
-                "All before we meet next.",
-            ),
-        ],
-        languages=[SimpleNamespace(code="en")],
+    fake.elevenlabs.payload = diarized_payload(
+        ("a", "What will you do?"),
+        ("b", "I want to understand my anxiety."),
+        ("a", "Is there anything else to do before we meet next?"),
+        (
+            "b",
+            "I'll schedule a meeting with my manager by Friday. I'll send the form. "
+            "All before we meet next.",
+        ),
     )
     with configured_client(recordings_dir, fake) as client:
         _, _, found = summary(client, MONDAY)

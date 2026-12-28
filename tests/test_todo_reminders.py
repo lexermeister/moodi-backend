@@ -6,8 +6,8 @@ import httpx
 from fastapi.testclient import TestClient
 
 from app.core.config import Settings
-from app.main import create_app
 from app.services.expo_push import ExpoPush
+from tests.elevenlabs_fixture import create_app_with_mocked_transcription
 from tests.test_mood_setup import setup_request
 from tests.test_session_insights import upload_recording
 from tests.test_todo_actions import review_context, todo_client
@@ -29,7 +29,7 @@ def test_confirmed_todo_reminder_uses_shared_scheduler_and_workspace_preferences
         pushes.append(json.loads(request.content))
         return httpx.Response(200, json={"data": {"status": "ok", "id": "todo-ticket"}})
 
-    with TestClient(create_app(settings, transcription_client=todo_client())) as client:
+    with TestClient(create_app_with_mocked_transcription(settings, todo_client())) as client:
         state = client.app.state
         state.todo_reminder_service.now = lambda: now
         state.push_reminders.now = lambda: now
@@ -129,7 +129,7 @@ def test_confirmed_todo_reminder_uses_shared_scheduler_and_workspace_preferences
         assert client.get(rule_path).json()["reminder"]["state"] == "enabled"
         assert client.delete(device_path).status_code == 204
 
-    with TestClient(create_app(settings, transcription_client=todo_client())) as client:
+    with TestClient(create_app_with_mocked_transcription(settings, todo_client())) as client:
         state = client.app.state
         state.todo_reminder_service.now = lambda: now
         assert client.get("/reminders/preferences").json()["actions"] is False

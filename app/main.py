@@ -86,6 +86,7 @@ def configure_workspace_services(
     settings: Settings,
     directory: Path,
     transcription_client: TranscriptionClient | None,
+    elevenlabs_transport: httpx.BaseTransport | None = None,
 ) -> None:
     storage = RecordingStorage(
         directory=directory,
@@ -105,11 +106,13 @@ def configure_workspace_services(
     transcript_store = TranscriptStore(directory)
     state.transcription_service = TranscriptionService(
         transcript_store=transcript_store,
-        api_key=settings.openai_api_key,
-        model=settings.openai_transcription_model,
+        openai_api_key=settings.openai_api_key,
+        elevenlabs_api_key=settings.elevenlabs_api_key,
+        model=settings.elevenlabs_transcription_model,
         role_model=settings.openai_role_attribution_model,
         client=transcription_client,
         fixture_path=None if settings.workspace_origin else settings.fixture_path,
+        elevenlabs_transport=elevenlabs_transport,
     )
     insights_generator = OpenAISessionInsightsGenerator(
         api_key=settings.openai_api_key,
@@ -260,6 +263,7 @@ def create_app(
     transcription_client: TranscriptionClient | None = None,
     *,
     auth_transport: httpx.AsyncBaseTransport | None = None,
+    elevenlabs_transport: httpx.BaseTransport | None = None,
 ) -> FastAPI:
     application_settings = settings or get_settings()
     configure_logging(application_settings.log_level)
@@ -279,7 +283,11 @@ def create_app(
                     application_settings,
                     auth,
                     lambda state, directory: configure_workspace_services(
-                        state, application_settings, directory, transcription_client
+                        state,
+                        application_settings,
+                        directory,
+                        transcription_client,
+                        elevenlabs_transport,
                     ),
                 )
                 application.state.accounts = accounts
@@ -303,7 +311,11 @@ def create_app(
                 application_settings.recordings_path,
                 application_settings.workspace_session_days * 86400,
                 lambda state, directory: configure_workspace_services(
-                    state, application_settings, directory, transcription_client
+                    state,
+                    application_settings,
+                    directory,
+                    transcription_client,
+                    elevenlabs_transport,
                 ),
             )
             application.state.workspace_registry = registry
@@ -329,6 +341,7 @@ def create_app(
             application_settings,
             application_settings.recordings_path,
             transcription_client,
+            elevenlabs_transport,
         )
         stop_reminders = asyncio.Event()
         reminder_worker = (
@@ -340,14 +353,15 @@ def create_app(
             "Moodi backend started and is ready to accept requests. | event=application_started "
             "app_env=%s recordings_dir=%s max_upload_mb=%s transcription_model=%s "
             "role_attribution_model=%s insights_model=%s insights_reasoning_effort=%s "
-            "openai_configured=%s",
+            "elevenlabs_configured=%s openai_configured=%s",
             application_settings.app_env,
             application_settings.recordings_path,
             application_settings.max_upload_mb,
-            application_settings.openai_transcription_model,
+            application_settings.elevenlabs_transcription_model,
             application_settings.openai_role_attribution_model,
             application_settings.openai_insights_model,
             application_settings.openai_insights_reasoning_effort,
+            bool(application_settings.elevenlabs_api_key),
             bool(application_settings.openai_api_key),
         )
         try:

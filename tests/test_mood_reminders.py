@@ -10,7 +10,6 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.core.config import Settings
-from app.main import create_app
 from app.schemas.mood_preparation import MoodOpening
 from app.schemas.mood_reminders import (
     MoodReminderDecision,
@@ -22,6 +21,7 @@ from app.services.actions import ActionService, ActionStorageError
 from app.services.mood_preparation import MoodPreparationService
 from app.services.mood_reminders import MoodReminderService
 from app.services.reminder_scheduler import scheduled_instant
+from tests.elevenlabs_fixture import create_app_with_mocked_transcription
 from tests.test_actions import generate_candidate
 from tests.test_mood_preparation import MoodClient, named_reason
 from tests.test_mood_setup import setup_request
@@ -97,7 +97,7 @@ def demo(recordings_dir, monkeypatch):
         mood_reminders_enabled=True,
         mood_reminder_test_token="test-reminder-token",
     )
-    with TestClient(create_app(settings, transcription_client=fake)) as client:
+    with TestClient(create_app_with_mocked_transcription(settings, fake)) as client:
         service = client.app.state.mood_reminder_service
         service.now = Clock.now
         yield client, service, fake, Clock

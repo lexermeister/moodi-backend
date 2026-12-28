@@ -9,7 +9,6 @@ from uuid import UUID
 from fastapi.testclient import TestClient
 
 from app.core.config import Settings
-from app.main import create_app
 from app.schemas.reminder_context import ReminderContextCheck, ReminderContextReply
 from app.schemas.session_insights import (
     ActivityMention,
@@ -22,6 +21,7 @@ from app.schemas.session_insights import (
     TodoCandidate,
     TodoWordingResult,
 )
+from tests.elevenlabs_fixture import create_app_with_mocked_transcription, diarized_payload
 from tests.test_session_insights import FakeOpenAIClient, upload_recording
 
 WALK = "I'll take a 10-minute walk after work to make space for myself."
@@ -68,15 +68,11 @@ class ReminderContextClient(FakeOpenAIClient):
         self.checks: list[dict[str, Any]] = []
         self.verdicts: list[Any] = []
         parse = self.responses.parse
-        self.transcriptions.create = lambda **_: SimpleNamespace(
-            text="A fictional session.",
-            segments=[
-                SimpleNamespace(speaker="a", text="What would be useful today?"),
-                SimpleNamespace(speaker="b", text=PRIVATE),
-                SimpleNamespace(speaker="a", text="Is there anything you want to try?"),
-                SimpleNamespace(speaker="b", text=" ".join(self.excerpts.values())),
-            ],
-            languages=[SimpleNamespace(code="en")],
+        self.elevenlabs.payload = diarized_payload(
+            ("a", "What would be useful today?"),
+            ("b", PRIVATE),
+            ("a", "Is there anything you want to try?"),
+            ("b", " ".join(self.excerpts.values())),
         )
 
         def parse_context(**kwargs):
@@ -345,4 +341,6 @@ def reminder_settings(recordings_dir, **changes: Any) -> Settings:
 
 
 def reminder_app(recordings_dir, fake: ReminderContextClient, **changes: Any) -> TestClient:
-    return TestClient(create_app(reminder_settings(recordings_dir, **changes), fake))
+    return TestClient(
+        create_app_with_mocked_transcription(reminder_settings(recordings_dir, **changes), fake)
+    )

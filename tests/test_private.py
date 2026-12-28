@@ -13,6 +13,7 @@ from app.main import create_app
 from app.schemas.mood_reminders import mood_reminder_id
 from app.services import actions as actions_module
 from app.services import mood_reminders as reminders_module
+from tests.elevenlabs_fixture import create_app_with_mocked_transcription
 from tests.test_actions import reviewed_settings
 from tests.test_mood_reminders import ReminderClient
 from tests.test_mood_setup import setup_request
@@ -71,7 +72,7 @@ def auth_response(request: httpx.Request) -> httpx.Response:
 
 def app_for(root: Path):
     root.mkdir(exist_ok=True)
-    return create_app(
+    return create_app_with_mocked_transcription(
         private_settings(root),
         FakeOpenAIClient(record_mood_candidate=True),
         auth_transport=httpx.MockTransport(auth_response),
@@ -370,7 +371,9 @@ def test_private_reminders_run_after_restart_for_allowlisted_accounts_only(tmp_p
     settings = private_settings(tmp_path, mood_reminders_enabled=True)
     action_ids = {}
     with TestClient(
-        create_app(settings, fake, auth_transport=httpx.MockTransport(auth_response))
+        create_app_with_mocked_transcription(
+            settings, fake, auth_transport=httpx.MockTransport(auth_response)
+        )
     ) as client:
         for owner, token in ((A, "A"), (B, "B")):
             headers = bearer(token)

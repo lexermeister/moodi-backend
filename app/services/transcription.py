@@ -9,7 +9,7 @@ from uuid import UUID, uuid4
 
 import httpx
 from openai import APITimeoutError, OpenAI
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, SecretStr, ValidationError
 
 from app.core.config import ReasoningEffort
 from app.core.logging import get_logger
@@ -42,7 +42,9 @@ from app.services.transcript_store import (
 INSIGHTS_PROVIDER_TIMEOUT = httpx.Timeout(60.0, connect=5.0, write=5.0, pool=5.0)
 TODO_WORDING_PROVIDER_TIMEOUT = httpx.Timeout(25.0, connect=5.0, write=5.0, pool=5.0)
 
-OPENAI_MAX_FILE_BYTES = 25 * 1024 * 1024
+ELEVENLABS_TRANSCRIPTION_URL = "https://api.elevenlabs.io/v1/speech-to-text"
+ELEVENLABS_TRANSCRIPTION_TIMEOUT = httpx.Timeout(240.0, connect=5.0, write=30.0, pool=5.0)
+MAX_TRANSCRIPTION_FILE_BYTES = 25 * 1024 * 1024
 SUPPORTED_EXTENSIONS = {".m4a", ".wav"}
 MAX_SPEAKER_COUNT = 2
 ROLE_ATTRIBUTION_PROMPT_VERSION = "v1"
@@ -67,7 +69,7 @@ class TranscriptionError(Exception):
 
 
 class TranscriptionNotConfiguredError(TranscriptionError):
-    """Raised when no OpenAI API key is configured."""
+    """Raised when a required provider key is missing."""
 
 
 class TranscriptionFixtureError(TranscriptionError):
@@ -75,11 +77,11 @@ class TranscriptionFixtureError(TranscriptionError):
 
 
 class UnsupportedTranscriptionFormatError(TranscriptionError):
-    """Raised when OpenAI does not support the saved recording format."""
+    """Raised when the saved recording format is unsupported."""
 
 
 class RecordingTooLargeForTranscriptionError(TranscriptionError):
-    """Raised when a recording exceeds OpenAI's file-size limit."""
+    """Raised when a recording exceeds the application's transcription limit."""
 
 
 class NoSpeechDetectedError(TranscriptionError):
@@ -95,7 +97,7 @@ class DiarizationValidationError(TranscriptionError):
 
 
 class ProviderError(TranscriptionError):
-    """Base error for a failed OpenAI provider request."""
+    """Base error for a failed provider request."""
 
     def __init__(
         self,
@@ -124,7 +126,6 @@ class AmbiguousRoleAttributionError(TranscriptionError):
 
 
 class TranscriptionClient(Protocol):
-    audio: Any
     responses: Any
 
 
@@ -708,14 +709,19 @@ class TranscriptionService:
     def __init__(
         self,
         transcript_store: TranscriptStore,
-        api_key: str | None,
+        openai_api_key: str | None,
         model: str,
         role_model: str,
         client: TranscriptionClient | None = None,
         fixture_path: Path | None = None,
+        *,
+        elevenlabs_api_key: SecretStr | None = None,
+        elevenlabs_transport: httpx.BaseTransport | None = None,
     ) -> None:
         self.transcript_store = transcript_store
-        self.api_key = api_key
+        self.openai_api_key = openai_api_key
+        self.elevenlabs_api_key = elevenlabs_api_key
+        self.elevenlabs_transport = elevenlabs_transport
         self.model = model
         self.role_attributor = RoleAttributionService(role_model)
         self.client = client
@@ -727,85 +733,88 @@ class TranscriptionService:
         existing = self.transcript_store.load(recording_id)
         if existing is not None:
             logger.info(
-                "Reusing the saved transcript; no OpenAI request is needed. | "
-                "event=transcription_cache_hit recording_id=%s",
+                "Reusing the saved transcript. | event=transcription_cache_hit recording_id=%s",
                 recording_id,
             )
             return existing
 
         self._validate_recording(recording_path)
+        if not self.elevenlabs_api_key:
+            raise TranscriptionNotConfiguredError("ElevenLabs transcription is not configured")
         client = self._get_client()
+        response = self._request_transcription(
+            recording_id, recording_path, self.elevenlabs_api_key.get_secret_value()
+        )
+        diarized_turns = self._normalize_turns(response)
+        attribution = self.role_attributor.attribute(recording_id, client, diarized_turns)
+        turns = self._apply_roles(diarized_turns, attribution)
+        language = response.get("language_code")
 
+        completed = CompletedTranscription(
+            recording_id=recording_id,
+            text=" ".join(turn.text for turn in turns),
+            turns=turns,
+            languages=[language] if isinstance(language, str) and language else [],
+            model=self.model,
+            role_model=attribution.model,
+            role_prompt_version=attribution.prompt_version,
+            completed_at=datetime.now(UTC),
+        )
+        self.transcript_store.save(completed)
+        return completed
+
+    def _request_transcription(
+        self, recording_id: UUID, recording_path: Path, api_key: str
+    ) -> dict[str, Any]:
         started_at = monotonic()
         logger.info(
-            "Sending recording to OpenAI for transcription and speaker labeling. | "
+            "Sending recording to ElevenLabs for transcription and speaker labeling. | "
             "event=transcription_provider_started recording_id=%s model=%s size_bytes=%s",
             recording_id,
             self.model,
             recording_path.stat().st_size,
         )
+        response = None
         try:
-            with recording_path.open("rb") as audio_file:
-                response = client.audio.transcriptions.create(
-                    model=self.model,
-                    file=audio_file,
-                    response_format="diarized_json",
-                    chunking_strategy="auto",
+            with (
+                recording_path.open("rb") as audio_file,
+                httpx.Client(
+                    timeout=ELEVENLABS_TRANSCRIPTION_TIMEOUT, transport=self.elevenlabs_transport
+                ) as client,
+            ):
+                response = client.post(
+                    ELEVENLABS_TRANSCRIPTION_URL,
+                    headers={"xi-api-key": api_key},
+                    data={
+                        "model_id": self.model,
+                        "diarize": "true",
+                        "tag_audio_events": "false",
+                        "timestamps_granularity": "word",
+                    },
+                    files={"file": (recording_path.name, audio_file)},
                 )
-        except Exception as error:
+                response.raise_for_status()
+                payload = response.json()
+                if not isinstance(payload, dict) or not isinstance(payload.get("text"), str):
+                    raise ValueError("Expected a transcription object with text")
+        except (httpx.HTTPError, OSError, ValueError) as error:
             raise TranscriptionProviderError(
-                "OpenAI transcription failed",
+                "ElevenLabs transcription failed",
                 provider_error_type=type(error).__name__,
-                status_code=getattr(error, "status_code", None),
-                request_id=getattr(error, "request_id", None),
+                status_code=response.status_code if response is not None else None,
+                request_id=response.headers.get("request-id") if response is not None else None,
             ) from error
 
         logger.info(
-            "Received audio transcription from OpenAI; validating speaker labels next. | "
+            "Received audio transcription from ElevenLabs; validating speaker labels next. | "
             "event=transcription_provider_completed recording_id=%s model=%s "
             "request_id=%s duration_ms=%s",
             recording_id,
             self.model,
-            getattr(response, "_request_id", None),
+            response.headers.get("request-id"),
             round((monotonic() - started_at) * 1000),
         )
-        diarized_turns = self._normalize_turns(response)
-        speaker_count = len({turn.speaker for turn in diarized_turns})
-        if speaker_count == 1:
-            turns = [
-                TranscriptTurn(
-                    source_speaker=turn.speaker,
-                    role="client",
-                    text=turn.text,
-                )
-                for turn in diarized_turns
-            ]
-            role_model = None
-            role_prompt_version = None
-            logger.info(
-                "Skipping role attribution because only one speaker was detected. | "
-                "event=role_attribution_skipped recording_id=%s reason=single_speaker",
-                recording_id,
-            )
-        else:
-            attribution = self.role_attributor.attribute(recording_id, client, diarized_turns)
-            turns = self._apply_roles(diarized_turns, attribution)
-            role_model = attribution.model
-            role_prompt_version = attribution.prompt_version
-        text = " ".join(turn.text for turn in turns)
-
-        completed = CompletedTranscription(
-            recording_id=recording_id,
-            text=text,
-            turns=turns,
-            languages=self._language_codes(getattr(response, "languages", [])),
-            model=self.model,
-            role_model=role_model,
-            role_prompt_version=role_prompt_version,
-            completed_at=datetime.now(UTC),
-        )
-        self.transcript_store.save(completed)
-        return completed
+        return payload
 
     def _transcribe_fixture(self, recording_id: UUID) -> CompletedTranscription:
         try:
@@ -848,7 +857,7 @@ class TranscriptionService:
         )
         self.transcript_store.save(completed)
         logger.info(
-            "Saved the development transcript fixture in place of an OpenAI transcription. | "
+            "Saved the development transcript fixture. | "
             "event=transcription_fixture_used recording_id=%s",
             recording_id,
         )
@@ -857,10 +866,10 @@ class TranscriptionService:
     def _get_client(self) -> TranscriptionClient:
         if self.client is not None:
             return self.client
-        if not self.api_key:
-            raise TranscriptionNotConfiguredError("OpenAI transcription is not configured")
+        if not self.openai_api_key:
+            raise TranscriptionNotConfiguredError("OpenAI role attribution is not configured")
 
-        self.client = OpenAI(api_key=self.api_key)
+        self.client = OpenAI(api_key=self.openai_api_key)
         return self.client
 
     @staticmethod
@@ -869,51 +878,51 @@ class TranscriptionService:
             raise UnsupportedTranscriptionFormatError(
                 "Only M4A and WAV recordings can be transcribed"
             )
-        if recording_path.stat().st_size > OPENAI_MAX_FILE_BYTES:
+        if recording_path.stat().st_size > MAX_TRANSCRIPTION_FILE_BYTES:
             raise RecordingTooLargeForTranscriptionError(
-                "Recording exceeds OpenAI's 25 MB transcription limit"
+                "Recording exceeds the 25 MB transcription limit"
             )
 
     @staticmethod
-    def _language_codes(languages: Any) -> list[str]:
-        codes: list[str] = []
-        for language in languages or []:
-            code = (
-                language.get("code")
-                if isinstance(language, dict)
-                else getattr(language, "code", None)
+    def _normalize_turns(response: dict[str, Any]) -> list[DiarizedTurn]:
+        words = response.get("words", [])
+        if not isinstance(words, list):
+            raise DiarizationValidationError(
+                "Transcription contained invalid speech data",
+                reason="invalid_segment_text",
             )
-            if isinstance(code, str):
-                codes.append(code)
-        return codes
-
-    @classmethod
-    def _normalize_turns(cls, response: Any) -> list[DiarizedTurn]:
-        segments = getattr(response, "segments", None)
-        if not segments:
-            text = getattr(response, "text", None)
-            if not isinstance(text, str) or not text.strip():
+        if not words:
+            if not response["text"].strip():
                 raise NoSpeechDetectedError("No speech was detected in the recording")
             raise DiarizationValidationError(
                 "Transcription did not include speaker labels",
                 reason="missing_speaker_segments",
             )
-
         speaker_labels: dict[str, SourceSpeaker] = {}
-        turns: list[DiarizedTurn] = []
-
-        for segment in segments:
-            segment_text = cls._segment_value(segment, "text")
-            if segment_text is None or (isinstance(segment_text, str) and not segment_text.strip()):
-                continue
-            if not isinstance(segment_text, str):
+        groups: list[tuple[SourceSpeaker, list[str]]] = []
+        for word in words:
+            if not isinstance(word, dict):
                 raise DiarizationValidationError(
-                    "A transcript segment contained invalid speech data",
+                    "Transcription contained invalid speech data",
                     reason="invalid_segment_text",
                 )
-            normalized_text = segment_text.strip()
+            kind = word.get("type")
+            if kind == "audio_event":
+                continue
+            text = word.get("text")
+            if not isinstance(text, str) or kind not in ("word", "spacing"):
+                raise DiarizationValidationError(
+                    "Transcription contained invalid speech data",
+                    reason="invalid_segment_text",
+                )
+            if kind == "spacing":
+                if groups:
+                    groups[-1][1].append(text)
+                continue
+            if not text.strip():
+                continue
 
-            speaker = cls._segment_value(segment, "speaker")
+            speaker = word.get("speaker_id")
             if not isinstance(speaker, str) or not speaker.strip():
                 raise DiarizationValidationError(
                     "A transcript segment did not include a speaker label",
@@ -933,19 +942,21 @@ class TranscriptionService:
                 speaker_labels[speaker] = normalized_speaker
 
             normalized_speaker = speaker_labels[speaker]
-            if turns and turns[-1].speaker == normalized_speaker:
-                previous = turns[-1]
-                turns[-1] = DiarizedTurn(
-                    speaker=previous.speaker,
-                    text=f"{previous.text} {normalized_text}",
-                )
-            else:
-                turns.append(DiarizedTurn(speaker=normalized_speaker, text=normalized_text))
+            if not groups or groups[-1][0] != normalized_speaker:
+                groups.append((normalized_speaker, []))
+            groups[-1][1].append(text)
 
-        if not turns:
+        if not groups:
             raise NoSpeechDetectedError("No speech was detected in the recording")
+        if len(speaker_labels) != MAX_SPEAKER_COUNT:
+            raise DiarizationValidationError(
+                "Transcription must contain two labeled speakers",
+                reason="unexpected_speaker_count",
+            )
 
-        return turns
+        return [
+            DiarizedTurn(speaker=speaker, text="".join(parts).strip()) for speaker, parts in groups
+        ]
 
     @staticmethod
     def _apply_roles(
@@ -959,9 +970,3 @@ class TranscriptionService:
             )
             for turn in turns
         ]
-
-    @staticmethod
-    def _segment_value(segment: Any, field: str) -> Any:
-        if isinstance(segment, dict):
-            return segment.get(field)
-        return getattr(segment, field, None)

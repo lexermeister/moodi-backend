@@ -12,6 +12,7 @@ from app.main import create_app
 def disable_local_transcript_override(monkeypatch):
     # A developer's local fixture must not replace provider mocks in ordinary tests.
     monkeypatch.setenv("TRANSCRIPTION_FIXTURE_PATH", "")
+    monkeypatch.setenv("ELEVENLABS_API_KEY", "")
 
 
 @pytest.fixture

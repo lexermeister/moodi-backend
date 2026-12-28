@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 from app.core.config import Settings
 from app.main import create_app
 from app.schemas.pre_session_insights import GeneratedPreSessionBrief
+from tests.elevenlabs_fixture import create_app_with_mocked_transcription
 from tests.test_action_review_reminders import use_clock
 from tests.test_action_schedule import local_clock, review_schedule, save
 from tests.test_private import auth_response, bearer, private_settings
@@ -366,7 +367,7 @@ def test_private_todo_notes_survive_account_return_and_are_invisible_to_other_ac
         return answer("complete_wave_action", matches=[item["index"]], outcome="completed")
 
     mock_wave(provider, choose)
-    app = create_app(
+    app = create_app_with_mocked_transcription(
         private_settings(tmp_path, wave_agent_enabled=True),
         provider,
         auth_transport=httpx.MockTransport(auth_response),

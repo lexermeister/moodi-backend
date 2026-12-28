@@ -16,6 +16,7 @@ from app.main import create_app
 from app.schemas.session_insights import SessionInsightsResult
 from app.services.reminder_scheduler import run_owner_reminders
 from app.services.workspaces import WorkspaceRegistry
+from tests.elevenlabs_fixture import create_app_with_mocked_transcription
 from tests.test_actions import entry_values, reviewed_settings
 from tests.test_pre_session_insights import BriefClient
 from tests.test_transcriptions import FakeOpenAIClient
@@ -28,7 +29,11 @@ def test_recording_and_transcription_stay_in_the_current_workspace(tmp_path: Pat
         _env_file=None, workspace_origin=ORIGIN, recordings_dir=tmp_path, openai_api_key="test"
     )
     fake = FakeOpenAIClient()
-    first = TestClient(create_app(settings, fake), base_url=ORIGIN, headers={"Origin": ORIGIN})
+    first = TestClient(
+        create_app_with_mocked_transcription(settings, fake),
+        base_url=ORIGIN,
+        headers={"Origin": ORIGIN},
+    )
     with (
         first,
         closing(TestClient(first.app, base_url=ORIGIN, headers={"Origin": ORIGIN})) as second,
@@ -42,11 +47,11 @@ def test_recording_and_transcription_stay_in_the_current_workspace(tmp_path: Pat
         recording_id = saved.json()["id"]
         path = f"/api/recordings/{recording_id}/transcription"
         assert second.post(path).status_code == 404
-        assert not fake.transcriptions.calls
+        assert not fake.elevenlabs.calls
         completed = first.post(path)
         assert completed.status_code == 200, completed.text
         assert {turn["role"] for turn in completed.json()["turns"]} == {"client", "therapist"}
-        assert fake.transcriptions.calls[0]["audio_bytes"] == b"test audio"
+        assert b"test audio" in fake.elevenlabs.calls[0].content
         assert (tmp_path / "workspaces" / workspace_id / f"{recording_id}.wav").is_file()
 
 

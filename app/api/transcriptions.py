@@ -60,7 +60,7 @@ def create_transcription(recording_id: UUID, request: Request) -> TranscriptionR
         raise HTTPException(status_code=503, detail=str(error)) from error
     except RecordingTooLargeForTranscriptionError as error:
         logger.warning(
-            "Cannot transcribe the recording because it exceeds the 25 MB provider limit. | "
+            "Cannot transcribe the recording because it exceeds the 25 MB transcription limit. | "
             "event=transcription_rejected recording_id=%s reason=too_large",
             recording_id,
         )
@@ -80,7 +80,7 @@ def create_transcription(recording_id: UUID, request: Request) -> TranscriptionR
         ) from error
     except TranscriptionNotConfiguredError as error:
         logger.error(
-            "Transcription is unavailable because OpenAI is not configured. | "
+            "Transcription is unavailable because a required provider key is missing. | "
             "event=transcription_unavailable recording_id=%s reason=not_configured",
             recording_id,
         )
@@ -139,7 +139,7 @@ def create_transcription(recording_id: UUID, request: Request) -> TranscriptionR
         ) from error
     except TranscriptionProviderError as error:
         logger.error(
-            "OpenAI audio transcription request failed. | event=transcription_provider_failed "
+            "ElevenLabs audio transcription request failed. | event=transcription_provider_failed "
             "recording_id=%s provider_error_type=%s status_code=%s request_id=%s duration_ms=%s",
             recording_id,
             error.provider_error_type,

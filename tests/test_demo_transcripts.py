@@ -9,6 +9,7 @@ from app.core.config import Settings
 from app.main import create_app
 from app.schemas.session_insights import SessionInsightsResult, TodoWordingResult
 from app.services.demo_transcripts import DEMO_SESSION_DATE, demo_transcript_text
+from tests.elevenlabs_fixture import create_app_with_mocked_transcription
 from tests.test_session_insights import FakeOpenAIClient
 
 
@@ -38,7 +39,7 @@ def test_demo_transcript_uses_the_normal_summary_pipeline_without_audio(
     settings = Settings(
         recordings_dir=tmp_path, demo_transcripts_enabled=True, openai_api_key="test"
     )
-    with TestClient(create_app(settings, fake)) as client:
+    with TestClient(create_app_with_mocked_transcription(settings, fake)) as client:
         prepared = client.post("/demo/transcripts", json={"case": case})
         assert prepared.status_code == 201
         data = prepared.json()
@@ -61,7 +62,7 @@ def test_demo_transcript_uses_the_normal_summary_pipeline_without_audio(
         assert {path.suffix for path in tmp_path.iterdir()} == {".json", ".demo-session"}
         assert data["session_date"] == "2027-05-10"
         assert client.post(f"/recordings/{data['recording_id']}/transcription").status_code == 404
-        assert not fake.audio.transcriptions.calls
+        assert not fake.elevenlabs.calls
 
         summary = client.post(
             f"/recordings/{data['recording_id']}/insights?include_todos=true",
@@ -93,7 +94,7 @@ def test_demo_transcript_uses_the_normal_summary_pipeline_without_audio(
             {"id": f"S{index}", "origin": "transcript", **turn}
             for index, turn in enumerate(data["turns"], start=1)
         ]
-        assert not fake.audio.transcriptions.calls
+        assert not fake.elevenlabs.calls
 
         assert client.delete("/demo/data").status_code == 204
         assert not list(tmp_path.glob(f"{data['recording_id']}*"))
@@ -235,7 +236,7 @@ def test_leila_review_keeps_the_email_conditions_and_fixed_mood_plan(tmp_path: P
     settings = Settings(
         recordings_dir=tmp_path, demo_transcripts_enabled=True, openai_api_key="test"
     )
-    with TestClient(create_app(settings, fake)) as client:
+    with TestClient(create_app_with_mocked_transcription(settings, fake)) as client:
         sample_response = client.post("/demo/transcripts", json={"case": "perfectionism"})
         assert sample_response.status_code == 201
         sample = sample_response.json()

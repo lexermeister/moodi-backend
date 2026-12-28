@@ -93,13 +93,13 @@ def test_cache_logs_explain_reuse_without_starting_provider_requests(
         assert client.post(insights_path, json={}).status_code == 200
 
         logs = "\n".join(application_messages(caplog))
-        assert "Reusing the saved transcript; no OpenAI request is needed." in logs
+        assert "Reusing the saved transcript." in logs
         assert "Reusing saved session insights" in logs
         assert "event=transcription_cache_hit" in logs
         assert "event=insights_cache_hit" in logs
         assert "event=transcription_provider_started" not in logs
         assert "event=insights_provider_started" not in logs
-        assert len(fake.transcriptions.calls) == 1
+        assert len(fake.elevenlabs.calls) == 1
         assert fake.responses.insights_call_count == 1
 
 

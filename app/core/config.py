@@ -109,8 +109,9 @@ class Settings(BaseSettings):
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
     recordings_dir: Path = Path("./data/recordings")
     max_upload_mb: int = Field(default=100, gt=0)
+    elevenlabs_api_key: SecretStr | None = None
+    elevenlabs_transcription_model: str = "scribe_v3"
     openai_api_key: str | None = None
-    openai_transcription_model: str = "gpt-4o-transcribe-diarize"
     openai_role_attribution_model: str = "gpt-4o-mini"
     openai_insights_model: str = "gpt-6-luna"
     openai_mood_preparation_model: str = "gpt-6-luna"

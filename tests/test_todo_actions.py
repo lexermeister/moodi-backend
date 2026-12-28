@@ -16,6 +16,7 @@ from app.schemas.session_insights import (
 from app.services import demo_transcripts
 from app.services.actions import ActionStorageError
 from app.services.session_insights import SessionInsightsService
+from tests.elevenlabs_fixture import diarized_payload
 from tests.test_mood_setup import setup_request
 from tests.test_session_insights import FakeOpenAIClient, configured_client, upload_recording
 
@@ -23,18 +24,14 @@ MEETING = "I'll schedule a meeting with my manager by Friday."
 FORM = "I'll send the form."
 
 
-def todo_client(*, timing: str = "by Friday") -> FakeOpenAIClient:
+def todo_client(*, timing: str = "by Friday", follow_up: str = "") -> FakeOpenAIClient:
     fake = FakeOpenAIClient(record_mood_candidate=True)
     parse = fake.responses.parse
-    fake.transcriptions.create = lambda **_: SimpleNamespace(
-        text=f"What will you do? I want to understand my anxiety. {MEETING} {FORM}",
-        segments=[
-            SimpleNamespace(speaker="a", text="What will you do?"),
-            SimpleNamespace(speaker="b", text="I want to understand my anxiety."),
-            SimpleNamespace(speaker="a", text="Is there anything else to do?"),
-            SimpleNamespace(speaker="b", text=f"{MEETING} {FORM}"),
-        ],
-        languages=[SimpleNamespace(code="en")],
+    fake.elevenlabs.payload = diarized_payload(
+        ("a", "What will you do?"),
+        ("b", "I want to understand my anxiety."),
+        ("a", "Is there anything else to do?"),
+        ("b", f"{MEETING} {FORM} {follow_up}".rstrip()),
     )
 
     def parse_todos(**kwargs):
@@ -277,20 +274,14 @@ def test_unsupported_todo_is_retried_with_feedback_then_left_out_alone(
 def test_wording_pass_keeps_the_task_without_a_theme_or_debrief(
     recordings_dir: Path, rejects_follow_up: bool, reflection: bool
 ):
-    fake = todo_client()
-    parse = fake.responses.parse
-    transcribe = fake.transcriptions.create
     follow_up = (
         "I'll jot down how I felt after the meeting."
         if reflection
         else "I want to know whether I can start before I feel ready."
     )
+    fake = todo_client(follow_up=follow_up)
+    parse = fake.responses.parse
     wording_inputs = []
-
-    def transcribe_with_theme(**kwargs):
-        result = transcribe(**kwargs)
-        result.segments[-1].text += f" {follow_up}"
-        return result
 
     def parse_with_wording(**kwargs):
         if kwargs["text_format"] is TodoWordingResult:
@@ -339,7 +330,6 @@ def test_wording_pass_keeps_the_task_without_a_theme_or_debrief(
             )
         return response
 
-    fake.transcriptions.create = transcribe_with_theme
     fake.responses.parse = parse_with_wording
     with configured_client(recordings_dir, fake) as client:
         recording = upload_recording(client)

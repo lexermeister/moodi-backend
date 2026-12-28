@@ -9,6 +9,7 @@ from app.schemas.actions import PracticeActionSettings
 from app.schemas.practice_attempts import SavePracticeAttemptRequest
 from app.schemas.session_insights import PracticeCandidate
 from app.services.practice_attempts import PracticeAttemptConflict, PracticeAttemptService
+from tests.elevenlabs_fixture import diarized_payload
 from tests.test_session_insights import FakeOpenAIClient, configured_client, upload_recording
 
 
@@ -184,13 +185,9 @@ def test_mocked_provider_practice_survives_generation_and_cache(recordings_dir: 
     fake = FakeOpenAIClient()
     original_parse = fake.responses.parse
     commitment = "I will repeat the breathing practice we did in session."
-    fake.transcriptions.create = lambda **_: SimpleNamespace(
-        text=commitment,
-        segments=[
-            SimpleNamespace(speaker="a", text="What will you practice?"),
-            SimpleNamespace(speaker="b", text=commitment),
-        ],
-        languages=[SimpleNamespace(code="en")],
+    fake.elevenlabs.payload = diarized_payload(
+        ("a", "What will you practice?"),
+        ("b", commitment),
     )
 
     def parse(**kwargs):

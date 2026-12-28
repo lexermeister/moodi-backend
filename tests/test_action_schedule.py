@@ -12,6 +12,7 @@ from app.schemas.action_schedule import ActionSchedule
 from app.schemas.mood_reminders import MoodReminderDecision
 from app.schemas.pre_session_insights import PreSessionRequest
 from app.services.action_schedule import action_alert_window
+from tests.elevenlabs_fixture import create_app_with_mocked_transcription
 from tests.test_action_review_reminders import review_fixture, use_clock
 from tests.test_actions import generate_candidate
 from tests.test_mood_reminders import ReminderClient, confirm
@@ -195,7 +196,7 @@ def test_date_only_mood_uses_its_day_and_never_alerts_before_confirmation(record
         return result
 
     provider.responses.parse = include_brief_evidence
-    with TestClient(create_app(config, provider)) as client:
+    with TestClient(create_app_with_mocked_transcription(config, provider)) as client:
         recording, insights = generate_candidate(client)
         base = f"/recordings/{recording['id']}"
         client.put(
