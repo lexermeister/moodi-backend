@@ -247,8 +247,9 @@ link, so the therapist appears once.
 
 ## Known limitations
 
-- **No native push.** On the web the reminder is Moodi's own in-app card, labelled “Demo notification”.
-  The controls are not in the iPhone app.
+- **No scheduled push for guests.** On the web the reminder is Moodi's own in-app card, labelled “Demo
+  notification”. The iPhone app sends itself one notification for each **Next reminder**. It is discreet
+  until **Show reminder details** is on in Reminders, for that workspace only.
 - **Demo time only moves forward.** To go back, start over.
 - **The controls work with Maya's session only.** The other samples and any real recording never show
   a working clock, and a workspace with a real recording can't be simulated.

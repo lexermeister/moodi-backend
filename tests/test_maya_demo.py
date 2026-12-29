@@ -399,6 +399,38 @@ def test_each_press_reaches_the_next_agreed_action_with_its_own_reason(site):
     ]
 
 
+def test_a_guest_phone_gets_what_its_notification_and_settings_show(site):
+    """The iPhone app sends Next reminder's notification itself, from this feed."""
+    device = f"/api/reminders/push/devices/{uuid4()}"
+    open_workspace(site.first)
+    maya = load_maya(site.first)
+    assert read(site.first.get("/api/reminders/action-targets")) == []
+    approve(site.first, maya)
+    targets = read(site.first.get("/api/reminders/action-targets"))
+    assert {item["type"] for item in targets} == {"practise_relaxation_breathing", "todo"}
+    actions = read(site.first.get("/api/actions?include_todos=true"))["actions"]
+    [mood] = [item for item in actions if item["type"] == "record_mood"]
+    assert mood["reminders_enabled"] and mood["schedule"]["time"] == "21:00"
+
+    named = {}
+    while len(named) < 2:
+        kind = read(site.first.get(CYCLE))["next_reminder"]["kind"]
+        assert advance(site.first)["delivered"] is True
+        for item in read(site.first.get("/api/reminders"))["reminders"]:
+            if item["kind"] == kind != "check_in":
+                card = item["card"]
+                named[kind] = (card["title"] or card["text"], card["context"])
+    assert named == {
+        "practice": (TECHNIQUE, "A little quiet before you turn in."),
+        "todo": (TODO_TITLE, "One question could make the first step clearer."),
+    }
+    # The server never registers a guest's phone, so nothing arrives on a schedule.
+    settings = {"available": False, "registered": False, "details": False}
+    token = {"token": "ExponentPushToken[fictional]"}
+    assert site.first.put(device, json=token).status_code == 409
+    assert read(site.first.put(f"{device}/details", json={"enabled": True})) == settings
+
+
 def test_a_reminder_the_service_skips_is_reported_honestly(site):
     started(site.first)
     parse = site.provider.responses.parse
