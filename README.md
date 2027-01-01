@@ -1,8 +1,8 @@
 # Moodi backend
 
 Moodi is a small FastAPI service that receives audio recordings from the Moodi mobile app, saves
-them to local storage, and transcribes two-speaker M4A or WAV recordings with ElevenLabs Scribe v3.
-OpenAI maps the diarized speakers to `client` and `therapist` roles and produces evidence-linked,
+them to local storage, and transcribes one- or two-speaker M4A or WAV recordings with ElevenLabs Scribe v3.
+For two speakers, OpenAI maps the diarized speakers to `client` and `therapist` roles and produces evidence-linked,
 client-owned session insights from the saved transcript.
 Upload, transcription, and insight requests are synchronous: their responses are returned only
 after the requested artifact has been saved locally.
@@ -28,7 +28,7 @@ keeps the application data. Use fictional information only.
 - Ruff linting and formatting.
 - Docker and Docker Compose support with persistent local recording storage.
 - GitHub Actions checks for tests, linting, and formatting.
-- `POST /recordings/{recording_id}/transcription` for two-speaker transcription.
+- `POST /recordings/{recording_id}/transcription` for one- or two-speaker transcription.
 - ElevenLabs Scribe v3 integration with normalized speaker turns.
 - Structured role attribution that returns `client` and `therapist` turns or fails as ambiguous.
 - Atomic local transcript JSON storage.
@@ -761,7 +761,7 @@ The current test suite verifies:
 - A malicious client filename cannot escape the recordings directory.
 - A saved M4A recording can be diarized and returned as `client` and `therapist` turns.
 - Adjacent words from the same speaker are grouped into turns.
-- New transcripts require exactly two labeled speakers.
+- New transcripts accept one or two labeled speakers; a single speaker is treated as the client without a role-attribution call. More than two speakers are rejected.
 - Ambiguous roles and role-attribution provider failures do not leave a completed transcript.
 - Unknown and invalid recording IDs are rejected.
 - Oversized and raw AAC recordings are rejected before contacting ElevenLabs.

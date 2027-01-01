@@ -471,19 +471,41 @@ def test_transcription_rejects_segment_without_speaker_label(
     assert fake_openai.responses.calls == []
 
 
-def test_transcription_rejects_one_speaker(recordings_dir: Path) -> None:
-    payload = diarized_payload(("provider-a", "I felt calmer today."))
-    fake_openai = FakeOpenAIClient(elevenlabs=FakeElevenLabs(payload))
-    settings = Settings(recordings_dir=recordings_dir, openai_api_key="test-key")
+def test_single_speaker_is_treated_as_client_without_openai_key(
+    recordings_dir: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    payload = diarized_payload(
+        ("provider-a", "I want to capture a thought."), ("provider-a", "I felt calmer today.")
+    )
+    fake_elevenlabs = FakeElevenLabs(payload)
+    settings = Settings(
+        recordings_dir=recordings_dir,
+        openai_api_key=None,
+        elevenlabs_api_key=TEST_ELEVENLABS_KEY,
+    )
 
-    with TestClient(create_app_with_mocked_transcription(settings, fake_openai)) as client:
+    with TestClient(create_app(settings, elevenlabs_transport=fake_elevenlabs.transport)) as client:
         recording = upload_recording(client)
         response = client.post(f"/recordings/{recording['id']}/transcription")
 
-    assert response.status_code == 422
-    assert response.json() == {"detail": "Transcription must contain two labeled speakers"}
-    assert not (recordings_dir / f"{recording['id']}.transcript.json").exists()
-    assert fake_openai.responses.calls == []
+    assert response.status_code == 200
+    assert response.json()["turns"] == [
+        {"role": "client", "text": "I want to capture a thought. I felt calmer today."}
+    ]
+    assert response.json()["role_model"] is None
+    assert response.json()["role_prompt_version"] is None
+    saved = json.loads(
+        (recordings_dir / f"{recording['id']}.transcript.json").read_text(encoding="utf-8")
+    )
+    assert saved["turns"] == [
+        {
+            "speaker": "speaker_1",
+            "role": "client",
+            "text": "I want to capture a thought. I felt calmer today.",
+        }
+    ]
+    assert len(fake_elevenlabs.calls) == 1
+    assert "reason=single_speaker" in caplog.text
 
 
 def test_transcription_rejects_more_than_two_speakers(

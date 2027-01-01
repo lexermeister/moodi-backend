@@ -89,7 +89,7 @@ class NoSpeechDetectedError(TranscriptionError):
 
 
 class DiarizationValidationError(TranscriptionError):
-    """Raised when a transcript cannot be attributed to exactly two speakers."""
+    """Raised when a transcript has invalid labels or more than two speakers."""
 
     def __init__(self, message: str, *, reason: str) -> None:
         super().__init__(message)
@@ -741,13 +741,28 @@ class TranscriptionService:
         self._validate_recording(recording_path)
         if not self.elevenlabs_api_key:
             raise TranscriptionNotConfiguredError("ElevenLabs transcription is not configured")
-        client = self._get_client()
         response = self._request_transcription(
             recording_id, recording_path, self.elevenlabs_api_key.get_secret_value()
         )
         diarized_turns = self._normalize_turns(response)
-        attribution = self.role_attributor.attribute(recording_id, client, diarized_turns)
-        turns = self._apply_roles(diarized_turns, attribution)
+        if len({turn.speaker for turn in diarized_turns}) == 1:
+            turns = [
+                TranscriptTurn(source_speaker=turn.speaker, role="client", text=turn.text)
+                for turn in diarized_turns
+            ]
+            role_model = None
+            role_prompt_version = None
+            logger.info(
+                "Skipping role attribution because only one speaker was detected. | "
+                "event=role_attribution_skipped recording_id=%s reason=single_speaker",
+                recording_id,
+            )
+        else:
+            client = self._get_client()
+            attribution = self.role_attributor.attribute(recording_id, client, diarized_turns)
+            turns = self._apply_roles(diarized_turns, attribution)
+            role_model = attribution.model
+            role_prompt_version = attribution.prompt_version
         language = response.get("language_code")
 
         completed = CompletedTranscription(
@@ -756,8 +771,8 @@ class TranscriptionService:
             turns=turns,
             languages=[language] if isinstance(language, str) and language else [],
             model=self.model,
-            role_model=attribution.model,
-            role_prompt_version=attribution.prompt_version,
+            role_model=role_model,
+            role_prompt_version=role_prompt_version,
             completed_at=datetime.now(UTC),
         )
         self.transcript_store.save(completed)
@@ -948,11 +963,6 @@ class TranscriptionService:
 
         if not groups:
             raise NoSpeechDetectedError("No speech was detected in the recording")
-        if len(speaker_labels) != MAX_SPEAKER_COUNT:
-            raise DiarizationValidationError(
-                "Transcription must contain two labeled speakers",
-                reason="unexpected_speaker_count",
-            )
 
         return [
             DiarizedTurn(speaker=speaker, text="".join(parts).strip()) for speaker, parts in groups
